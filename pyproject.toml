@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "hopper"
+description = "Watches a folder, runs each new batch of files through a script, and sends every file to processed or unprocessed."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+dynamic = ["version"]
+dependencies = []          # the standard library only
+
+[project.scripts]
+hopper = "hopper.cli:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "hopper.__version__" }
+
+[tool.setuptools.packages.find]
+include = ["hopper*"]
+
+[tool.setuptools.package-data]
+hopper = ["schema.sql"]

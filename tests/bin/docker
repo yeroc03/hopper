@@ -1,0 +1,71 @@
+#!/bin/bash
+# A stand-in for the docker command, for tests: logs every call to
+# $DOCKER_LOG and runs `docker run` commands locally, translating the
+# container paths of its -v mounts back to the host paths.
+#
+#   docker run --rm --label L --user U -v HOST:CONT -w DIR -e K=V IMAGE CMD...
+#
+# Images it knows stand in for real tools: *filebot* runs fake-filebot, and
+# --entrypoint wrtag runs fake-wrtag (both in this folder).
+#   docker ps -aq --filter label=L        prints $DOCKER_PS_IDS (none by default)
+#   docker rm -f IDS...                   just logged
+#   docker version / inspect              fail, like a daemon that can't be reached
+set -euo pipefail
+echo "docker $*" >> "${DOCKER_LOG:-/dev/null}"
+command=$1
+shift
+case $command in
+    ps)  echo "${DOCKER_PS_IDS:-}"; exit 0 ;;
+    rm)  exit 0 ;;
+    run) ;;
+    *)   exit 1 ;;
+esac
+
+mounts=()
+envs=()
+workdir=.
+entrypoint=
+while (( $# > 0 )); do
+    case $1 in
+        --rm|-i|-t|-it) shift ;;
+        --label|--user|--name|--cpus) shift 2 ;;
+        -e|--env) envs+=("$2"); shift 2 ;;
+        --entrypoint) entrypoint=$2; shift 2 ;;
+        -v|--volume) mounts+=("$2"); shift 2 ;;
+        -w|--workdir) workdir=$2; shift 2 ;;
+        -*) shift ;;
+        *) break ;;
+    esac
+done
+image=$1
+shift
+here=$(dirname "$0")
+if [[ $entrypoint == wrtag ]]; then
+    set -- "$here/fake-wrtag" "$@"
+elif [[ -n $entrypoint ]]; then
+    set -- "$entrypoint" "$@"
+elif [[ $image == *filebot* ]]; then
+    set -- "$here/fake-filebot" "$@"
+fi
+translate() {
+    local path=$1 mount host cont
+    for mount in "${mounts[@]}"; do
+        host=${mount%%:*}
+        cont=${mount#*:}
+        cont=${cont%%:*}
+        if [[ $path == "$cont" || $path == "$cont"/* ]]; then
+            echo "$host${path#"$cont"}"
+            return
+        fi
+    done
+    echo "$path"
+}
+args=()
+for i in "$@"; do
+    args+=("$(translate "$i")")
+done
+for i in "${envs[@]}"; do
+    export "${i%%=*}=$(translate "${i#*=}")"
+done
+cd "$(translate "$workdir")"
+exec "${args[@]}"

@@ -1,0 +1,306 @@
+"""File operations: everything hopper does to files, in one place.
+
+- walking a watch folder (what counts as a file, what's skipped, what's still
+  being written);
+- staging: copying a file into a job folder as a reflink, which shares the
+  original's blocks and costs no space, or as a real copy where the
+  filesystem can't do reflinks;
+- publishing: moving a finished file into place without ever overwriting
+  anything, atomically, so a reader never sees half a file;
+- comparing two files, and spotting names that differ only in case.
+
+None of these know about jobs, pipelines or the database.
+"""
+from __future__ import annotations
+
+import errno
+import fcntl
+import fnmatch
+import os
+import shutil
+import struct
+from dataclasses import dataclass
+from pathlib import Path, PurePosixPath
+from typing import Dict, Iterable, Iterator, List, Optional, Tuple
+
+FICLONE = 0x40049409  # Linux ioctl: make dst a copy-on-write clone of src
+# Linux ioctl: an inode's generation number, _IOR('v', 1, long)
+FS_IOC_GETVERSION = (2 << 30) | (struct.calcsize("l") << 16) | (ord("v") << 8) | 1
+
+# Never treated as files to process, wherever they appear: NAS and OS clutter.
+SKIP_DIRS = {"@eaDir", "#recycle", "#snapshot", "lost+found"}
+SKIP_FILES = {"Thumbs.db", "desktop.ini"}
+
+
+class StagingError(Exception):
+    """A file couldn't be copied into a job folder."""
+
+
+@dataclass(frozen=True)
+class Entry:
+    """A regular file found in a folder."""
+    path: str          # relative, with / separators
+    inode: int
+    size: int
+    mtime_ns: int
+
+
+# -- walking -------------------------------------------------------------------------------
+
+def is_hidden(name: str) -> bool:
+    return name.startswith(".")
+
+
+def is_temp(name: str, patterns: Iterable[str]) -> bool:
+    """A file another program is still writing (Syncthing, a browser, a torrent client)."""
+    return any(fnmatch.fnmatch(name, p) for p in patterns)
+
+
+def walk(root: Path, temp_patterns: Iterable[str] = (),
+         errors: Optional[List[str]] = None) -> Tuple[Dict[str, Entry], Dict[str, Entry]]:
+    """The regular files under root, and the temp files, each by relative path.
+
+    Hidden files and folders (names starting with a dot), NAS clutter and
+    symbolic links are left out. Temp files are returned separately: they
+    aren't files to process, but while they grow the folder isn't quiet.
+    Folders that can't be read are listed in errors, if given.
+    """
+    files: Dict[str, Entry] = {}
+    temps: Dict[str, Entry] = {}
+    patterns = tuple(temp_patterns)
+
+    def onerror(exc: OSError) -> None:
+        if errors is not None:
+            errors.append(f"{exc.filename}: {exc.strerror}")
+
+    for dirpath, dirnames, filenames in os.walk(root, onerror=onerror):
+        dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS and not is_hidden(d))
+        base = Path(dirpath)
+        for name in sorted(filenames):
+            temp = is_temp(name, patterns)
+            if not temp and (is_hidden(name) or name in SKIP_FILES):
+                continue
+            full = base / name
+            try:
+                st = full.lstat()
+            except OSError as exc:
+                if errors is not None and exc.errno != errno.ENOENT:
+                    errors.append(f"{full}: {exc.strerror}")
+                continue
+            if not _is_regular(st.st_mode):
+                continue
+            rel = full.relative_to(root).as_posix()
+            entry = Entry(rel, st.st_ino, st.st_size, st.st_mtime_ns)
+            (temps if temp else files)[rel] = entry
+    return files, temps
+
+
+def _is_regular(mode: int) -> bool:
+    import stat
+    return stat.S_ISREG(mode)
+
+
+def top_name(rel_path: str) -> str:
+    """The first part of a relative path: the release folder, or the file itself."""
+    return PurePosixPath(rel_path).parts[0]
+
+
+def files_under(root: Path) -> Iterator[Tuple[str, os.stat_result]]:
+    """Every regular file under root (hidden ones included), with its stat."""
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames.sort()
+        for name in sorted(filenames):
+            full = Path(dirpath) / name
+            try:
+                st = full.lstat()
+            except FileNotFoundError:
+                continue
+            if _is_regular(st.st_mode):
+                yield full.relative_to(root).as_posix(), st
+
+
+def generation(path: Path) -> Optional[int]:
+    """The generation number of path's inode, or None where the filesystem has none.
+
+    An inode number can be reused: delete a file and the next new one may get
+    its number (ext4 does this at once). The generation changes each time,
+    so inode and generation together name one file for as long as it exists.
+    btrfs, ext4 and xfs all keep one.
+    """
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return None
+    try:
+        buf = fcntl.ioctl(fd, FS_IOC_GETVERSION, bytes(8))
+        return struct.unpack("i", buf[:4])[0]      # the kernel writes an int
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+
+
+# -- staging ---------------------------------------------------------------------------------
+
+def reflink(src: Path, dst: Path) -> None:
+    """Make dst a copy-on-write clone of src: instant, and no extra space."""
+    with open(src, "rb") as s, open(dst, "xb") as d:
+        fcntl.ioctl(d.fileno(), FICLONE, s.fileno())
+    shutil.copystat(src, dst)
+
+
+def stage(src: Path, dst: Path, mode: str) -> Tuple[int, bool]:
+    """Copy src to dst. Returns the copy's inode, and whether it had to be a real copy.
+
+    mode is "reflink" (refuse a real copy), "reflink-or-copy" or "copy".
+    """
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    if mode == "copy":
+        shutil.copy2(src, dst)
+        return dst.stat().st_ino, True
+    try:
+        reflink(src, dst)
+        return dst.stat().st_ino, False
+    except OSError as exc:
+        dst.unlink(missing_ok=True)
+        if mode == "reflink" or exc.errno in (errno.ENOENT, errno.ENOSPC, errno.EACCES):
+            raise StagingError(f"can't copy {src} into the job folder: {exc.strerror}"
+                               + (" (set staging = \"reflink-or-copy\" to allow real copies)"
+                                  if mode == "reflink" else "")) from exc
+        shutil.copy2(src, dst)
+        return dst.stat().st_ino, True
+
+
+def can_reflink(folder: Path) -> bool:
+    """Whether folder's filesystem can make reflinks (writes and removes two test files)."""
+    folder.mkdir(parents=True, exist_ok=True)
+    src, dst = folder / ".hopper-reflink-test", folder / ".hopper-reflink-test.copy"
+    try:
+        src.write_bytes(b"hopper")
+        dst.unlink(missing_ok=True)
+        reflink(src, dst)
+        return True
+    except OSError:
+        return False
+    finally:
+        src.unlink(missing_ok=True)
+        dst.unlink(missing_ok=True)
+
+
+# -- publishing -----------------------------------------------------------------------------
+
+def publish(src: Path, dst: Path) -> None:
+    """Move src to dst, never replacing anything already at dst.
+
+    A hard link then an unlink: the link either succeeds atomically or fails
+    because dst exists, so there's no moment where a reader sees a partial
+    file, and two publishers can't overwrite each other. The file keeps its
+    inode. Raises FileExistsError if dst exists.
+    """
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        os.link(src, dst)
+    except FileExistsError:
+        raise
+    except OSError as exc:
+        if exc.errno not in (errno.EPERM, errno.EXDEV, errno.ENOTSUP, errno.EOPNOTSUPP,
+                             errno.EMLINK):
+            raise
+        # A filesystem without hard links: check, then rename. Not atomic
+        # against another publisher, but still never overwrites knowingly.
+        if os.path.lexists(dst):
+            raise FileExistsError(errno.EEXIST, "exists", str(dst)) from None
+        os.rename(src, dst)
+        return
+    os.unlink(src)
+
+
+def same_content(a: Path, b: Path, chunk: int = 1 << 20) -> bool:
+    """Whether two files hold the same bytes. Sizes first, so most answers are instant."""
+    try:
+        if a.stat().st_size != b.stat().st_size:
+            return False
+        with open(a, "rb") as fa, open(b, "rb") as fb:
+            while True:
+                x, y = fa.read(chunk), fb.read(chunk)
+                if x != y:
+                    return False
+                if not x:
+                    return True
+    except OSError:
+        return False
+
+
+def case_twin(path: Path) -> Optional[Path]:
+    """Another entry beside path whose name differs from it only in upper or lower case.
+
+    Windows clients over SMB can't tell such names apart, so they count as a clash.
+    """
+    parent = path.parent
+    if not parent.is_dir():
+        return None
+    folded = path.name.casefold()
+    for other in parent.iterdir():
+        if other.name != path.name and other.name.casefold() == folded:
+            return other
+    return None
+
+
+def blocked_by_file(path: Path, root: Path) -> Optional[Path]:
+    """A file standing where one of path's parent folders (below root) would have to be."""
+    current = root
+    for part in path.relative_to(root).parts[:-1]:
+        current = current / part
+        if current.exists() and not current.is_dir():
+            return current
+    return None
+
+
+# -- tidying ---------------------------------------------------------------------------------
+
+def remove_empty_dirs(root: Path, keep_root: bool = True) -> None:
+    """Delete empty folders under root (and root itself, unless keep_root)."""
+    if not root.is_dir():
+        return
+    for dirpath, _dirnames, _filenames in os.walk(root, topdown=False):
+        path = Path(dirpath)
+        if path == root and keep_root:
+            continue
+        try:
+            path.rmdir()
+        except OSError:
+            pass
+
+
+def unique_path(path: Path) -> Path:
+    """path, or path-2, path-3 ... if that name is taken."""
+    if not os.path.lexists(path):
+        return path
+    n = 2
+    while os.path.lexists(path.with_name(f"{path.name}-{n}")):
+        n += 1
+    return path.with_name(f"{path.name}-{n}")
+
+
+def remove_tree(path: Path) -> None:
+    shutil.rmtree(path, ignore_errors=True)
+
+
+def same_filesystem(*paths: Path) -> bool:
+    """Whether the paths (or their nearest existing parents) are on one filesystem."""
+    devices = set()
+    for p in paths:
+        q = p
+        while not q.exists() and q != q.parent:
+            q = q.parent
+        devices.add(q.stat().st_dev)
+    return len(devices) == 1
+
+
+def inside(path: Path, other: Path) -> bool:
+    """Whether path is other, or somewhere below it."""
+    try:
+        path.resolve().relative_to(other.resolve())
+        return True
+    except ValueError:
+        return False

@@ -1,0 +1,53 @@
+#!/bin/bash
+# music: wrtag tags each release from MusicBrainz, and its tracks are filed flat.
+#
+#   Artist - Album (2001) [FLAC]/03 track.flac  ->  Artist - Album - 1-03 - Title.flac
+#
+# wrtag works on one release folder at a time, so it runs once per folder in
+# input/. A release it can't match confidently is left where it is (it goes
+# to unprocessed) and the rest carry on. Loose files at the top of input/
+# aren't a release: they go to unprocessed too.
+#
+# wrtag wants a folder per release in its path format, so it tags into
+# tagged/<n>/ inside the job folder, and the audio files then move to
+# output/ flat. Anything else wrtag carried along (cover art, cue sheets)
+# stays behind: an input goes to unprocessed, a new file is dropped.
+#
+#   WRTAG_IMAGE  default sentriz/wrtag:latest. Pin a version you've tested.
+#
+# hopper process script: $1 = input folder, $2 = output folder.
+set -euo pipefail
+input=$1
+output=$2
+image=${WRTAG_IMAGE:-sentriz/wrtag:latest}
+track='{{ artistsEn .Release.Artists | sort | join ", " | safepath }} - {{ releaseOrGroupEn .Release | safepath }} - {{ .Media.Position }}-{{ pad0 2 .Track.Position }} - {{ .Track.Title | safepath }}{{ .Ext }}'
+
+n=0
+for release in "$input"/*/; do
+    [[ -d $release ]] || continue
+    n=$((n + 1))
+    name=${release#"$input"/}
+    name=${name%/}
+    echo "wrtag: $name" | tee "$HOPPER_JOB_DIR/.progress"
+    # The image starts wrtagweb by default: run the wrtag tool itself.
+    if ! docker run --rm --label "$HOPPER_LABEL" --user "$HOPPER_USER" \
+            --entrypoint wrtag -e HOME=/tmp \
+            -e WRTAG_PATH_FORMAT="/scratch/job/tagged/$n/release/$track" \
+            -v "$HOPPER_JOB_DIR:/scratch/job" \
+            "$image" move "/scratch/job/input/$name"; then
+        echo "wrtag: no confident match for $name; it goes to unprocessed"
+    fi
+done
+
+[[ -d $HOPPER_JOB_DIR/tagged ]] || exit 0
+find "$HOPPER_JOB_DIR/tagged" -type f \( -iname '*.flac' -o -iname '*.mp3' -o -iname '*.m4a' \
+        -o -iname '*.ogg' -o -iname '*.opus' -o -iname '*.wav' -o -iname '*.aiff' \
+        -o -iname '*.wma' \) -print0 | sort -z |
+while IFS= read -r -d '' file; do
+    base=$(basename "$file")
+    if [[ -e $output/$base ]]; then
+        echo "music: two tracks named $base; the second goes to unprocessed"
+        continue
+    fi
+    mv -- "$file" "$output/$base"
+done

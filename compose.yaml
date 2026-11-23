@@ -1,0 +1,127 @@
+# hopper on the NAS: one container per share, all from one image.
+#
+#   cp .env.example .env                    # then edit it
+#   docker compose --profile build build    # builds the hopper image
+#   docker compose up -d
+#
+# The tools the scripts run (FileBot, wrtag, ebook-tools) are other
+# projects' images, pulled the first time a job needs them.
+#
+# In Portainer: Stacks > Add stack > Repository (this repo) or Web editor
+# (paste this file), then fill in the variables from .env.example.
+#
+# Each service is set up entirely here, with environment variables: no
+# config file. To add a hopper, copy a service, change its name, its share
+# and its HOPPER_ settings. The settings are listed in docs/config.md.
+#
+# Every share is mounted at the same path it has on the NAS. Scripts hand
+# the job folder's path to tool containers they start, and Docker reads
+# that path on the NAS, so it has to be the real one.
+
+name: hopper
+
+x-hopper: &hopper
+  image: hopper:latest
+  pull_policy: never              # built here (see the build profile below)
+  restart: unless-stopped
+  init: true                      # passes Docker's stop signal on, reaps scripts
+  stop_grace_period: 30s          # time to stop a running job cleanly
+  user: "${PUID:?set PUID}:${PGID:?set PGID}"
+  group_add:
+    - "${DOCKER_GID:?set DOCKER_GID}"   # lets that user reach the Docker socket
+
+x-common-env: &common-env
+  TZ: ${TZ:-America/New_York}
+  GOTIFY_URL: ${GOTIFY_URL:-}
+  GOTIFY_TOKEN: ${GOTIFY_TOKEN:-}
+  JELLYFIN_URL: ${JELLYFIN_URL:-}
+  JELLYFIN_TOKEN: ${JELLYFIN_TOKEN:-}
+
+services:
+  movies:
+    <<: *hopper
+    container_name: hopper-movies
+    environment:
+      <<: *common-env
+      HOPPER_NAME: movies
+      HOPPER_WATCH_DIR: /volume2/movies/_download
+      HOPPER_PROCESSED_DIR: sorted            # beside _download: /volume2/movies/sorted
+      HOPPER_UNPROCESSED_DIR: _unsorted
+      HOPPER_POSTPROCESS: cleanup; gotify; jellyfin   # ; between scripts, spaces before arguments
+      FILEBOT_LICENSE: ${FILEBOT_LICENSE:-}
+      # The process script is found by name: /scripts/process/movies.sh
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /volume2/movies:/volume2/movies
+      - ${HOPPER_HOME:?set HOPPER_HOME}/scripts:/scripts:ro
+      - ${HOPPER_HOME}/data/movies:/data
+
+  tv:
+    <<: *hopper
+    container_name: hopper-tv
+    environment:
+      <<: *common-env
+      HOPPER_NAME: tv
+      HOPPER_WATCH_DIR: /volume2/tv/_download
+      HOPPER_PROCESSED_DIR: sorted
+      HOPPER_UNPROCESSED_DIR: _unsorted
+      HOPPER_POSTPROCESS: cleanup; gotify; jellyfin
+      FILEBOT_LICENSE: ${FILEBOT_LICENSE:-}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /volume2/tv:/volume2/tv
+      - ${HOPPER_HOME}/scripts:/scripts:ro
+      - ${HOPPER_HOME}/data/tv:/data
+
+  music:
+    <<: *hopper
+    container_name: hopper-music
+    environment:
+      <<: *common-env
+      HOPPER_NAME: music
+      HOPPER_WATCH_DIR: /volume2/music/_download
+      HOPPER_PROCESSED_DIR: sorted
+      HOPPER_UNPROCESSED_DIR: _unsorted
+      HOPPER_POSTPROCESS: cleanup; gotify; jellyfin
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /volume2/music:/volume2/music
+      - ${HOPPER_HOME}/scripts:/scripts:ro
+      - ${HOPPER_HOME}/data/music:/data
+
+  books:
+    <<: *hopper
+    container_name: hopper-books
+    environment:
+      <<: *common-env
+      HOPPER_NAME: books
+      HOPPER_WATCH_DIR: /volume2/books/_download
+      HOPPER_PROCESSED_DIR: sorted
+      HOPPER_UNPROCESSED_DIR: _unsorted
+      HOPPER_POSTPROCESS: |                   # one script per line works too
+        cleanup "*.nfo" "*.url" "*.sfv"
+        _calibre-add
+        gotify
+      HOPPER_MAX_FILES: "25"                  # ebook-tools is slow
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /volume2/books:/volume2/books
+      - ${HOPPER_HOME}/scripts:/scripts:ro
+      - ${HOPPER_HOME}/data/books:/data
+
+  # -- the image, built here, never started as a service ------------------------------
+  hopper-image:
+    build: .
+    image: hopper:latest
+    profiles: ["build"]
+
+  # -- the web UI (to come) ---------------------------------------------------------------
+  # It reads every hopper's data folder and writes nothing but requests.
+  # No Docker socket, no shares:
+  #
+  # ui:
+  #   image: hopper-ui:latest
+  #   user: "${PUID}:${PGID}"
+  #   ports: ["8380:8380"]
+  #   volumes:
+  #     - ${HOPPER_HOME}/data:/hoppers     # finds /hoppers/*/hopper.db

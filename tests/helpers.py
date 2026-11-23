@@ -1,0 +1,219 @@
+"""Test helpers: a throwaway share, scripts, and a manager driven by a fake clock.
+
+``Env`` builds, in a temporary folder::
+
+    share/_download      the watch folder (Syncthing's, in real life)
+    share/processed      processed_dir
+    share/_unprocessed   unprocessed_dir
+    share/.hopper        scratch_dir
+    scripts/process, scripts/postprocess    "your" scripts
+    data/                hopper's database, logs, requests
+
+The library is the repository's own scripts/ folder, so the shipped scripts
+are what the tests run.
+
+The clock is fake: ``advance(seconds)`` moves it, and nothing waits for real
+time except the scripts themselves (real processes). ``run_until`` ticks the
+manager, giving scripts a moment of real time between ticks.
+
+Set TEST_ROOT to a folder on btrfs to run the tests with real reflinks.
+"""
+from __future__ import annotations
+
+import logging
+import os
+import shutil
+import sys
+import tempfile
+import time
+from pathlib import Path
+from typing import Callable, Dict, List, Optional
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parent
+sys.path.insert(0, str(REPO))
+
+from hopper import config  # noqa: E402
+from hopper.alerts import Alerts  # noqa: E402
+from hopper.manager import Manager  # noqa: E402
+from hopper.model import JobState  # noqa: E402
+
+LIBRARY = REPO / "scripts"
+FAKE_BIN = HERE / "bin"
+
+# hopper logs warnings and errors as it works; tests provoke plenty on purpose.
+if not os.environ.get("HOPPER_TEST_LOG"):
+    logging.getLogger("hopper").addHandler(logging.NullHandler())
+    logging.getLogger("hopper").propagate = False
+
+
+class FakeClock:
+    def __init__(self, start: float = 1_800_000_000.0):
+        self.now = start
+
+    def __call__(self) -> float:
+        return self.now
+
+    def advance(self, seconds: float) -> None:
+        self.now += seconds
+
+
+def temp_root() -> Path:
+    base = os.environ.get("TEST_ROOT")
+    return Path(tempfile.mkdtemp(prefix="hopper-test-", dir=base or None))
+
+
+class Env:
+    def __init__(self, test=None, name: str = "movies", process: Optional[str] = None,
+                 postprocess: Optional[str] = "none", extra_env: Optional[Dict[str, str]] = None,
+                 **pipeline):
+        self.root = temp_root()
+        if test is not None:
+            test.addCleanup(self.close)
+        self.share = self.root / "share"
+        self.watch = self.share / "_download"
+        self.processed = self.share / "processed"
+        self.unprocessed = self.share / "_unprocessed"
+        self.scratch = self.share / ".hopper"
+        self.scripts = self.root / "scripts"
+        self.data = self.root / "data"
+        for d in (self.watch, self.scripts / "process", self.scripts / "postprocess"):
+            d.mkdir(parents=True)
+        self.clock = FakeClock()
+        self.sent: List[tuple] = []
+        self.docker_log = self.root / "docker.log"
+        self.env = {
+            "HOPPER_NAME": name, "HOPPER_WATCH_DIR": str(self.watch),
+            "HOPPER_DATA_DIR": str(self.data), "HOPPER_SCRIPTS_DIR": str(self.scripts),
+            "HOPPER_LIBRARY_DIR": str(LIBRARY), "HOPPER_QUIET_SECONDS": "60",
+            "HOPPER_SCAN_SECONDS": "10",
+            "PATH": f"{FAKE_BIN}:{os.environ.get('PATH', '/usr/bin:/bin')}",
+            "DOCKER_LOG": str(self.docker_log),
+        }
+        if process:
+            self.env["HOPPER_PROCESS"] = process
+        if postprocess is not None:
+            self.env["HOPPER_POSTPROCESS"] = postprocess
+        for key, value in pipeline.items():
+            self.env["HOPPER_" + key.upper()] = str(value)
+        self.env.update(extra_env or {})
+        self.manager: Optional[Manager] = None
+        # hopper itself runs `docker` too (to remove a job's containers): the stand-in
+        if str(FAKE_BIN) not in os.environ.get("PATH", ""):
+            os.environ["PATH"] = f"{FAKE_BIN}:{os.environ.get('PATH', '')}"
+        os.environ["DOCKER_LOG"] = str(self.docker_log)
+
+    # -- set-up ---------------------------------------------------------------------------------
+
+    def config(self) -> config.Config:
+        return config.load(self.env)
+
+    def start(self) -> Manager:
+        cfg = self.config()
+        alerts = Alerts(cfg.settings.instance, {}, send=self._send)
+        self.manager = Manager(cfg, clock=self.clock, env=self.env, alerts=alerts)
+        alerts.history = self.manager._alert_history
+        self.manager.start()
+        return self.manager
+
+    def _send(self, title: str, message: str, priority: int) -> bool:
+        self.sent.append((title, message))
+        return True
+
+    def close(self) -> None:
+        if self.manager is not None:
+            try:
+                self.manager.shutdown()
+            except Exception:
+                pass
+            self.manager = None
+        shutil.rmtree(self.root, ignore_errors=True)
+
+    @property
+    def db(self):
+        return self.manager.db
+
+    def script(self, kind: str, name: str, body: str, shebang: str = "#!/bin/bash") -> Path:
+        path = self.scripts / kind / name
+        path.write_text(f"{shebang}\n{body.strip()}\n")
+        return path
+
+    def drop(self, rel: str, content: str = "x", mtime: Optional[float] = None) -> Path:
+        """A file arriving the way Syncthing delivers one: written aside, then renamed in."""
+        path = self.watch / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(f".syncthing.{path.name}.tmp")
+        tmp.write_text(content)
+        if mtime is not None:
+            os.utime(tmp, (mtime, mtime))
+        os.replace(tmp, path)
+        return path
+
+    # -- driving the manager ---------------------------------------------------------------------
+
+    def tick(self) -> None:
+        self.manager.tick()
+
+    def advance(self, seconds: float) -> None:
+        self.clock.advance(seconds)
+
+    def settle(self) -> None:
+        """Let the folder go quiet: a scan sees what arrived, quiet_seconds pass, a job starts."""
+        scan = self.manager.settings.scan_seconds
+        self.advance(scan)
+        self.tick()
+        p = self.manager.config.pipelines[0]
+        self.advance(p.quiet_seconds + scan + 1)
+        self.tick()
+
+    def run_until(self, done: Callable[[], bool], timeout: float = 15.0, step: float = 1.0) -> None:
+        deadline = time.monotonic() + timeout
+        while not done():
+            if time.monotonic() > deadline:
+                raise AssertionError("timed out waiting; history:\n" + self.history_text())
+            self.tick()
+            if done():
+                return
+            time.sleep(0.02)
+            self.advance(step)
+
+    def idle(self, pipeline: Optional[str] = None) -> bool:
+        names = [pipeline] if pipeline else self.manager.config.names
+        for name in names:
+            if self.db.jobs.active(name):
+                return False
+            for j in self.db.jobs.recent(pipeline=name, limit=20):
+                if j.state == JobState.QUEUED:
+                    return False
+        return True
+
+    def finish(self, timeout: float = 15.0) -> None:
+        self.run_until(self.idle, timeout)
+
+    def process(self, timeout: float = 15.0):
+        """Settle, run the job that starts, and return it, finished."""
+        self.settle()
+        self.finish(timeout)
+        return self.db.jobs.recent(kind="job", limit=1)[0]
+
+    # -- looking ---------------------------------------------------------------------------------
+
+    def files(self, folder: Path) -> Dict[str, str]:
+        """Every file under folder, relative path -> content."""
+        if not folder.is_dir():
+            return {}
+        return {p.relative_to(folder).as_posix(): p.read_text(errors="replace")
+                for p in sorted(folder.rglob("*")) if p.is_file()}
+
+    def outcomes(self, job) -> Dict[str, tuple]:
+        return {f.path: (f.outcome, f.final_path) for f in self.db.job_files.for_job(job.id)}
+
+    def history_text(self) -> str:
+        if not self.manager:
+            return ""
+        return "\n".join(f"  {e.at} {e.pipeline or ''} {e.job or ''} {e.event}: {e.detail or ''}"
+                         for e in reversed(self.db.history.recent(limit=60)))
+
+    def log(self, job) -> str:
+        path = self.data / "logs" / f"{job.name}.log"
+        return path.read_text() if path.exists() else ""

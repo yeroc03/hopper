@@ -1,0 +1,66 @@
+# Checks every push to main and every pull request. Publishes nothing: the
+# image is built on the NAS (see the README).
+#
+#   tests   lint, then the test suite on ext4 and again on btrfs (reflinks)
+#   image   builds the real Dockerfile, then runs hopper in it against
+#           Docker: tool containers, label cleanup, `docker stop` mid-job
+name: checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Lint
+        run: |
+          pip install -q pyflakes
+          python -m pyflakes hopper tests tests/bin/fake-filebot tests/bin/fake-wrtag \
+              scripts/postprocess/webhook.py
+          command -v shellcheck > /dev/null || sudo apt-get install -y -q shellcheck
+          shellcheck -x scripts/*/*.sh examples/media/*/*.sh tools/*.sh tools/hopper.bash \
+              tests/bin/docker tests/container/run.sh
+
+      - name: Tests on ext4
+        working-directory: tests
+        run: python -m unittest
+
+      - name: Tests on btrfs
+        run: |
+          sudo apt-get install -y -q btrfs-progs > /dev/null
+          truncate -s 1G "$RUNNER_TEMP/btrfs.img"
+          mkfs.btrfs -q "$RUNNER_TEMP/btrfs.img"
+          sudo mkdir -p /mnt/btr
+          sudo mount -o loop "$RUNNER_TEMP/btrfs.img" /mnt/btr
+          sudo chown "$(id -u):$(id -g)" /mnt/btr
+          cd tests && TEST_ROOT=/mnt/btr python -m unittest
+
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the image
+        run: docker build --pull -t hopper:ci .
+
+      - name: Look inside
+        run: |
+          docker run --rm hopper:ci version
+          docker run --rm --entrypoint docker hopper:ci --version
+          docker run --rm --entrypoint ls hopper:ci \
+              /usr/share/hopper/scripts/process /usr/share/hopper/scripts/postprocess
+
+      - name: Run hopper in a container
+        run: sudo tests/container/run.sh --image hopper:ci --base python:3.12-slim "$RUNNER_TEMP/ctest"

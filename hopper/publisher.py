@@ -1,0 +1,278 @@
+"""Publisher: once a job's script has finished, puts every file where it belongs.
+
+For a job whose script succeeded (exit code 0):
+
+- what the script put in output/ goes into processed_dir under the same
+  relative name, folders merging with what's already there. Nothing there is
+  ever replaced: an identical file already in place makes the new one a
+  duplicate (nothing to do); a different one is a clash, and the input goes
+  to unprocessed_dir raw, with the reason. A file the script made (an
+  extra) that clashes goes to the job's unprocessed folder under _extras/:
+  it may be hours of work, like an encode;
+- what the script left in the job folder outside output/ goes to
+  unprocessed_dir/job-0017, raw, at its original path;
+- an input whose copy is gone was consumed by the script.
+
+For a job whose script failed (or timed out, or was stopped), nothing is
+published: every input goes to unprocessed_dir/job-0017, raw.
+
+"Raw" means as it arrived: the job's own copy if the script left it as it
+was, else a fresh copy of the original from the watch folder.
+
+The leftovers gather in the job folder's .unprocessed/ first, and move to
+unprocessed_dir with one rename, so a folder in unprocessed_dir is always
+complete. Everything here can be run again after an interruption: each step
+checks what's already done.
+
+For a dry run, ``report`` works out the same answers without moving
+anything, and writes them to a report.
+"""
+from __future__ import annotations
+
+import csv
+import os
+from collections import Counter
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple
+
+from . import fsops, jobs
+from .config import Pipeline, Settings
+from .db import Database
+from .model import FileState, Job, JobFile, Outcome, DryStatus
+
+WHY = "why.txt"
+WHY_SPARE = "why.hopper.txt"     # if an input is itself called why.txt
+EXTRAS = "_extras"               # clashing files the script made, in the unprocessed folder
+
+
+class Publisher:
+    def __init__(self, db: Database, settings: Settings):
+        self.db = db
+        self.settings = settings
+
+    # -- real jobs ---------------------------------------------------------------------------
+
+    def finish(self, job: Job, p: Pipeline) -> Dict[str, int]:
+        """Publish a finished job (or put everything back raw, if it failed). Returns counts."""
+        folder = jobs.Folder(Path(job.folder)) if job.folder else jobs.Folder(
+            p.scratch_dir / job.name)
+        t = jobs.trace(folder) if folder.root.exists() else jobs.Trace()
+        script = job.process_script or "the process script"
+        failure = None if job.ok else (job.reason or f"{script} failed")
+
+        for jf in self.db.job_files.for_job(job.id):
+            if jf.outcome is not None:
+                continue
+            if jf.final_path is not None:            # placing it was interrupted
+                if self._already_placed(jf, p):
+                    self.db.job_files.decide(job.id, jf.path, Outcome.PROCESSED, jf.final_path)
+                    continue
+            if failure:
+                self._unprocessed(job, jf, failure)
+                continue
+            kind, where = jobs.classify((jf.staged_inode, jf.staged_gen), t)
+            if kind == jobs.PROCESSED:
+                self._place(job, jf, folder, where, p)
+            elif kind == jobs.LEFTOVER:
+                place = "" if where.startswith(jobs.INPUT + "/") else f" (as {where})"
+                self._unprocessed(job, jf, f"left in the job folder by {script}{place}")
+            else:
+                self.db.job_files.decide(job.id, jf.path, Outcome.CONSUMED,
+                                         reason=f"removed by {script}")
+
+        if not failure:
+            self._place_extras(job, t, folder, p)
+        self._gather_unprocessed(job, folder, t, p)
+
+        with self.db.transaction():
+            self.db.execute("UPDATE files SET state = ? WHERE job_id = ? AND state = ?",
+                            (FileState.HANDLED, job.id, FileState.IN_JOB))
+            counts = count_outcomes(self.db, job.id)
+            self.db.jobs.update(job.id, counts=counts, folder=None)
+        folder.remove()
+        return counts
+
+    def _already_placed(self, jf: JobFile, p: Pipeline) -> bool:
+        inode, gen = jobs.identity(p.processed_dir / jf.final_path)
+        return inode == jf.staged_inode and (gen is None or jf.staged_gen is None
+                                             or gen == jf.staged_gen)
+
+    def _place(self, job: Job, jf: JobFile, folder: jobs.Folder, where: str, p: Pipeline) -> None:
+        # Note where it's going first: if the container stops mid-move, the next
+        # attempt can tell whether the move happened.
+        self.db.job_files.decide(job.id, jf.path, None, final_path=where)
+        result, why = jobs.place(folder.output / where, p.processed_dir, where)
+        if result == jobs.PLACED:
+            self.db.job_files.decide(job.id, jf.path, Outcome.PROCESSED, where)
+        elif result == jobs.DUPLICATE:
+            self.db.job_files.decide(job.id, jf.path, Outcome.DUPLICATE, where,
+                                     "an identical file is already in the library")
+        else:
+            self.db.job_files.decide(job.id, jf.path, None)
+            self._unprocessed(job, jf, f"already in the library as {where} ({why})")
+
+    def _unprocessed(self, job: Job, jf: JobFile, reason: str) -> None:
+        # final_path is filled in once the job's unprocessed folder exists
+        self.db.job_files.decide(job.id, jf.path, Outcome.UNPROCESSED, None, reason)
+
+    def _place_extras(self, job: Job, t: jobs.Trace, folder: jobs.Folder, p: Pipeline) -> None:
+        staged = [(jf.staged_inode, jf.staged_gen) for jf in self.db.job_files.for_job(job.id)]
+        for rel in jobs.extras(staged, t):
+            self.db.extras.add(job.id, rel, Outcome.PROCESSED, final_path=rel)
+            result, why = jobs.place(folder.output / rel, p.processed_dir, rel)
+            if result == jobs.DUPLICATE:
+                self.db.extras.add(job.id, rel, Outcome.DUPLICATE,
+                                   "an identical file is already in the library", rel)
+            elif result == jobs.CLASH:
+                dst = folder.building / EXTRAS / rel
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                os.rename(folder.output / rel, dst)
+                self.db.extras.add(job.id, rel, Outcome.UNPROCESSED,
+                                   f"made by {job.process_script}, not placed as {rel} ({why})")
+
+    def _gather_unprocessed(self, job: Job, folder: jobs.Folder, t: jobs.Trace,
+                            p: Pipeline) -> None:
+        leftovers = [jf for jf in self.db.job_files.for_job(job.id)
+                     if jf.outcome == Outcome.UNPROCESSED]
+        made = [x for x in self.db.extras.for_job(job.id) if x.outcome == Outcome.UNPROCESSED]
+        if not leftovers and not made:
+            return
+        named = [r.final_path for r in leftovers + made if r.final_path]
+        if named and not folder.building.exists():
+            return                                   # moved into place before an interruption
+        target = (p.unprocessed_dir / named[0].split("/", 1)[0] if named
+                  else fsops.unique_path(p.unprocessed_dir / job.name))
+        source = Path(job.source) if job.source else p.watch_dir
+        for jf in leftovers:
+            dst = folder.building / jf.path
+            if os.path.lexists(dst):
+                continue                             # gathered before an interruption
+            src, how = jobs.raw_source((jf.staged_inode, jf.staged_gen), jf.size, jf.mtime_ns, t,
+                                       folder, source / jf.path, jf.inode, include_output=True)
+            if src is None:
+                self.db.job_files.decide(job.id, jf.path, Outcome.LOST, None,
+                                         f"{jf.reason}; {how}")
+                continue
+            jobs.take(src, how, dst, self.settings.staging)
+            if how == jobs.CHANGED_COPY:
+                self.db.job_files.decide(job.id, jf.path, Outcome.UNPROCESSED, None,
+                                         f"{jf.reason}; the original has left the watch "
+                                         "folder, so this is the script's changed copy")
+        kept = [jf for jf in self.db.job_files.for_job(job.id) if jf.outcome == Outcome.UNPROCESSED]
+        if not kept and not made:
+            fsops.remove_tree(folder.building)
+            return
+        with self.db.transaction():
+            for jf in kept:
+                self.db.job_files.decide(job.id, jf.path, Outcome.UNPROCESSED,
+                                         f"{target.name}/{jf.path}", jf.reason)
+            for x in made:
+                self.db.extras.add(job.id, x.path, Outcome.UNPROCESSED, x.reason,
+                                   f"{target.name}/{EXTRAS}/{x.path}")
+        write_why(folder.building, job, self.db)
+        p.unprocessed_dir.mkdir(parents=True, exist_ok=True)
+        os.rename(folder.building, target)
+        self.db.history.add("unprocessed", job.pipeline, job.name,
+                            f"{len(kept) + len(made)} files in {target}")
+
+
+    # -- dry runs ----------------------------------------------------------------------------
+
+    def report(self, job: Job, p: Pipeline) -> Path:
+        """Work out what a dry run's job would have done, and write it down."""
+        folder = jobs.Folder(Path(job.folder)) if job.folder else jobs.Folder(
+            p.scratch_dir / job.name)
+        t = jobs.trace(folder) if folder.root.exists() else jobs.Trace()
+        source = Path(job.source) if job.source else p.watch_dir
+        script = job.process_script or "the process script"
+        failure = None if job.ok else (job.reason or f"{script} failed")
+        rows: List[List[str]] = []
+
+        for jf in self.db.job_files.for_job(job.id):
+            if jf.outcome == Outcome.LOST:
+                rows.append([Outcome.LOST, jf.path, "", jf.reason or ""])
+                continue
+            if failure:
+                status, where, note = DryStatus.UNPROCESSED, jf.path, failure
+            else:
+                kind, where = jobs.classify((jf.staged_inode, jf.staged_gen), t)
+                note = ""
+                if kind == jobs.PROCESSED:
+                    result, why = jobs.preview(folder.output / where, p.processed_dir, where,
+                                               itself=source / jf.path)
+                    status = {jobs.PLACED: DryStatus.PROCESS, jobs.DUPLICATE: DryStatus.DUPLICATE,
+                              jobs.UNCHANGED: DryStatus.UNCHANGED, jobs.CLASH: DryStatus.CLASH}[result]
+                    note = why or ""
+                elif kind == jobs.LEFTOVER:
+                    status, where = DryStatus.UNPROCESSED, jf.path
+                    note = f"left in the job folder by {script}"
+                else:
+                    status, where, note = DryStatus.CONSUMED, "", f"removed by {script}"
+            self.db.job_files.decide(job.id, jf.path, status, where or None, note or None)
+            rows.append([status, jf.path, where or "", note])
+
+        if not failure:
+            staged = [(jf.staged_inode, jf.staged_gen) for jf in self.db.job_files.for_job(job.id)]
+            for rel in jobs.extras(staged, t):
+                result, why = jobs.preview(folder.output / rel, p.processed_dir, rel)
+                status = {jobs.PLACED: DryStatus.EXTRA, jobs.DUPLICATE: DryStatus.DUPLICATE,
+                          jobs.UNCHANGED: DryStatus.UNCHANGED, jobs.CLASH: DryStatus.CLASH}[result]
+                self.db.extras.add(job.id, rel, status, why, rel)
+                rows.append([status, "", rel, why or "made by " + script])
+
+        path = self.settings.reports_dir / f"{job.name}.tsv"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        with open(tmp, "w", newline="") as fh:
+            out = csv.writer(fh, delimiter="\t", lineterminator="\n")
+            out.writerow(["status", "from", "to", "note"])
+            for row in rows:
+                out.writerow([escape(v) for v in row])
+        os.replace(tmp, path)
+        with self.db.transaction():
+            counts = dict(Counter(r[0] for r in rows))
+            self.db.jobs.update(job.id, counts=counts, report=str(path), folder=None)
+        folder.remove()
+        return path
+
+
+def count_outcomes(db: Database, job_id: int) -> Dict[str, int]:
+    """How many of a job's files ended up where: {"processed": 3, "unprocessed": 1, ...}."""
+    c = Counter(jf.outcome for jf in db.job_files.for_job(job_id) if jf.outcome)
+    for x in db.extras.for_job(job_id):
+        c["extra " + x.outcome] += 1
+    return dict(c)
+
+
+def escape(text: str) -> str:
+    """A name fit for one tab-separated field: backslash, tab and newline written as \\\\, \\t, \\n."""
+    return text.replace("\\", "\\\\").replace("\t", "\\t").replace("\n", "\\n")
+
+
+def why_lines(job: Job, files: List[Tuple[str, str]]) -> List[str]:
+    lines = [f"hopper {job.name} ({job.pipeline})",
+             (f"{job.script_label} exited with {job.exit_code}" if job.exit_code is not None
+              else (job.reason or "the process script didn't run")),
+             "", "Why each file is here:"]
+    width = min(60, max((len(path) for path, _ in files), default=0))
+    for path, reason in files:
+        lines.append(f"  {path:<{width}}  {reason}")
+    return lines
+
+
+def write_why(folder: Path, job: Job, db: Database) -> Optional[Path]:
+    """Write (or rewrite, or remove) the note in a job's unprocessed folder."""
+    files = [(jf.path, jf.reason or "") for jf in db.job_files.for_job(job.id)
+             if jf.outcome == Outcome.UNPROCESSED]
+    files += [(f"{EXTRAS}/{x.path}", x.reason or "") for x in db.extras.for_job(job.id)
+              if x.outcome == Outcome.UNPROCESSED]
+    taken = {jf.path for jf in db.job_files.for_job(job.id)}
+    path = folder / (WHY_SPARE if WHY in taken else WHY)
+    if not files:
+        path.unlink(missing_ok=True)
+        return None
+    if folder.is_dir():
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text("\n".join(why_lines(job, files)) + "\n")
+        os.replace(tmp, path)
+    return path

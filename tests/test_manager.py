@@ -1,0 +1,692 @@
+"""The whole loop, end to end: real scripts, real files, a fake clock."""
+import os
+import unittest
+
+from helpers import Env
+
+from hopper import inbox
+from hopper.model import FileState, JobState, Outcome
+
+MOVE_ALL = 'cd "$1" && find . -type f -print0 | while IFS= read -r -d "" f; do ' \
+           'mkdir -p "$2/$(dirname "$f")"; mv "$f" "$2/$f"; done'
+
+
+class CopyTests(unittest.TestCase):
+    def test_copy_places_every_file_and_records_it(self):
+        env = Env(self, process="copy")
+        env.start()
+        env.tick()                                   # first scan: nothing yet
+        env.drop("Some.Movie.2020/movie.mkv", "movie")
+        env.drop("Some.Movie.2020/sub/en.srt", "subs")
+        job = env.process()
+        self.assertEqual(job.state, JobState.DONE)
+        self.assertEqual(env.files(env.processed),
+                         {"Some.Movie.2020/movie.mkv": "movie", "Some.Movie.2020/sub/en.srt": "subs"})
+        self.assertEqual(env.outcomes(job), {
+            "Some.Movie.2020/movie.mkv": (Outcome.PROCESSED, "Some.Movie.2020/movie.mkv"),
+            "Some.Movie.2020/sub/en.srt": (Outcome.PROCESSED, "Some.Movie.2020/sub/en.srt")})
+        self.assertEqual(env.files(env.watch)["Some.Movie.2020/movie.mkv"], "movie")  # untouched
+        self.assertFalse((env.scratch / job.name).exists())                         # tidied
+        self.assertEqual(env.db.files.count("movies", FileState.HANDLED), 2)
+        self.assertEqual(job.counts_dict, {"processed": 2})
+        self.assertFalse(env.unprocessed.exists() and any(env.unprocessed.iterdir()))
+
+    def test_first_scan_counts_what_is_there_as_seen(self):
+        env = Env(self, process="copy")
+        env.drop("old/file.mkv")
+        env.start()
+        env.settle()
+        env.finish()
+        self.assertEqual(env.db.jobs.recent(), [])
+        self.assertEqual(env.db.files.count("movies", FileState.HANDLED), 1)
+
+    def test_first_scan_null_processes_what_is_there(self):
+        env = Env(self, process="copy", first_scan="null")
+        env.drop("old/file.mkv", "old")
+        env.start()
+        job = env.process()
+        self.assertEqual(job.counts_dict, {"processed": 1})
+
+    def test_waits_for_a_quiet_folder(self):
+        env = Env(self, process="copy")
+        env.start()
+        env.tick()
+        env.drop("a/1.mkv")
+        env.tick()
+        env.advance(30)
+        env.drop("a/2.mkv")
+        env.advance(10)
+        env.tick()
+        env.advance(40)                 # 50 s since the last change: not quiet yet (60)
+        env.tick()
+        self.assertEqual(env.db.jobs.recent(), [])
+        env.advance(20)
+        env.tick()
+        self.assertEqual(len(env.db.jobs.recent()), 1)
+
+    def test_a_growing_temp_file_holds_the_folder(self):
+        env = Env(self, process="copy")
+        env.start()
+        env.tick()
+        env.drop("a/1.mkv")
+        temp = env.watch / "a" / ".syncthing.2.mkv.tmp"
+        temp.write_text("partial")
+        env.advance(200)
+        env.tick()
+        self.assertEqual(env.db.jobs.recent(), [])          # the temp file is new: busy
+        env.advance(31 * 60)                                  # stalled: stops counting
+        env.tick()
+        env.advance(70)
+        env.tick()
+        self.assertEqual(len(env.db.jobs.recent()), 1)
+
+    def test_redownload_is_processed_again(self):
+        env = Env(self, process="copy")
+        env.start()
+        env.tick()
+        env.drop("a/1.mkv", "first")
+        env.process()
+        env.drop("a/1.mkv", "second")                     # same name, new inode
+        job = env.process()
+        self.assertEqual(job.number, 2)
+        outcome, _ = env.outcomes(job)["a/1.mkv"]
+        self.assertEqual(outcome, Outcome.UNPROCESSED)     # the library already has a/1.mkv
+        self.assertIn("already in the library", env.db.job_files.for_job(job.id)[0].reason)
+        self.assertEqual(env.files(env.unprocessed / "job-0002")["a/1.mkv"], "second")
+
+
+class ContractTests(unittest.TestCase):
+    """What a process script does in its job folder, and what hopper makes of it."""
+
+    def test_null_sends_everything_raw_to_unprocessed(self):
+        env = Env(self, process="null")
+        env.start()
+        env.tick()
+        env.drop("Rel/a.mkv", "a")
+        env.drop("Rel/b.nfo", "b")
+        job = env.process()
+        self.assertEqual(job.state, JobState.DONE)
+        folder = env.unprocessed / "job-0001"
+        got = env.files(folder)
+        self.assertEqual({k: v for k, v in got.items() if k != "why.txt"},
+                         {"Rel/a.mkv": "a", "Rel/b.nfo": "b"})
+        self.assertIn("left in the job folder by null.sh", got["why.txt"])
+        self.assertEqual(env.outcomes(job)["Rel/a.mkv"], (Outcome.UNPROCESSED, "job-0001/Rel/a.mkv"))
+
+    def test_moved_left_and_consumed(self):
+        env = Env(self)
+        env.script("process", "movies.sh", '''
+mkdir -p "$2/Movie (2020)"
+mv "$1/Rel/movie.mkv" "$2/Movie (2020)/Movie (2020).mkv"
+rm "$1/Rel/source.m2ts"
+echo poster > "$2/Movie (2020)/poster.jpg"
+''')
+        env.start()
+        env.tick()
+        env.drop("Rel/movie.mkv", "movie")
+        env.drop("Rel/sample.mkv", "sample")
+        env.drop("Rel/source.m2ts", "source")
+        job = env.process()
+        self.assertEqual(env.outcomes(job), {
+            "Rel/movie.mkv": (Outcome.PROCESSED, "Movie (2020)/Movie (2020).mkv"),
+            "Rel/sample.mkv": (Outcome.UNPROCESSED, "job-0001/Rel/sample.mkv"),
+            "Rel/source.m2ts": (Outcome.CONSUMED, None)})
+        self.assertEqual(env.files(env.processed), {"Movie (2020)/Movie (2020).mkv": "movie",
+                                                    "Movie (2020)/poster.jpg": "poster\n"})
+        extras = env.db.extras.for_job(job.id)
+        self.assertEqual([(x.path, x.outcome) for x in extras],
+                         [("Movie (2020)/poster.jpg", Outcome.PROCESSED)])
+        self.assertEqual(job.counts_dict, {"processed": 1, "unprocessed": 1, "consumed": 1,
+                                           "extra processed": 1})
+        changes = (env.data / "changes" / "job-0001.tsv").read_text().splitlines()
+        self.assertEqual(sorted(changes), sorted([
+            "processed\tRel/movie.mkv\tMovie (2020)/Movie (2020).mkv",
+            "unprocessed\tRel/sample.mkv\tRel/sample.mkv",
+            "consumed\tRel/source.m2ts\t-",
+            "extra\t-\tMovie (2020)/poster.jpg"]))
+
+    def test_failure_publishes_nothing_and_restores_raw(self):
+        env = Env(self)
+        env.script("process", "movies.sh", '''
+echo tagged >> "$1/Rel/a.flac"
+mv "$1/Rel/b.flac" "$2/b.flac"
+echo "the database said no" >&2
+exit 3
+''')
+        env.start()
+        env.tick()
+        env.drop("Rel/a.flac", "a")
+        env.drop("Rel/b.flac", "b")
+        job = env.process()
+        self.assertEqual(job.state, JobState.FAILED)
+        self.assertEqual(job.exit_code, 3)
+        self.assertIn("the database said no", job.reason)
+        self.assertEqual(env.files(env.processed), {})
+        got = env.files(env.unprocessed / "job-0001")
+        self.assertEqual(got["Rel/a.flac"], "a")          # fresh from the watch folder, not "a tagged"
+        self.assertEqual(got["Rel/b.flac"], "b")          # moved back from output/, raw
+        self.assertIn("exited with 3", got["why.txt"])
+
+    def test_identical_file_is_a_duplicate_and_different_one_a_clash(self):
+        env = Env(self, process="copy")
+        env.processed.mkdir(parents=True)
+        (env.processed / "Rel").mkdir()
+        (env.processed / "Rel" / "same.mkv").write_text("same")
+        (env.processed / "Rel" / "other.mkv").write_text("old")
+        env.start()
+        env.tick()
+        env.drop("Rel/same.mkv", "same")
+        env.drop("Rel/other.mkv", "new")
+        env.drop("Rel/new.mkv", "brand new")
+        job = env.process()
+        out = env.outcomes(job)
+        self.assertEqual(out["Rel/same.mkv"], (Outcome.DUPLICATE, "Rel/same.mkv"))
+        self.assertEqual(out["Rel/other.mkv"], (Outcome.UNPROCESSED, "job-0001/Rel/other.mkv"))
+        self.assertEqual(out["Rel/new.mkv"], (Outcome.PROCESSED, "Rel/new.mkv"))
+        self.assertEqual((env.processed / "Rel" / "other.mkv").read_text(), "old")   # never replaced
+        self.assertEqual((env.unprocessed / "job-0001" / "Rel" / "other.mkv").read_text(), "new")
+
+    def test_a_name_differing_only_in_case_is_a_clash(self):
+        env = Env(self, process="copy")
+        (env.processed / "rel").mkdir(parents=True)
+        (env.processed / "rel" / "x.mkv").write_text("x")
+        env.start()
+        env.tick()
+        env.drop("Rel/y.mkv", "y")
+        job = env.process()
+        outcome, _ = env.outcomes(job)["Rel/y.mkv"]
+        self.assertEqual(outcome, Outcome.UNPROCESSED)
+        self.assertIn("only in case", env.db.job_files.for_job(job.id)[0].reason)
+
+    def test_a_clashing_extra_is_kept_in_unprocessed(self):
+        env = Env(self)
+        env.script("process", "movies.sh", MOVE_ALL + '\necho new > "$2/Rel/cover.jpg"')
+        (env.processed / "Rel").mkdir(parents=True)
+        (env.processed / "Rel" / "cover.jpg").write_text("old")
+        env.start()
+        env.tick()
+        env.drop("Rel/a.flac", "a")
+        job = env.process()
+        extras = env.db.extras.for_job(job.id)
+        self.assertEqual([(x.path, x.outcome, x.final_path) for x in extras],
+                         [("Rel/cover.jpg", Outcome.UNPROCESSED, "job-0001/_extras/Rel/cover.jpg")])
+        self.assertEqual((env.processed / "Rel" / "cover.jpg").read_text(), "old")
+        folder = env.unprocessed / "job-0001"
+        self.assertEqual((folder / "_extras" / "Rel" / "cover.jpg").read_text(), "new\n")
+        self.assertIn("_extras/Rel/cover.jpg", (folder / "why.txt").read_text())
+        self.assertEqual(env.outcomes(job)["Rel/a.flac"][0], Outcome.PROCESSED)
+        changes = (env.data / "changes" / "job-0001.tsv").read_text()
+        self.assertIn("extra-unprocessed\t-\t_extras/Rel/cover.jpg", changes)
+
+    def test_max_files_keeps_releases_whole(self):
+        env = Env(self, process="copy", max_files=3)
+        env.start()
+        env.tick()
+        for name in ("a/1", "a/2", "b/1", "b/2", "c/1"):
+            env.drop(name)
+        env.settle()
+        env.finish()
+        jobs = sorted(env.db.jobs.recent(), key=lambda j: j.number)
+        sizes = [len(env.db.job_files.for_job(j.id)) for j in jobs]
+        self.assertEqual(sizes[0], 2)          # a/ only: adding b/ would make 4
+        env.run_until(lambda: env.db.files.count("movies", FileState.WAITING) == 0 and env.idle())
+        self.assertEqual(len(env.files(env.processed)), 5)
+
+    def test_timeout_stops_the_script(self):
+        env = Env(self, process_timeout_minutes=1)
+        env.script("process", "movies.sh", "sleep 30")
+        env.start()
+        env.tick()
+        env.drop("a.mkv")
+        env.settle()
+        env.tick()
+        self.assertEqual(env.db.jobs.recent()[0].state, JobState.RUNNING)
+        env.advance(61)
+        env.finish()
+        job = env.db.jobs.recent()[0]
+        self.assertEqual(job.state, JobState.FAILED)
+        self.assertIn("timed out after 1 minutes", job.reason)
+        self.assertTrue((env.unprocessed / "job-0001" / "a.mkv").exists())
+
+    def test_progress_is_shown(self):
+        env = Env(self)
+        env.script("process", "movies.sh", 'echo "halfway" > .progress; sleep 1; ' + MOVE_ALL)
+        env.start()
+        env.tick()
+        env.drop("a.mkv")
+        env.settle()
+        env.run_until(lambda: env.db.jobs.recent()[0].progress == "halfway", timeout=5, step=0)
+        env.finish()
+
+    def test_a_process_script_with_arguments(self):
+        env = Env(self, process='suffix " (new)"')
+        env.start()
+        env.tick()
+        env.drop("Rel/a.mkv", "a")
+        job = env.process()
+        self.assertEqual(env.files(env.processed), {"Rel/a (new).mkv": "a"})
+        self.assertEqual(job.command, ["suffix.sh", " (new)"])
+        self.assertIn('suffix.sh', env.log(job))
+        rid = inbox.submit(env.data / "requests", "dry_run", process="prefix 'x '",
+                           source=str(env.processed))
+        env.tick()
+        self.assertTrue(inbox.wait(env.data / "requests", rid, seconds=0)["ok"])
+        env.finish()
+        dry = env.db.jobs.recent(kind="dry")[0]
+        self.assertEqual(dry.command, ["prefix.sh", "x "])
+        report = (env.data / "dry-runs" / f"{dry.name}.tsv").read_text().splitlines()
+        self.assertEqual(report[1], "process\tRel/a (new).mkv\tRel/x a (new).mkv\t")
+
+    def test_script_environment(self):
+        env = Env(self, extra_env={"MY_SETTING": "kept"})
+        env.script("process", "movies.sh", '''
+env | grep -E '^(HOPPER_|MY_SETTING)' | sort > "$2/env.txt"
+pwd >> "$2/env.txt"
+''')
+        env.start()
+        env.tick()
+        env.drop("a.mkv")
+        job = env.process()
+        text = (env.processed / "env.txt").read_text()
+        self.assertIn("MY_SETTING=kept", text)
+        self.assertIn(f"HOPPER_JOB={job.name}", text)
+        self.assertIn(f"HOPPER_JOB_DIR={env.scratch / job.name}", text)
+        self.assertIn(f"HOPPER_LABEL=hopper.job=movies/{job.name}", text)
+        self.assertIn(f"HOPPER_USER={os.getuid()}:{os.getgid()}", text)
+        self.assertIn("HOPPER_PIPELINE=movies", text)
+        self.assertIn(f"HOPPER_SCRIPT_DIR={env.scripts / 'process'}", text)
+        self.assertNotIn("HOPPER_WATCH_DIR", text)      # hopper's own settings stay hopper's
+        self.assertIn(str(env.scratch / job.name), text.splitlines()[-1])   # cwd
+
+    def test_tool_container_example(self):
+        env = Env(self, process="archive")
+        env.start()
+        env.tick()
+        env.drop("Photos/1.jpg", "one")
+        env.drop("notes.txt", "notes")
+        job = env.process()
+        self.assertEqual(job.state, JobState.DONE, env.log(job))
+        self.assertEqual(sorted(env.files(env.processed)), ["Photos.tar.gz", "notes.txt.tar.gz"])
+        self.assertEqual({o for o, _ in env.outcomes(job).values()}, {Outcome.CONSUMED})
+        calls = env.docker_log.read_text()
+        self.assertIn(f"--label hopper.job=movies/{job.name}", calls)
+        self.assertIn(f"ps -aq --filter label=hopper.job=movies/{job.name}", calls)
+
+
+class WaitingForAScriptTests(unittest.TestCase):
+    def test_no_script_waits_and_alerts_once(self):
+        env = Env(self)
+        env.start()
+        env.tick()
+        env.drop("a.mkv")
+        env.settle()
+        for _ in range(3):
+            env.advance(20)
+            env.tick()
+        self.assertEqual(env.db.jobs.recent(), [])
+        row = env.db.pipelines.get("movies")
+        self.assertEqual(row.status, "no script")
+        self.assertEqual(len([s for s in env.sent if "no process script" in s[0]]), 1)
+        env.script("process", "movies.sh", MOVE_ALL)
+        env.advance(20)
+        env.finish()
+        env.run_until(lambda: env.db.files.count("movies", FileState.WAITING) == 0 and env.idle())
+        self.assertEqual(env.files(env.processed), {"a.mkv": "x"})
+
+    def test_one_script_is_enough(self):
+        env = Env(self, name="anything")
+        env.script("process", "whatever.sh", MOVE_ALL)
+        env.start()
+        env.tick()
+        env.drop("a.mkv")
+        job = env.process()
+        self.assertEqual(job.process_script, "whatever.sh")
+        self.assertEqual(job.state, JobState.DONE)
+
+
+class PostprocessTests(unittest.TestCase):
+    def test_runs_in_name_order_with_its_arguments(self):
+        env = Env(self, process="null", postprocess="")
+        del env.env["HOPPER_POSTPROCESS"]                 # unset: every script in postprocess/
+        env.script("postprocess", "20-second.sh", 'echo "second $#" >> "%s"' % (env.root / "post.txt"))
+        env.script("postprocess", "10-first.sh", '''
+{ echo "first $1 | $2"; cat "$3"; echo "$HOPPER_RESULT"; } > "%s"
+''' % (env.root / "post.txt"))
+        env.script("postprocess", "_manual.sh", "exit 9")
+        env.start()
+        env.tick()
+        env.drop("Rel/a.nfo", "n")
+        job = env.process()
+        text = (env.root / "post.txt").read_text()
+        self.assertIn(f"first {env.unprocessed / 'job-0001'} | {env.processed}", text)
+        self.assertIn("unprocessed\tRel/a.nfo\tRel/a.nfo", text)
+        self.assertIn("ok", text)
+        runs = env.db.post_runs.for_job(job.id)
+        self.assertEqual([r.script for r in runs], ["10-first.sh", "20-second.sh"])
+
+    def test_cleanup_trashes_and_tidies(self):
+        env = Env(self, process="null", postprocess="cleanup")
+        env.start()
+        env.tick()
+        env.drop("Rel/info.nfo", "n")
+        env.drop("Rel/Sample/clip.mkv", "s")
+        env.drop("Rel/keep.mkv", "k")
+        job = env.process()
+        out = env.outcomes(job)
+        self.assertEqual(out["Rel/info.nfo"][0], Outcome.TRASHED)
+        self.assertEqual(out["Rel/Sample/clip.mkv"][0], Outcome.TRASHED)
+        self.assertEqual(out["Rel/keep.mkv"][0], Outcome.UNPROCESSED)
+        folder = env.unprocessed / "job-0001"
+        self.assertEqual(sorted(env.files(folder)), ["Rel/keep.mkv", "why.txt"])
+        self.assertNotIn("info.nfo", (folder / "why.txt").read_text())
+        self.assertEqual(env.db.jobs.get(job.id).counts_dict, {"trashed": 2, "unprocessed": 1})
+
+    def test_cleanup_of_everything_removes_the_folder(self):
+        env = Env(self, process="null", postprocess="cleanup")
+        env.start()
+        env.tick()
+        env.drop("Rel/info.nfo", "n")
+        env.process()
+        self.assertFalse((env.unprocessed / "job-0001").exists())
+
+    def test_runs_after_a_failed_job_too(self):
+        env = Env(self, postprocess="note")
+        env.script("process", "movies.sh", "exit 1")
+        env.script("postprocess", "_note.sh",
+                   f'echo "$HOPPER_RESULT: $HOPPER_REASON" > "{env.root / "note.txt"}"')
+        env.env["HOPPER_POSTPROCESS"] = "_note"
+        env.start()
+        env.tick()
+        env.drop("a.mkv")
+        env.process()
+        self.assertEqual((env.root / "note.txt").read_text().strip(),
+                         "failed: movies.sh exited with 1")
+
+    def test_a_missing_named_script_is_noted_and_skipped(self):
+        env = Env(self, process="null", postprocess="nosuch; null")
+        env.start()
+        env.tick()
+        env.drop("a.mkv")
+        job = env.process()
+        runs = env.db.post_runs.for_job(job.id)
+        self.assertEqual([(r.script, r.exit_code) for r in runs], [("nosuch", None), ("null.sh", 0)])
+        self.assertTrue(any("postprocess script missing" in t for t, _ in env.sent))
+
+    def test_post_again(self):
+        env = Env(self, process="null", postprocess="count")
+        counter = env.root / "count.txt"
+        env.script("postprocess", "count.sh", f'echo x >> "{counter}"')
+        env.start()
+        env.tick()
+        env.drop("a.mkv")
+        job = env.process()
+        inbox.submit(env.data / "requests", "post", job=job.name)
+        env.finish()
+        env.run_until(lambda: len(counter.read_text().split()) == 2 and env.idle())
+
+
+class RequestTests(unittest.TestCase):
+    def ask(self, env, action, **fields):
+        rid = inbox.submit(env.data / "requests", action, **fields)
+        env.tick()
+        return inbox.wait(env.data / "requests", rid, seconds=0)
+
+    def test_pause_and_resume(self):
+        env = Env(self, process="copy")
+        env.start()
+        env.tick()
+        self.assertTrue(self.ask(env, "pause")["ok"])
+        env.drop("a.mkv")
+        env.settle()
+        env.advance(100)
+        env.tick()
+        self.assertEqual(env.db.jobs.recent(), [])
+        self.assertEqual(env.db.pipelines.get("movies").status, "paused")
+        self.assertTrue(self.ask(env, "resume")["ok"])
+        env.finish()
+        env.run_until(lambda: env.files(env.processed) == {"a.mkv": "x"})
+
+    def test_stop(self):
+        env = Env(self)
+        env.script("process", "movies.sh", "sleep 60")
+        env.start()
+        env.tick()
+        env.drop("a.mkv")
+        env.settle()
+        answer = self.ask(env, "stop", pipeline="movies")
+        self.assertTrue(answer["ok"], answer)
+        env.finish()
+        job = env.db.jobs.recent()[0]
+        self.assertEqual(job.state, JobState.FAILED)
+        self.assertIn("stopped by request", job.reason)
+        self.assertTrue((env.unprocessed / "job-0001" / "a.mkv").exists())
+
+    def test_retry(self):
+        env = Env(self, process="null")
+        env.start()
+        env.tick()
+        env.drop("Rel/a.mkv", "a")
+        job = env.process()
+        self.assertTrue((env.unprocessed / "job-0001" / "Rel" / "a.mkv").exists())
+        env.env["HOPPER_PROCESS"] = "copy"                  # fix the pipeline, restart
+        env.manager.shutdown()
+        env.start()
+        answer = self.ask(env, "retry", job=job.name)
+        self.assertTrue(answer["ok"], answer)
+        self.assertFalse((env.unprocessed / "job-0001").exists())     # the leftover went
+        env.finish()
+        env.run_until(lambda: env.files(env.processed) == {"Rel/a.mkv": "a"})
+        self.assertEqual(env.outcomes(job)["Rel/a.mkv"][0], Outcome.RETRIED)
+
+    def test_retry_keeps_leftovers_whose_originals_left(self):
+        env = Env(self, process="null")
+        env.start()
+        env.tick()
+        env.drop("a.mkv")
+        job = env.process()
+        (env.watch / "a.mkv").unlink()
+        answer = self.ask(env, "retry", job=job.name)
+        self.assertFalse(answer["ok"])
+        self.assertIn("1 can't be", answer["message"])
+        self.assertTrue((env.unprocessed / "job-0001" / "a.mkv").exists())
+
+    def test_reset_null_then_now(self):
+        env = Env(self, process="copy")
+        env.drop("old.mkv", "old")
+        env.start()
+        env.tick()
+        answer = self.ask(env, "reset", mode="null")
+        self.assertTrue(answer["ok"], answer)
+        env.settle()
+        env.finish()
+        self.assertEqual(env.files(env.processed), {"old.mkv": "old"})
+        env.drop("new.mkv", "new")
+        env.tick()
+        self.assertTrue(self.ask(env, "reset", mode="now")["ok"])
+        env.settle()
+        env.finish()
+        self.assertNotIn("new.mkv", env.files(env.processed))
+
+    def test_bad_requests_are_answered(self):
+        env = Env(self, process="copy")
+        env.start()
+        self.assertFalse(self.ask(env, "retry", job="job-0042")["ok"])
+        self.assertFalse(self.ask(env, "pause", pipeline="nope")["ok"])
+        (env.data / "requests" / "garbage.json").write_text("{not json")
+        env.tick()
+        answer = inbox.wait(env.data / "requests", "garbage", seconds=0)
+        self.assertFalse(answer["ok"])
+
+
+class DryRunTests(unittest.TestCase):
+    def test_dry_run_over_the_watch_folder(self):
+        env = Env(self, process="copy")
+        env.drop("Rel/a.mkv", "a")
+        env.start()
+        env.tick()
+        rid = inbox.submit(env.data / "requests", "dry_run")
+        env.tick()
+        answer = inbox.wait(env.data / "requests", rid, seconds=0)
+        self.assertEqual(answer["job"], "dry-0001")
+        env.finish()
+        dry = env.db.jobs.recent(kind="dry")[0]
+        self.assertEqual(dry.state, JobState.DONE)
+        self.assertEqual(env.files(env.processed), {})                 # nothing published
+        report = (env.data / "dry-runs" / "dry-0001.tsv").read_text().splitlines()
+        self.assertEqual(report[1], "process\tRel/a.mkv\tRel/a.mkv\t")
+        self.assertEqual(env.db.jobs.recent(kind="job"), [])            # own numbering
+
+    def test_dry_run_over_the_library_finds_it_unchanged(self):
+        env = Env(self, process="copy")
+        (env.processed / "Rel").mkdir(parents=True)
+        (env.processed / "Rel" / "a.mkv").write_text("a")
+        env.start()
+        inbox.submit(env.data / "requests", "dry_run", source=str(env.processed))
+        env.tick()
+        env.finish()
+        report = (env.data / "dry-runs" / "dry-0001.tsv").read_text().splitlines()
+        self.assertEqual(report[1].split("\t")[0], "unchanged")
+        self.assertEqual((env.processed / "Rel" / "a.mkv").read_text(), "a")
+
+
+class RecoveryTests(unittest.TestCase):
+    def crash(self, env):
+        """The container dies: children killed, nothing tidied."""
+        for child in env.manager.lifecycle.children.values():
+            os.killpg(child.proc.pid, 9)
+            child.proc.wait()
+        env.manager.db.close()
+        for fd in env.manager.locks.values():
+            os.close(fd)
+        env.manager = None
+
+    def test_an_interrupted_job_runs_again_then_gives_up(self):
+        env = Env(self)
+        env.script("process", "movies.sh", "sleep 60")
+        env.start()
+        env.tick()
+        env.drop("a.mkv", "a")
+        env.settle()
+        self.crash(env)
+        env.start()
+        env.tick()
+        job = env.db.jobs.recent()[0]
+        self.assertEqual((job.state, job.attempt), (JobState.RUNNING, 2))
+        self.crash(env)
+        env.start()
+        env.finish()
+        job = env.db.jobs.recent()[0]
+        self.assertEqual(job.state, JobState.FAILED)
+        self.assertIn("interrupted 2 times", job.reason)
+        self.assertEqual((env.unprocessed / "job-0001" / "a.mkv").read_text(), "a")
+
+    def test_a_clean_shutdown_is_not_an_attempt(self):
+        env = Env(self)
+        marker = env.root / "runs"
+        env.script("process", "movies.sh",
+                   f'echo run >> "{marker}"; [ "$(wc -l < "{marker}")" -ge 2 ] || sleep 60; ' + MOVE_ALL)
+        env.start()
+        env.tick()
+        env.drop("a.mkv", "a")
+        env.settle()
+        env.run_until(lambda: marker.exists(), step=0)
+        env.manager.shutdown()
+        env.start()
+        env.finish()
+        job = env.db.jobs.recent()[0]
+        self.assertEqual((job.state, job.attempt), (JobState.DONE, 1))
+        self.assertEqual(env.files(env.processed), {"a.mkv": "a"})
+
+    def test_original_gone_during_the_job_keeps_the_jobs_copy(self):
+        env = Env(self)
+        env.script("process", "movies.sh", "sleep 60")
+        env.start()
+        env.tick()
+        env.drop("a.mkv", "a")
+        env.settle()
+        self.crash(env)
+        (env.watch / "a.mkv").unlink()                  # Syncthing deleted it meanwhile
+        env.env["HOPPER_PROCESS_TIMEOUT_MINUTES"] = "1"
+        env.start()
+        env.tick()
+        env.advance(61)
+        env.finish()
+        self.assertEqual((env.unprocessed / "job-0001" / "a.mkv").read_text(), "a")
+
+    def test_publishing_twice_changes_nothing(self):
+        from hopper import jobs
+        env = Env(self, process="copy")
+        env.start()
+        env.tick()
+        for name in ("Rel/1", "Rel/2", "Rel/3"):
+            env.drop(name, name)
+        real_place = jobs.place
+        calls = []
+
+        def place_then_die(src, root, rel):
+            if len(calls) == 1:
+                raise RuntimeError("the container stopped here")
+            calls.append(rel)
+            return real_place(src, root, rel)
+
+        jobs.place = place_then_die
+        try:
+            env.settle()
+            env.run_until(lambda: env.db.jobs.recent()[0].state == JobState.PUBLISHING, step=0)
+            env.tick()
+        finally:
+            jobs.place = real_place
+        env.advance(30)
+        env.finish()
+        job = env.db.jobs.recent()[0]
+        self.assertEqual(job.state, JobState.DONE)
+        self.assertEqual(env.files(env.processed), {"Rel/1": "Rel/1", "Rel/2": "Rel/2",
+                                                    "Rel/3": "Rel/3"})
+        self.assertEqual(job.counts_dict, {"processed": 3})
+
+
+class LayoutTests(unittest.TestCase):
+    def test_a_second_hopper_on_the_same_folders_is_locked_out(self):
+        env = Env(self, process="copy")
+        env.start()
+        env.tick()
+        other = Env(self, process="copy")
+        other.env.update({k: env.env[k] for k in ("HOPPER_WATCH_DIR",)})
+        other.start()
+        other.tick()
+        self.assertEqual(other.db.pipelines.get("movies").status, "locked")
+
+    def test_chained_pipelines(self):
+        env = Env(self, process="copy")
+        tv = env.share / "tv"
+        cfg_file = env.root / "hopper.toml"
+        cfg_file.write_text(f'''
+[[pipeline]]
+name = "encode"
+watch_dir = "{env.watch}"
+processed_dir = "{tv}/_download"
+process_script = "copy"
+postprocess_scripts = []
+quiet_seconds = 60
+
+[[pipeline]]
+name = "tv"
+watch_dir = "{tv}/_download"
+process_script = "flatten"
+postprocess_scripts = []
+quiet_seconds = 60
+''')
+        for key in [k for k in env.env if k.startswith("HOPPER_") and k not in (
+                "HOPPER_DATA_DIR", "HOPPER_SCRIPTS_DIR", "HOPPER_LIBRARY_DIR", "HOPPER_SCAN_SECONDS")]:
+            del env.env[key]
+        env.env["HOPPER_CONFIG"] = str(cfg_file)
+        (tv / "_download").mkdir(parents=True)
+        env.start()
+        env.tick()
+        env.drop("Show/S01/e1.mkv", "e1")
+        env.run_until(lambda: (tv / "processed" / "e1.mkv").exists(), timeout=20, step=20)
+        self.assertEqual(env.files(tv / "processed"), {"e1.mkv": "e1"})
+
+
+if __name__ == "__main__":
+    unittest.main()

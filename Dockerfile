@@ -1,0 +1,43 @@
+# hopper: one image for every hopper container (one container per share).
+#
+#   docker build -t hopper:latest .
+#
+# Inside: the hopper command, Python's standard library (hopper needs
+# nothing else), bash and curl for scripts, the docker CLI (no daemon) so
+# scripts can run tool containers through the NAS's own Docker, and the
+# library of general scripts at /usr/share/hopper/scripts. Your own scripts
+# are mounted at /scripts.
+FROM python:3.12-slim
+
+# The docker CLI talks to the NAS's Docker through the mounted socket and
+# negotiates the API version down to it. DSM's Container Manager runs an
+# older Docker, so keep this from running far ahead of it. Any version at
+# https://download.docker.com/linux/static/stable/ will do.
+ARG DOCKER_VERSION=27.5.1
+
+RUN apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      bash ca-certificates coreutils curl findutils tzdata \
+ && rm -rf /var/lib/apt/lists/* \
+ && curl -fsSL "https://download.docker.com/linux/static/stable/$(uname -m)/docker-${DOCKER_VERSION}.tgz" \
+    | tar -xz --strip-components=1 -C /usr/local/bin docker/docker \
+ && docker --version
+
+WORKDIR /src
+COPY pyproject.toml README.md ./
+COPY hopper ./hopper
+RUN pip install --no-cache-dir . && rm -rf /src
+
+COPY scripts /usr/share/hopper/scripts
+COPY examples /usr/share/hopper/examples
+RUN chmod -R a+rX /usr/share/hopper \
+ && find /usr/share/hopper -name '*.sh' -o -name '*.py' | xargs chmod a+x
+
+WORKDIR /
+ENV PYTHONUNBUFFERED=1
+
+# Healthy while the manager's loop keeps going (see `hopper health`).
+HEALTHCHECK --interval=1m --timeout=15s --start-period=1m CMD ["hopper", "health"]
+
+ENTRYPOINT ["hopper"]
+CMD ["run"]
