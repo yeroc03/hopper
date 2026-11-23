@@ -92,14 +92,41 @@ One container may run several pipelines, though, when they belong together
 (a chain on one share, as above): each pipeline runs one job at a time, and
 pipelines never wait for each other.
 
-Two rules keep the file operations simple and safe:
+## Mounting a share: two rules
 
-- **A pipeline's scratch, processed and unprocessed folders are on one
-  filesystem** (one share): placing a file is a rename, so it's instant and
-  never half-done. The watch folder should be on it too, for reflinks;
-  otherwise every file is copied in full (and `hopper check` says so).
-- **Shares are mounted at the same path they have on the NAS**
-  (`/volume2/movies:/volume2/movies`), so the job folder paths scripts hand
-  to tool containers are real.
+```yaml
+volumes:
+  - /volume2/movies:/volume2/movies     # the whole share, once, at its own path
+```
 
-`hopper check` verifies both, and more.
+**1. Mount the share once, whole.** A pipeline's watch, processed and
+unprocessed folders and `.hopper` all go in through one mount, never one
+mount per folder. hopper places a file by renaming it and stages a copy
+by reflinking it, and Linux refuses both between two mounts, even when the
+two mounts are folders on the same disk (`_download` and `sorted` mounted
+separately, say). The rename isn't slow or partial; it just fails.
+
+hopper checks this. A pipeline whose scratch, processed and unprocessed
+folders aren't in one mount shows as "unavailable" and starts no jobs,
+because every job would stop at publishing. A watch folder in a different
+mount still works, but every file is copied in full instead of reflinked
+(`hopper check` warns).
+
+**2. Mount it at the path it has on the NAS.** hopper itself doesn't need
+this; the tools it hands paths to do. A script running a tool container
+gives Docker the job folder's path (`docker run -v
+"$HOPPER_JOB_DIR:/scratch/job"`), and Docker reads that path *on the NAS*,
+not inside hopper's container. Mounted elsewhere
+(`/volume2/movies:/media/movies`), hopper would hand Docker
+`/media/movies/.hopper/job-0017`, which doesn't exist on the NAS. Docker
+doesn't complain: it creates an empty folder there and mounts that, the
+tool finds nothing to do, and the job ends with every file in unprocessed
+and no clear error. The same goes for anything outside hopper given a path
+from it: CHANGES files, `why.txt`, `hopper job` and the web UI all show
+real NAS paths, ready to paste into a shell or find in File Station.
+
+`hopper check` compares the container's mounts with their sources (it asks
+Docker) and fails if a share's path inside differs from its path outside.
+
+`/scripts` and `/data` are the exception: hopper never hands their paths to
+anything outside its container, so they get short names.

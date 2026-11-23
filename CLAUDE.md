@@ -33,8 +33,8 @@ code at `/volume1/docker/hopper/repo`, scripts at
    The CLI and the web UI read through `hopper.view` and write only request
    files (`hopper.inbox`).
 5. Files are followed by inode **and generation** (`fsops.generation`):
-   ext4 reuses inode numbers immediately. Every move stays on one
-   filesystem, so it's a rename that keeps both.
+   ext4 reuses inode numbers immediately. Every move stays inside one
+   mount, so it's a rename that keeps both (`fsops.same_mount`).
 6. One job at a time per pipeline. Pipelines never wait for each other.
 7. Nothing escapes `Manager.tick`: each pipeline's turn is guarded. Under
    Docker's restart policy an escaping exception is a crash loop.
@@ -135,6 +135,11 @@ shellcheck -x scripts/*/*.sh examples/media/*/*.sh tools/*.sh tests/bin/docker
   `docker stop` mid-job. GitHub's CI (`.github/workflows/checks.yml`) runs
   the same test against the image built from the real `Dockerfile`
   (`--image hopper:ci`).
+- Renames, hard links and reflinks fail (EXDEV) between two bind mounts
+  even of the same disk, and `st_dev` is identical for both, so
+  `same_filesystem` can't tell: `same_mount` reads /proc/self/mountinfo.
+  `test_renames_fail_between_two_bind_mounts_of_one_disk` proves it when
+  run as root.
 - An upstream `.gitignore` of `.*/` silently kept `.github/` out of a commit
   in the ebook-tools fork: check `git status` lists a new hidden folder.
 - Script settings are shell command lines (`config.split_commands`):

@@ -114,6 +114,13 @@ folder) and keeps swatch's folder names, `sorted` and `_unsorted`.
    `_download` as seen, and processes only what arrives from now on. To
    process what's there too: `hopper movies reset null`.
 
+**Two rules for the mounts**, which `compose.yaml` already follows: mount
+each share **once, whole** (watch, processed, unprocessed and `.hopper` in
+one mount, so files can move by renaming), and **at the path it has on the
+NAS** (`/volume2/movies:/volume2/movies`), because scripts hand those
+paths to tool containers and Docker reads them on the NAS. Why, and what
+goes wrong otherwise: [Settings](docs/config.md#mounting-a-share-two-rules).
+
 In **Portainer**: Stacks > Add stack > Repository, point it at this repo
 and `compose.yaml`, and enter the variables from `.env.example` under
 Environment variables. Every hopper is set up in `compose.yaml` itself;

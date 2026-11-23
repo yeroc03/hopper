@@ -646,6 +646,17 @@ class RecoveryTests(unittest.TestCase):
 
 
 class LayoutTests(unittest.TestCase):
+    def test_folders_in_two_mounts_make_the_pipeline_unavailable(self):
+        from unittest import mock
+        env = Env(self, process="copy")
+        with mock.patch("hopper.fsops.same_mount", return_value=False):
+            env.start()
+            env.tick()
+        row = env.db.pipelines.get("movies")
+        self.assertEqual(row.status, "unavailable")
+        self.assertIn("mount the share once", row.status_detail)
+        self.assertTrue(any("folder unavailable" in title for title, _ in env.sent))
+
     def test_a_second_hopper_on_the_same_folders_is_locked_out(self):
         env = Env(self, process="copy")
         env.start()

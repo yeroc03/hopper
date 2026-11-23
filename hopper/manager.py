@@ -22,6 +22,9 @@ The rules it keeps:
 - It never creates a share: a pipeline's folders are created only inside a
   folder that already exists, so a share that isn't mounted shows as
   "unavailable" instead of quietly filling the container's own disk.
+- A pipeline whose scratch, processed and unprocessed folders aren't in one
+  mount is "unavailable" too: every job would stop at publishing, because
+  files can't be renamed from one mount to another.
 """
 from __future__ import annotations
 
@@ -35,7 +38,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Callable, Dict, Optional
 
-from . import __version__, inbox, scripts
+from . import __version__, fsops, inbox, scripts
 from .alerts import Alerts
 from .config import Config, Pipeline
 from .controls import Controls
@@ -251,6 +254,9 @@ class Manager:
                 path.mkdir()
             except OSError as exc:
                 return f"can't make {name} {path}: {exc.strerror}"
+        if not fsops.same_mount(p.scratch_dir, p.processed_dir, p.unprocessed_dir):
+            return ("scratch_dir, processed_dir and unprocessed_dir aren't inside one mount, so "
+                    "files can't be moved between them: mount the share once, whole")
         return None
 
     def lock(self, scratch_dir: Path) -> Optional[str]:

@@ -96,14 +96,15 @@ def check_pipeline(cfg: Config, p: Pipeline) -> List[Finding]:
     if fsops.inside(p.scratch_dir, p.watch_dir) and not _hidden_below(p.scratch_dir, p.watch_dir):
         out.append(Finding(ERROR, subject, "scratch_dir is inside the watch folder; give it a "
                            "name starting with a dot so scans skip it"))
-    existing = [x for x in (p.scratch_dir, p.processed_dir, p.unprocessed_dir) if _nearest(x)]
-    if existing and not fsops.same_filesystem(*existing):
+    if not fsops.same_mount(p.scratch_dir, p.processed_dir, p.unprocessed_dir):
         out.append(Finding(ERROR, subject, "scratch_dir, processed_dir and unprocessed_dir must be "
-                           "on one filesystem (one share): publishing is a rename"))
-    if _nearest(p.scratch_dir) and not fsops.same_filesystem(p.watch_dir, p.scratch_dir):
+                           "inside one mount (the share, mounted once, whole): placing a file "
+                           "is a rename, and Linux refuses renames between mounts, even two "
+                           "mounts of folders on the same disk"))
+    if not fsops.same_mount(p.watch_dir, p.scratch_dir):
         level = ERROR if cfg.settings.staging == "reflink" else WARN
-        out.append(Finding(level, subject, "the watch folder and scratch_dir are on different "
-                           "filesystems: every file is copied in full, not reflinked"))
+        out.append(Finding(level, subject, "the watch folder isn't in the same mount as "
+                           "scratch_dir: every file is copied in full, not reflinked"))
     elif p.scratch_dir.is_dir() and os.access(p.scratch_dir, os.W_OK):
         if fsops.can_reflink(p.scratch_dir):
             out.append(Finding(OK, subject, "reflinks work in scratch_dir: staging costs no space"))

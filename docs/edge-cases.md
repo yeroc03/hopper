@@ -128,6 +128,10 @@ that can be revisited.
 
 - *A share isn't mounted*: hopper never creates the share's folders, so the
   pipeline shows "unavailable" instead of filling the container's disk.
+- *A share mounted in pieces* (`_download` and `sorted` as two mounts):
+  both are on one disk, but renames between mounts fail, so the pipeline
+  shows "unavailable" with the reason. hopper reads the mount table to tell,
+  since the disk alone looks the same.
 - *Two hoppers on the same folders*: the second finds the lock held and
   says "locked".
 - *Two pipelines in one container sharing a processed folder*: allowed,

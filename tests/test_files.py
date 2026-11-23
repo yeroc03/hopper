@@ -1,5 +1,7 @@
 """fsops and jobs: walking, staging, placing, tracing; no manager involved."""
 import os
+import shutil
+import subprocess
 import unittest
 from pathlib import Path
 
@@ -98,6 +100,50 @@ class StageAndPlaceTests(FolderTests):
         self.make("job-0001/x")
         self.assertEqual(fsops.unique_path(self.root / "job-0001").name, "job-0001-2")
         self.assertEqual(fsops.unique_path(self.root / "job-0002").name, "job-0002")
+
+
+MOUNTINFO = """\
+22 1 0:21 / / rw,relatime - overlay overlay rw
+40 22 0:44 /movies /volume2/movies rw,relatime - btrfs /dev/md2 rw
+41 22 0:44 /movies/sorted /volume2/movies/sorted rw,relatime - btrfs /dev/md2 rw
+42 22 0:44 /tv /volume2/my\\040tv rw,relatime - btrfs /dev/md2 rw
+"""
+
+
+class MountTests(FolderTests):
+    def test_which_mount_a_path_is_on(self):
+        points = fsops.mount_points(MOUNTINFO)
+        self.assertEqual(points, ["/", "/volume2/movies", "/volume2/movies/sorted", "/volume2/my tv"])
+        self.assertEqual(fsops.mount_of(Path("/volume2/movies/_download/a.mkv"), points),
+                         "/volume2/movies")
+        self.assertEqual(fsops.mount_of(Path("/volume2/movies/sorted/a.mkv"), points),
+                         "/volume2/movies/sorted")
+        self.assertEqual(fsops.mount_of(Path("/volume2/moviesX/a"), points), "/")
+        self.assertEqual(fsops.mount_of(Path("/volume2/my tv/a"), points), "/volume2/my tv")
+
+    def test_one_share_mounted_twice_is_two_mounts(self):
+        # Both are on the same disk, so only the mount table can tell them apart.
+        points = ["/", str(self.root)]
+        a, b = self.root / "a", self.root / "b"
+        a.mkdir(), b.mkdir()
+        self.assertTrue(fsops.same_mount(a, b, points=points))
+        self.assertFalse(fsops.same_mount(a, b, points=points + [str(b)]))
+
+    @unittest.skipUnless(os.getuid() == 0 and shutil.which("mount"), "needs root to bind-mount")
+    def test_renames_fail_between_two_bind_mounts_of_one_disk(self):
+        disk_a, disk_b = self.root / "disk" / "a", self.root / "disk" / "b"
+        mount_a, mount_b = self.root / "A", self.root / "B"
+        for d in (disk_a, disk_b, mount_a, mount_b):
+            d.mkdir(parents=True)
+        for src, dst in ((disk_a, mount_a), (disk_b, mount_b)):
+            if subprocess.run(["mount", "--bind", str(src), str(dst)]).returncode != 0:
+                self.skipTest("can't bind-mount here")
+            self.addCleanup(subprocess.run, ["umount", str(dst)])
+        (mount_a / "f").write_text("x")
+        self.assertTrue(fsops.same_filesystem(mount_a, mount_b))    # same disk...
+        self.assertFalse(fsops.same_mount(mount_a, mount_b))        # ...but two mounts
+        with self.assertRaises(OSError):
+            os.rename(mount_a / "f", mount_b / "f")
 
 
 class TraceTests(FolderTests):

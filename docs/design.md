@@ -156,10 +156,13 @@ read-only mount can open it.
 folder that already exists, so a share that isn't mounted shows as
 "unavailable" instead of quietly filling the container's own disk.
 
-**One container per share; same-path mounts.** Each share gets its own
-hopper (own database, lock and log). Shares are mounted at the paths they
-have on the NAS, because scripts hand job folder paths to tool containers
-and Docker reads those paths on the NAS.
+**One container per share; each share one mount, at its own path.** Each
+share gets its own hopper (own database, lock and log). A share is mounted
+once, whole, because renames and reflinks don't cross mounts, even two
+mounts of the same disk; hopper refuses a pipeline whose folders span
+mounts rather than let every job stop at publishing. And it's mounted at
+the path it has on the NAS, because scripts hand job folder paths to tool
+containers and Docker reads those paths on the NAS.
 
 **Tool containers are throwaway, and labelled.** A script runs FileBot or
 an encoder as `docker run --rm --label "$HOPPER_LABEL" ...`. The label

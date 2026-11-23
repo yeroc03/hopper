@@ -14,9 +14,13 @@
 # config file. To add a hopper, copy a service, change its name, its share
 # and its HOPPER_ settings. The settings are listed in docs/config.md.
 #
-# Every share is mounted at the same path it has on the NAS. Scripts hand
-# the job folder's path to tool containers they start, and Docker reads
-# that path on the NAS, so it has to be the real one.
+# Two rules for every share (docs/config.md, "Mounting a share"):
+#  - mount it once, whole: watch, processed, unprocessed and .hopper inside
+#    one mount, because files move by rename and Linux refuses renames
+#    between mounts, even two mounts of the same disk;
+#  - mount it at the path it has on the NAS: scripts hand the job folder's
+#    path to the tool containers they start, and Docker reads that path on
+#    the NAS, so it has to be the real one.
 
 name: hopper
 

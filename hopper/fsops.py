@@ -17,6 +17,7 @@ import errno
 import fcntl
 import fnmatch
 import os
+import re
 import shutil
 import struct
 from dataclasses import dataclass
@@ -284,6 +285,52 @@ def unique_path(path: Path) -> Path:
 
 def remove_tree(path: Path) -> None:
     shutil.rmtree(path, ignore_errors=True)
+
+
+MOUNTINFO = Path("/proc/self/mountinfo")
+
+
+def mount_points(text: Optional[str] = None) -> List[str]:
+    """Every mount point this process can see, from /proc/self/mountinfo
+    (or the given text, in its format). Empty where there's no such file."""
+    if text is None:
+        try:
+            text = MOUNTINFO.read_text()
+        except OSError:
+            return []
+    points = []
+    for line in text.splitlines():
+        fields = line.split()
+        if len(fields) > 4:
+            # a space in a mount point is written \040, and so on
+            points.append(re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), fields[4]))
+    return points
+
+
+def mount_of(path: Path, points: List[str]) -> Optional[str]:
+    """The mount point a path is on: the longest one it's at or below."""
+    p = os.path.realpath(path)
+    best = None
+    for m in points:
+        if m == "/" or p == m or p.startswith(m.rstrip("/") + "/"):
+            if best is None or len(m) > len(best):
+                best = m
+    return best
+
+
+def same_mount(*paths: Path, points: Optional[List[str]] = None) -> bool:
+    """Whether the paths are all inside one mount.
+
+    Renames, hard links and reflinks only work within one mount. Between two
+    mounts they fail even when both are folders on the same disk (two bind
+    mounts of one share), which comparing st_dev can't tell: it's the same.
+    """
+    points = mount_points() if points is None else points
+    if not same_filesystem(*paths):
+        return False
+    if not points:                         # no mountinfo: the filesystem is all we know
+        return True
+    return len({mount_of(p, points) for p in paths}) == 1
 
 
 def same_filesystem(*paths: Path) -> bool:
