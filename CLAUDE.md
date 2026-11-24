@@ -11,7 +11,7 @@ quiet, runs a process script over the batch in a private job folder
 (`input/`, `output/`), places `output/` in **processed** without ever
 overwriting, puts what's left back raw in **`_unprocessed/job-NNNN`**, runs
 postprocess scripts, and records everything in SQLite. General purpose; the
-owner's media setup (FileBot, wrtag, ebook-tools) is in `examples/media`.
+owner's media setup (FileBot, beets, ebook-tools) is in `examples/media`.
 
 Owner: Douglas (GitHub `yeroc03`). Repo `github.com/yeroc03/hopper`. It sits
 *beside* swatch (`github.com/yeroc03/swatch`), which it was designed from
@@ -71,11 +71,11 @@ hopper/
   checks.py     hopper check
   cli.py        the hopper command
 scripts/        the library, in the image at /usr/share/hopper/scripts
-examples/media  the owner's media scripts (FileBot, wrtag, ebook-tools)
+examples/media  the owner's media scripts (FileBot, beets, ebook-tools)
                 (tool images are other projects': ebook-tools' is the owner's
                 fork, github.com/yeroc03/ebook-tools, published to ghcr.io)
 tools/          nas-setup.sh, hopper.bash (host-side helpers)
-tests/          unittest; tests/bin has stand-ins for docker, FileBot, wrtag
+tests/          unittest; tests/bin has stand-ins for docker, FileBot, wrtag, beets
 ```
 
 ## Working on it
@@ -148,6 +148,27 @@ shellcheck -x scripts/*/*.sh examples/media/*/*.sh tools/*.sh tests/bin/docker
   `hopper check` warns about arguments that are script names.
 - A test variable named `HOPPER_...` is itself an unknown hopper setting
   and makes `config.load` refuse to start: hence `TEST_ROOT`.
+- Music moved from wrtag to beets (`music.sh`; wrtag stays as
+  `music-wrtag.sh`). wrtag scores only MusicBrainz's top search hit, needs
+  the exact track count and 95% similarity, and reads only tags: too strict
+  for seedbox downloads. beets weighs several candidates and fingerprints
+  (chroma). In quiet mode beets prints only "Skipping.", hence the
+  `_beets_report.py` plugin (one line per album: similarity, penalties,
+  missing tracks, URL).
+- beets 2.x, learned against the real 2.14.1 (`pip install beets` works in
+  the workspace; MusicBrainz doesn't, so a fake `MetadataSourcePlugin` in
+  the job's `pluginpath` stands in): MusicBrainz is a *plugin*, so any
+  `plugins:` list must name `musicbrainz` (linuxserver's default config
+  doesn't); a released beet takes only **one** `-c` (several is unreleased),
+  so the owner's file is layered with `include:` in `config.yaml`, under
+  hopper's `-c`; with `import.move` beets deletes `clutter` files, so
+  `clutter: []`; a new library prints a backup line per migration unless
+  `create_backup_before_migrations: no`; `name` is taken on `BeetsPlugin`
+  (a method called that broke the plugin). A move inside the job folder
+  keeps the inode, and tags are written in place: hopper follows the files.
+- `lscr.io/linuxserver/beets` starts s6 (`/init`) and a web server: run it
+  with `--entrypoint beet`, `HOME` and `BEETSDIR` set (its `/config` is a
+  VOLUME, owned by its own user).
 
 ## Conventions
 
@@ -170,7 +191,9 @@ shellcheck -x scripts/*/*.sh examples/media/*/*.sh tools/*.sh tests/bin/docker
   Nothing publishes an image: the owner builds it on the NAS. Nothing has
   run on the NAS yet.
 - To confirm on the NAS: the docker CLI against DSM's Docker
-  (`hopper check`), FileBot's exit codes for partial matches, wrtag's exit
-  code for a refused match, reflinks on the media shares.
+  (`hopper check`), FileBot's exit codes for partial matches, that the
+  linuxserver beets image runs as `--user` with `--entrypoint beet` (and
+  finds `fpcalc` for chroma), wrtag's exit code for a refused match,
+  reflinks on the media shares.
 - Next: the web UI (phase 2), built on `hopper.view` and `hopper.inbox`.
   Open questions in `docs/design.md` and `docs/edge-cases.md`.

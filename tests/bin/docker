@@ -5,8 +5,9 @@
 #
 #   docker run --rm --label L --user U -v HOST:CONT -w DIR -e K=V IMAGE CMD...
 #
-# Images it knows stand in for real tools: *filebot* runs fake-filebot, and
-# --entrypoint wrtag runs fake-wrtag (both in this folder).
+# Images it knows stand in for real tools: *filebot* runs fake-filebot,
+# --entrypoint wrtag runs fake-wrtag, and --entrypoint beet runs fake-beet
+# (all in this folder).
 #   docker ps -aq --filter label=L        prints $DOCKER_PS_IDS (none by default)
 #   docker rm -f IDS...                   just logged
 #   docker version / inspect              fail, like a daemon that can't be reached
@@ -42,6 +43,8 @@ shift
 here=$(dirname "$0")
 if [[ $entrypoint == wrtag ]]; then
     set -- "$here/fake-wrtag" "$@"
+elif [[ $entrypoint == beet ]]; then
+    set -- "$here/fake-beet" "$@"
 elif [[ -n $entrypoint ]]; then
     set -- "$entrypoint" "$@"
 elif [[ $image == *filebot* ]]; then

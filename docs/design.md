@@ -14,7 +14,7 @@ file processing: one stream in, two exits, and a record. Or a harvester's
 hopper: what comes in is fed through, the grain goes one way and the chaff
 another.
 
-hopper doesn't know what media is. The media setup (FileBot, wrtag,
+hopper doesn't know what media is. The media setup (FileBot, beets,
 ebook-tools) is a set of example scripts; the same container files phone
 photos by date, packs arrivals into archives, or anything else a script
 can do to a folder.

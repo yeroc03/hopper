@@ -4,7 +4,7 @@
 #   docker compose --profile build build    # builds the hopper image
 #   docker compose up -d
 #
-# The tools the scripts run (FileBot, wrtag, ebook-tools) are other
+# The tools the scripts run (FileBot, beets, ebook-tools) are other
 # projects' images, pulled the first time a job needs them.
 #
 # In Portainer: Stacks > Add stack > Repository (this repo) or Web editor
@@ -87,6 +87,7 @@ services:
       HOPPER_PROCESSED_DIR: sorted
       HOPPER_UNPROCESSED_DIR: _unsorted
       HOPPER_POSTPROCESS: cleanup; gotify; jellyfin
+      #BEETS_PLUGINS: musicbrainz chroma fetchart embedart   # see examples/media/process/music.sh
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - /volume2/music:/volume2/music
