@@ -243,7 +243,8 @@ them safe to repeat.
 
 **Media examples** (`/usr/share/hopper/examples/media`, also in the
 repository): `movies.sh` and `tv.sh` (FileBot, sharing `_filebot.sh`),
-`music.sh` (wrtag), `books.sh` (ebook-tools, from the image
+`music.sh` (beets, with its helper `_beets_report.py`; `music-wrtag.sh` does
+the same with wrtag, which is stricter), `books.sh` (ebook-tools, from the image
 `ghcr.io/yeroc03/ebook-tools`, a fork with a current calibre), and the postprocess
 `_calibre-add.sh`. Copy them into your `scripts/` folder; see the README for
 the media setup.

@@ -18,7 +18,7 @@ It's `tee` for file processing, or a harvester's hopper: what comes in is
 fed through, and the grain and the chaff leave by different exits.
 
 hopper knows nothing about media. The media setup here (FileBot for movies
-and TV, wrtag for music, ebook-tools for books) is a set of example
+and TV, beets for music, ebook-tools for books) is a set of example
 scripts; the same container can file phone photos by date, pack arrivals
 into archives, or do anything a script can do to a folder.
 
@@ -95,7 +95,7 @@ folder) and keeps swatch's folder names, `sorted` and `_unsorted`.
    ```
 
    The tools the media scripts use are other projects' images, pulled the
-   first time a job needs one: `rednoah/filebot`, `sentriz/wrtag`, and
+   first time a job needs one: `rednoah/filebot`, `lscr.io/linuxserver/beets`, and
    `ghcr.io/yeroc03/ebook-tools` for books (a fork of ebook-tools with a
    current calibre, at github.com/yeroc03/ebook-tools).
 
@@ -190,7 +190,7 @@ folders, so they don't mix with swatch's.
 cd /volume1/docker/hopper/repo
 sudo docker compose down                       # stops and removes the containers
 sudo docker image rm hopper:latest
-sudo docker image rm rednoah/filebot sentriz/wrtag ghcr.io/yeroc03/ebook-tools   # the tools, if nothing else uses them
+sudo docker image rm rednoah/filebot lscr.io/linuxserver/beets ghcr.io/yeroc03/ebook-tools   # the tools, if nothing else uses them
 ```
 
 That leaves your files where they are: `sorted/` and `_unsorted/` are
@@ -217,7 +217,7 @@ shellcheck -x scripts/*/*.sh examples/media/*/*.sh tools/*.sh
 ```
 
 The tests drive the real manager loop with a fake clock, real scripts and
-real files, with stand-ins for `docker`, FileBot and wrtag in `tests/bin`.
+real files, with stand-ins for `docker`, FileBot, wrtag and beets in `tests/bin`.
 Set `TEST_ROOT` to a folder on btrfs to run them with real reflinks.
 `sudo tests/container/run.sh --image hopper:latest` runs a built image in a
 real container against your Docker: tool containers, label cleanup, a

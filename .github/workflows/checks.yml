@@ -28,7 +28,7 @@ jobs:
         run: |
           pip install -q pyflakes
           python -m pyflakes hopper tests tests/bin/fake-filebot tests/bin/fake-wrtag \
-              scripts/postprocess/webhook.py
+              tests/bin/fake-beet scripts/postprocess/webhook.py examples/media/process/_beets_report.py
           command -v shellcheck > /dev/null || sudo apt-get install -y -q shellcheck
           shellcheck -x scripts/*/*.sh examples/media/*/*.sh tools/*.sh tools/hopper.bash \
               tests/bin/docker tests/container/run.sh
