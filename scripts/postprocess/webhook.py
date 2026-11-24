@@ -5,7 +5,7 @@ A postprocess script in Python, to show any language works: hopper runs a
 script with the interpreter on its #! line. The URL is this script's first
 argument, or WEBHOOK_URL. The body:
 
-    {"instance": "movies", "pipeline": "movies", "job": "job-0017",
+    {"hopper": "movies", "job": "movies-0017",
      "result": "ok", "reason": null,
      "counts": {"processed": 2, "trashed": 1},
      "changes": [{"status": "processed", "from": "...", "to": "..."}, ...]}
@@ -37,8 +37,7 @@ def main(argv):
             changes.append({"status": status, "from": "" if src == "-" else src,
                             "to": "" if dst == "-" else dst})
     body = {
-        "instance": os.environ.get("HOPPER_INSTANCE"),
-        "pipeline": os.environ.get("HOPPER_PIPELINE"),
+        "hopper": os.environ.get("HOPPER_NAME"),
         "job": os.environ.get("HOPPER_JOB"),
         "result": os.environ.get("HOPPER_RESULT"),
         "reason": os.environ.get("HOPPER_REASON") or None,

@@ -2,7 +2,7 @@
 
 ``Database`` opens the file and hands out one small object per table
 (``db.files``, ``db.jobs`` ...), so code elsewhere reads like
-``db.jobs.active("movies")`` and never contains SQL.
+``db.jobs.active()`` and never contains SQL.
 
 The manager is the only writer. Everyone else (the CLI, the web UI) opens
 the database read-only. It uses SQLite's classic rollback journal rather
@@ -22,14 +22,11 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable, Dict, Iterator, List, Optional
 
-from .model import (Event, Extra, FileRow, FileState, Job, JobFile, JobState, PipelineRow,
-                    PostRun)
+from .model import (Event, Extra, FileRow, FileState, Job, JobFile, JobState, PostRun,
+                    StateRow, job_name)
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 SCHEMA = (Path(__file__).with_name("schema.sql")).read_text()
-
-# version -> function that upgrades a database from that version to the next
-MIGRATIONS: Dict[int, Callable[[sqlite3.Connection], None]] = {}
 
 
 class DatabaseError(Exception):
@@ -39,6 +36,65 @@ class DatabaseError(Exception):
 def timestamp(t: float) -> str:
     """Seconds since the epoch as local time with its offset: 2026-11-23T04:52:10-05:00."""
     return datetime.fromtimestamp(t).astimezone().isoformat(timespec="seconds")
+
+
+def _from_v1(conn: sqlite3.Connection) -> None:
+    """0.1 -> 0.2: one hopper per database. The pipelines table becomes the one-row
+    state table, the pipeline columns go, jobs get names, job_files gets `removed`.
+    Jobs from 0.1 keep the names their folders already have (job-0017, dry-0003)."""
+    names = [r[0] for r in conn.execute("SELECT name FROM pipelines ORDER BY name")]
+    if len(names) > 1:
+        raise DatabaseError(
+            f"this database holds several pipelines ({', '.join(names)}); hopper 0.2 runs one "
+            "folder per container, so give each its own data folder and start them afresh")
+    conn.execute("""CREATE TABLE state (
+        id INTEGER PRIMARY KEY CHECK (id = 1), paused INTEGER NOT NULL DEFAULT 0,
+        status TEXT NOT NULL DEFAULT 'idle', status_detail TEXT,
+        seeded INTEGER NOT NULL DEFAULT 0, reset_at TEXT, reset_mode TEXT)""")
+    conn.execute("INSERT INTO state (id, paused, status, status_detail, seeded, reset_at, "
+                 "reset_mode) SELECT 1, paused, status, status_detail, seeded, reset_at, "
+                 "reset_mode FROM pipelines")
+    conn.execute("INSERT OR IGNORE INTO state (id) VALUES (1)")
+    conn.execute("DROP TABLE pipelines")
+
+    conn.execute("ALTER TABLE files RENAME TO files_v1")
+    conn.execute("DROP INDEX IF EXISTS files_state")
+    conn.execute("""CREATE TABLE files (
+        id INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE, inode INTEGER NOT NULL,
+        size INTEGER NOT NULL, mtime_ns INTEGER NOT NULL, state TEXT NOT NULL,
+        first_seen TEXT NOT NULL, last_change TEXT NOT NULL, job_id INTEGER)""")
+    conn.execute("INSERT INTO files SELECT id, path, inode, size, mtime_ns, state, first_seen, "
+                 "last_change, job_id FROM files_v1")
+    conn.execute("DROP TABLE files_v1")
+    conn.execute("CREATE INDEX files_state ON files (state)")
+
+    conn.execute("ALTER TABLE jobs RENAME TO jobs_v1")
+    conn.execute("""CREATE TABLE jobs (
+        id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, kind TEXT NOT NULL,
+        number INTEGER NOT NULL, state TEXT NOT NULL, attempt INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL, process_script TEXT, process_args TEXT, script_sha256 TEXT,
+        started_at TEXT, finished_at TEXT, exit_code INTEGER, reason TEXT, progress TEXT,
+        folder TEXT, post_index INTEGER NOT NULL DEFAULT 0, counts TEXT, source TEXT,
+        file_limit INTEGER, report TEXT, UNIQUE (kind, number))""")
+    conn.execute("INSERT INTO jobs SELECT id, kind || '-' || printf('%04d', number), kind, "
+                 "number, state, attempt, created_at, process_script, process_args, "
+                 "script_sha256, started_at, finished_at, exit_code, reason, progress, folder, "
+                 "post_index, counts, source, file_limit, report FROM jobs_v1")
+    conn.execute("DROP TABLE jobs_v1")
+
+    conn.execute("ALTER TABLE job_files ADD COLUMN removed TEXT")
+
+    conn.execute("ALTER TABLE history RENAME TO history_v1")
+    conn.execute("DROP INDEX IF EXISTS history_pipeline")
+    conn.execute("""CREATE TABLE history (
+        id INTEGER PRIMARY KEY, at TEXT NOT NULL, job TEXT, event TEXT NOT NULL, detail TEXT)""")
+    conn.execute("INSERT INTO history SELECT id, at, job, event, detail FROM history_v1")
+    conn.execute("DROP TABLE history_v1")
+    conn.execute("CREATE INDEX history_job ON history (job, id)")
+
+
+# version -> function that upgrades a database from that version to the next
+MIGRATIONS: Dict[int, Callable[[sqlite3.Connection], None]] = {1: _from_v1}
 
 
 class Database:
@@ -65,7 +121,7 @@ class Database:
                 self.conn.close()
                 raise
         self.kv = KV(self)
-        self.pipelines = Pipelines(self)
+        self.state = State(self)
         self.files = Files(self)
         self.jobs = Jobs(self)
         self.job_files = JobFiles(self)
@@ -139,60 +195,54 @@ class KV(Table):
                         "ON CONFLICT (key) DO UPDATE SET value = excluded.value", (key, value))
 
 
-class Pipelines(Table):
-    def ensure(self, name: str) -> PipelineRow:
-        self.db.execute("INSERT OR IGNORE INTO pipelines (name) VALUES (?)", (name,))
-        return self.get(name)
+class State(Table):
+    """The hopper's own state: one row."""
 
-    def get(self, name: str) -> Optional[PipelineRow]:
-        row = self.db.one("SELECT * FROM pipelines WHERE name = ?", (name,))
-        return PipelineRow.from_row(row) if row else None
+    def get(self) -> StateRow:
+        row = self.db.one("SELECT * FROM state WHERE id = 1")
+        return StateRow.from_row(row) if row else StateRow(paused=0, status="idle")
 
-    def all(self) -> List[PipelineRow]:
-        return [PipelineRow.from_row(r) for r in self.db.all("SELECT * FROM pipelines ORDER BY name")]
+    def set_paused(self, paused: bool) -> None:
+        self.db.execute("UPDATE state SET paused = ? WHERE id = 1", (int(paused),))
 
-    def set_paused(self, name: str, paused: bool) -> None:
-        self.db.execute("UPDATE pipelines SET paused = ? WHERE name = ?", (int(paused), name))
-
-    def set_status(self, name: str, status: str, detail: Optional[str] = None) -> bool:
-        """Record what the pipeline is doing. True if that changed."""
-        row = self.get(name)
-        if row and row.status == status and row.status_detail == detail:
+    def set_status(self, status: str, detail: Optional[str] = None) -> bool:
+        """Record what the hopper is doing. True if that changed."""
+        row = self.get()
+        if row.status == status and row.status_detail == detail:
             return False
-        self.db.execute("UPDATE pipelines SET status = ?, status_detail = ? WHERE name = ?",
-                        (status, detail, name))
+        self.db.execute("UPDATE state SET status = ?, status_detail = ? WHERE id = 1",
+                        (status, detail))
         return True
 
-    def set_seeded(self, name: str) -> None:
-        self.db.execute("UPDATE pipelines SET seeded = 1 WHERE name = ?", (name,))
+    def set_seeded(self) -> None:
+        self.db.execute("UPDATE state SET seeded = 1 WHERE id = 1")
 
-    def set_reset(self, name: str, mode: str) -> None:
-        self.db.execute("UPDATE pipelines SET reset_at = ?, reset_mode = ?, seeded = 1 "
-                        "WHERE name = ?", (self.db.now(), mode, name))
+    def set_reset(self, mode: str) -> None:
+        self.db.execute("UPDATE state SET reset_at = ?, reset_mode = ?, seeded = 1 WHERE id = 1",
+                        (self.db.now(), mode))
 
 
 class Files(Table):
-    def known(self, pipeline: str) -> Dict[str, FileRow]:
-        """Every file this pipeline remembers that isn't gone, by path."""
-        rows = self.db.all("SELECT * FROM files WHERE pipeline = ? AND state != ?",
-                           (pipeline, FileState.GONE))
+    def known(self) -> Dict[str, FileRow]:
+        """Every file remembered that isn't gone, by path."""
+        rows = self.db.all("SELECT * FROM files WHERE state != ?", (FileState.GONE,))
         return {r["path"]: FileRow.from_row(r) for r in rows}
 
-    def get(self, pipeline: str, path: str) -> Optional[FileRow]:
-        row = self.db.one("SELECT * FROM files WHERE pipeline = ? AND path = ?", (pipeline, path))
+    def get(self, path: str) -> Optional[FileRow]:
+        row = self.db.one("SELECT * FROM files WHERE path = ?", (path,))
         return FileRow.from_row(row) if row else None
 
-    def arrived(self, pipeline: str, path: str, inode: int, size: int, mtime_ns: int,
+    def arrived(self, path: str, inode: int, size: int, mtime_ns: int,
                 state: str = FileState.WAITING) -> None:
         """A new file, or a new one under a known path (a new inode)."""
         now = self.db.now()
         self.db.execute(
-            "INSERT INTO files (pipeline, path, inode, size, mtime_ns, state, first_seen, "
-            "last_change, job_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL) "
-            "ON CONFLICT (pipeline, path) DO UPDATE SET inode = excluded.inode, "
+            "INSERT INTO files (path, inode, size, mtime_ns, state, first_seen, last_change, "
+            "job_id) VALUES (?, ?, ?, ?, ?, ?, ?, NULL) "
+            "ON CONFLICT (path) DO UPDATE SET inode = excluded.inode, "
             "size = excluded.size, mtime_ns = excluded.mtime_ns, state = excluded.state, "
             "first_seen = excluded.first_seen, last_change = excluded.last_change, job_id = NULL",
-            (pipeline, path, inode, size, mtime_ns, state, now, now))
+            (path, inode, size, mtime_ns, state, now, now))
 
     def changed(self, file_id: int, size: int, mtime_ns: int) -> None:
         """Same file, still being written (or touched)."""
@@ -208,9 +258,9 @@ class Files(Table):
         self.db.execute("UPDATE files SET state = ?, last_change = ? WHERE id = ?",
                         (FileState.GONE, self.db.now(), file_id))
 
-    def waiting(self, pipeline: str) -> List[FileRow]:
-        rows = self.db.all("SELECT * FROM files WHERE pipeline = ? AND state = ? "
-                           "ORDER BY first_seen, path", (pipeline, FileState.WAITING))
+    def waiting(self) -> List[FileRow]:
+        rows = self.db.all("SELECT * FROM files WHERE state = ? ORDER BY first_seen, path",
+                           (FileState.WAITING,))
         return [FileRow.from_row(r) for r in rows]
 
     def in_job(self, job_id: int) -> List[FileRow]:
@@ -218,29 +268,27 @@ class Files(Table):
                            (job_id, FileState.IN_JOB))
         return [FileRow.from_row(r) for r in rows]
 
-    def count(self, pipeline: str, state: str) -> int:
-        row = self.db.one("SELECT COUNT(*) AS n FROM files WHERE pipeline = ? AND state = ?",
-                          (pipeline, state))
-        return row["n"]
+    def count(self, state: str) -> int:
+        return self.db.one("SELECT COUNT(*) AS n FROM files WHERE state = ?", (state,))["n"]
 
-    def handle_all(self, pipeline: str) -> int:
+    def handle_all(self) -> int:
         """`reset now`: everything waiting counts as handled. Returns how many were waiting."""
-        n = self.count(pipeline, FileState.WAITING)
-        self.db.execute("UPDATE files SET state = ? WHERE pipeline = ? AND state = ?",
-                        (FileState.HANDLED, pipeline, FileState.WAITING))
+        n = self.count(FileState.WAITING)
+        self.db.execute("UPDATE files SET state = ? WHERE state = ?",
+                        (FileState.HANDLED, FileState.WAITING))
         return n
 
-    def forget(self, pipeline: str) -> None:
+    def forget(self) -> None:
         """`reset null`: remember nothing, so the next scan finds everything new."""
-        self.db.execute("DELETE FROM files WHERE pipeline = ? AND state != ?",
-                        (pipeline, FileState.IN_JOB))
+        self.db.execute("DELETE FROM files WHERE state != ?", (FileState.IN_JOB,))
 
 
 class Jobs(Table):
-    def create(self, kind: str, pipeline: str, **fields) -> Job:
-        row = self.db.one("SELECT COALESCE(MAX(number), 0) + 1 AS n FROM jobs WHERE kind = ?",
-                          (kind,))
-        cols = {"kind": kind, "number": row["n"], "pipeline": pipeline,
+    def create(self, kind: str, hopper: str, **fields) -> Job:
+        """A new job or dry run, numbered after the last of its kind, named after its hopper."""
+        number = self.db.one("SELECT COALESCE(MAX(number), 0) + 1 AS n FROM jobs WHERE kind = ?",
+                             (kind,))["n"]
+        cols = {"name": job_name(hopper, kind, number), "kind": kind, "number": number,
                 "state": JobState.STAGING, "created_at": self.db.now(), **fields}
         names = ", ".join(cols)
         marks = ", ".join("?" for _ in cols)
@@ -251,8 +299,12 @@ class Jobs(Table):
         row = self.db.one("SELECT * FROM jobs WHERE id = ?", (job_id,))
         return Job.from_row(row) if row else None
 
-    def find(self, kind: str, number: int) -> Optional[Job]:
-        row = self.db.one("SELECT * FROM jobs WHERE kind = ? AND number = ?", (kind, number))
+    def find(self, ref) -> Optional[Job]:
+        """A job by what it's called: (kind, number), or its full name."""
+        if isinstance(ref, tuple):
+            row = self.db.one("SELECT * FROM jobs WHERE kind = ? AND number = ?", ref)
+        else:
+            row = self.db.one("SELECT * FROM jobs WHERE name = ?", (ref,))
         return Job.from_row(row) if row else None
 
     def update(self, job_id: int, **fields) -> None:
@@ -261,34 +313,30 @@ class Jobs(Table):
         sets = ", ".join(f"{k} = ?" for k in fields)
         self.db.execute(f"UPDATE jobs SET {sets} WHERE id = ?", (*fields.values(), job_id))
 
-    def active(self, pipeline: str) -> Optional[Job]:
+    def active(self) -> Optional[Job]:
         marks = ", ".join("?" for _ in JobState.ACTIVE)
-        row = self.db.one(f"SELECT * FROM jobs WHERE pipeline = ? AND state IN ({marks}) "
-                          "ORDER BY id LIMIT 1", (pipeline, *JobState.ACTIVE))
+        row = self.db.one(f"SELECT * FROM jobs WHERE state IN ({marks}) ORDER BY id LIMIT 1",
+                          JobState.ACTIVE)
         return Job.from_row(row) if row else None
 
-    def recent(self, kind: Optional[str] = None, limit: int = 20, before: Optional[int] = None,
-               pipeline: Optional[str] = None) -> List[Job]:
+    def recent(self, kind: Optional[str] = None, limit: int = 20,
+               before: Optional[int] = None) -> List[Job]:
         where, args = [], []
         if kind:
             where.append("kind = ?"), args.append(kind)
         if before:
             where.append("id < ?"), args.append(before)
-        if pipeline:
-            where.append("pipeline = ?"), args.append(pipeline)
         clause = ("WHERE " + " AND ".join(where)) if where else ""
         rows = self.db.all(f"SELECT * FROM jobs {clause} ORDER BY id DESC LIMIT ?",
                            (*args, limit))
         return [Job.from_row(r) for r in rows]
 
-    def with_leftovers(self, limit: int = 50, pipeline: Optional[str] = None) -> List[Job]:
-        """Finished real jobs that sent files to their unprocessed folder, newest first."""
-        extra = "AND j.pipeline = ?" if pipeline else ""
-        args = (pipeline,) if pipeline else ()
+    def with_leftovers(self, limit: int = 50) -> List[Job]:
+        """Finished real jobs that sent files to the unprocessed folder, newest first."""
         rows = self.db.all(
             "SELECT DISTINCT j.* FROM jobs j JOIN job_files f ON f.job_id = j.id "
-            f"WHERE j.kind = 'job' AND f.outcome = 'unprocessed' {extra} "
-            "ORDER BY j.id DESC LIMIT ?", (*args, limit))
+            "WHERE j.kind = 'job' AND f.outcome = 'unprocessed' ORDER BY j.id DESC LIMIT ?",
+            (limit,))
         return [Job.from_row(r) for r in rows]
 
 
@@ -314,6 +362,11 @@ class JobFiles(Table):
         self.db.execute("UPDATE job_files SET outcome = ?, final_path = ?, reason = ? "
                         "WHERE job_id = ? AND path = ?",
                         (outcome, final_path, reason, job_id, path))
+
+    def mark_removed(self, job_id: int, path: str) -> None:
+        """The built-in delete removed this input's original from the input folder."""
+        self.db.execute("UPDATE job_files SET removed = ? WHERE job_id = ? AND path = ?",
+                        (self.db.now(), job_id, path))
 
     def clear_outcomes(self, job_id: int) -> None:
         """Forget what an interrupted attempt decided, except for files already lost."""
@@ -350,18 +403,15 @@ class PostRuns(Table):
 
 
 class History(Table):
-    def add(self, event: str, pipeline: Optional[str] = None, job: Optional[str] = None,
-            detail: Optional[str] = None) -> None:
-        self.db.execute("INSERT INTO history (at, pipeline, job, event, detail) "
-                        "VALUES (?, ?, ?, ?, ?)", (self.db.now(), pipeline, job, event, detail))
+    def add(self, event: str, job: Optional[str] = None, detail: Optional[str] = None) -> None:
+        self.db.execute("INSERT INTO history (at, job, event, detail) VALUES (?, ?, ?, ?)",
+                        (self.db.now(), job, event, detail))
 
     def recent(self, limit: int = 50, before: Optional[int] = None,
-               pipeline: Optional[str] = None, job: Optional[str] = None) -> List[Event]:
+               job: Optional[str] = None) -> List[Event]:
         where, args = [], []
         if before:
             where.append("id < ?"), args.append(before)
-        if pipeline:
-            where.append("pipeline = ?"), args.append(pipeline)
         if job:
             where.append("job = ?"), args.append(job)
         clause = ("WHERE " + " AND ".join(where)) if where else ""

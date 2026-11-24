@@ -1,7 +1,7 @@
 """Runner: runs one script as a child process and watches it, without waiting on it.
 
 The manager starts a script with ``Child.start`` and calls ``poll`` on every
-loop pass, so other pipelines keep running meanwhile. Everything the script
+loop pass, so the loop (requests, scans, the heartbeat) keeps going meanwhile. Everything the script
 prints, including the output of any tool containers it runs in the
 foreground, goes to its log file as it happens.
 

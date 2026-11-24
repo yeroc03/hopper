@@ -1,0 +1,45 @@
+# Your beets settings. beets.sh includes this file under what hopper itself
+# must set (the output folder, a throwaway library and log, a quiet import
+# that moves files inside the job folder); everything else here stands.
+#
+# The owner's config, adapted. Left out:
+# - directory, library and import.log: hopper's;
+# - acoustid.apikey: beets uses it only for `beet submit`, never to import,
+#   and a key doesn't belong in a repo;
+# - the hook and unimported plugins: nothing for them to do in a throwaway
+#   library.
+# The comp and soundtrack paths are quoted: YAML can't start a plain value
+# with %, and beets refuses a config that isn't valid YAML.
+
+plugins: musicbrainz fetchart embedart fromfilename chroma lastgenre inline scrub
+
+import:
+  timid: no
+  from_scratch: yes                 # drop the files' old tags, write MusicBrainz's
+
+per_disc_numbering: yes
+
+paths:
+  default: $albumartist/%title{$album}/$artist - %title{$album} - %if{$is_multidisc,%right{$disc,1}}$track - %title{$title}
+  singleton: $albumartist - - %title{$title}
+  comp: '%title{$album} - $albumartist - %if{$is_multidisc,%right{$disc,1}}$track - %title{$title}'
+  albumtype:soundtrack: '%title{$album} - $albumartist - %if{$is_multidisc,%right{$disc,1}}$track - %title{$title}'
+
+item_fields:
+  is_multidisc: int(disctotal>1)
+
+fetchart:
+  auto: yes
+  cover_names: cover front album
+  sources: [coverart, itunes, amazon]   # a list: beets 2 reads a plain string as one name
+
+embedart:
+  auto: yes
+  remove_art_file: yes              # the art goes into the files, not beside them
+
+lastgenre:
+  auto: yes
+  source: album
+
+match:
+  strong_rec_thresh: 0.25           # looser than beets' 0.04: more albums matched

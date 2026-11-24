@@ -1,7 +1,7 @@
 #!/bin/bash
 # gotify: tell Gotify what a job did.
 #
-#   hopper movies: job-0017
+#   hopper movies: movies-0017
 #   2 processed, 1 trashed
 #   + Some Movie (2020)/Some Movie (2020).mkv
 #
@@ -42,7 +42,7 @@ verdict=${summary%%$'\n'*}
 message=${summary#*$'\n'}
 
 priority=${GOTIFY_PRIORITY:-5}
-title="hopper ${HOPPER_PIPELINE:-?}: ${HOPPER_JOB:-?}"
+title="hopper ${HOPPER_NAME:-?}: ${HOPPER_JOB:-?}"
 if [[ ${HOPPER_RESULT:-ok} == failed ]]; then
     title="$title failed"
     priority=$((priority + 3))

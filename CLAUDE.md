@@ -1,47 +1,64 @@
 # CLAUDE.md
 
 Notes for an AI agent picking up this repository. Read this first, then
-`docs/design.md` for the reasoning, `docs/scripts.md` for the two script
-contracts, and `docs/edge-cases.md` for what's been decided and what's open.
+`docs/design.md` for the reasoning, `docs/scripts.md` for the module and
+postprocess contracts, `docs/parameters.md` for every setting, and
+`docs/edge-cases.md` for what's been decided and what's open.
 
 ## What hopper is
 
-A container that watches a folder, batches what arrives once the folder is
-quiet, runs a process script over the batch in a private job folder
-(`input/`, `output/`), places `output/` in **processed** without ever
-overwriting, puts what's left back raw in **`_unprocessed/job-NNNN`**, runs
-postprocess scripts, and records everything in SQLite. General purpose; the
-owner's media setup (FileBot, beets, ebook-tools) is in `examples/media`.
+A container that watches **one** folder, batches what arrives once the
+folder is quiet, runs its process module over the batch in a private job
+folder (`input/`, `output/`), places `output/` in the **output** folder
+without ever overwriting, puts what's left back raw in the **unprocessed**
+folder (`_unprocessed/movies-0017`), runs postprocess steps (built-ins
+`delete` and `cleanup`, and scripts), and records everything in SQLite.
+Hoppers combine through folders (one's output is another's input); a
+compose stack of related hoppers is a group. General purpose; the owner's
+media modules (FileBot, beets, ebook-tools, ffmpeg) are in
+`examples/modules`.
+
+0.2 made it one folder per container (0.1 ran several pipelines from a
+TOML file); the design session's record is the Claude Doc "hopper: proposed
+changes".
 
 Owner: Douglas (GitHub `yeroc03`). Repo `github.com/yeroc03/hopper`. It sits
 *beside* swatch (`github.com/yeroc03/swatch`), which it was designed from
 and will replace share by share; they're separate projects. On the NAS:
-code at `/volume1/docker/hopper/repo`, scripts at
-`/volume1/docker/hopper/scripts`, data at `/volume1/docker/hopper/data/<name>`.
+code at `/volume1/docker/hopper/repo`, modules at
+`/volume1/docker/hopper/modules/<module>` (clones), data at
+`/volume1/docker/hopper/<group>/<name>/data`.
 
 ## Rules that must not be broken
 
-1. The watch folder is read only. Nothing in hopper writes there (it's
-   Syncthing's `_download` in the media setup).
-2. `processed` is never overwritten. A taken name is a duplicate (same
+1. The input folder is changed only by the `delete` built-in, which removes
+   an original only if it's still the file the job took, and by `retry`,
+   which puts a raw leftover back only where no file has its name. No
+   special case for Syncthing folders: `delete` is opt-in.
+2. The output folder is never overwritten. A taken name is a duplicate (same
    bytes) or a clash (goes to unprocessed); nothing is ever replaced.
-3. Nothing is lost. Every input ends up processed, duplicate, unprocessed
-   (raw), consumed (the script deleted it on purpose), trashed (a
-   postprocess script deleted the leftover) or, only when there's no copy
-   anywhere, lost. Extras that clash are kept, not dropped.
+3. Nothing is lost that wasn't asked to be. Every input ends up processed,
+   duplicate, unprocessed (raw), consumed (the entry deleted it on purpose),
+   trashed (`cleanup` or a postprocess script deleted the leftover) or,
+   only when there's no copy anywhere, lost (always a bug). `delete` alone
+   or `cleanup` alone loses nothing; `delete` with `cleanup` is the one
+   combination that removes a file for good, asked for and recorded. Extras
+   that clash are kept, not dropped. Undecided means kept: filters (`copy
+   *.mkv`) name what to place, `cleanup` names what to throw away, and what
+   nobody named is set aside.
 4. One writer. Only the manager changes files, the database or Docker.
    The CLI and the web UI read through `hopper.view` and write only request
    files (`hopper.inbox`).
 5. Files are followed by inode **and generation** (`fsops.generation`):
    ext4 reuses inode numbers immediately. Every move stays inside one
    mount, so it's a rename that keeps both (`fsops.same_mount`).
-6. One job at a time per pipeline. Pipelines never wait for each other.
-7. Nothing escapes `Manager.tick`: each pipeline's turn is guarded. Under
+6. One job at a time per hopper. Hoppers never wait for each other.
+7. Nothing escapes `Manager.tick`: the hopper's turn is guarded. Under
    Docker's restart policy an escaping exception is a crash loop.
 8. Every step can run twice. Record state before acting; check what's done
    before doing it (see `Publisher.finish`).
-9. Never create a share: make a pipeline's folders only inside an existing
-   folder (`Manager.make_folders`).
+9. Never create a share: make a hopper's folders (input included) only
+   inside an existing folder (`Manager.make_folders`).
 10. Secrets only from the environment (`.env`, never committed). Never
     mount the whole `/volume1/docker/hopper` (or swatch's) folder.
 
@@ -49,58 +66,71 @@ code at `/volume1/docker/hopper/repo`, scripts at
 
 ```
 hopper/
-  config.py     env + TOML -> Settings, Pipeline; unknown keys are errors
+  config.py     the environment -> Config; unknown HOPPER_ variables are errors
+  user.py       started as root: links, data folder, then become PUID:PGID
   fsops.py      walk, reflink/stage, publish (link+unlink), identity, tidying
   model.py      row dataclasses and state words
   db.py         every SQL statement; one object per table; migrations
   schema.sql    the schema, commented for SQL beginners
-  scripts.py    finding scripts (yours, then the library), run-parts, #! line
-  inventory.py  watch folder vs database: arrivals, quiet, temp files, batches
-  stager.py     fills a job folder; restage after an interruption
+  scripts.py    the module's entry (dir/ or file/), the library, steps, #!, checksum
+  inventory.py  input folder vs database: arrivals, quiet, temp files, batches
+  stager.py     fills a job folder (and .control/, the module's copy); restage
   runner.py     a script as a child process: poll, timeout, stop its group
   docker.py     remove labelled containers; own mounts (for check)
-  jobs.py       a job folder: trace by identity, place, raw_source
-  publisher.py  outcomes for a finished job; dry-run reports; why.txt
-  post.py       CHANGES; trashed detection after each postprocess script
+  jobs.py       a job folder: trace by identity, compare_taken, place, raw_source
+  publisher.py  outcomes for a finished job (compare first); dry runs; why.txt
+  builtins.py   the delete and cleanup postprocess steps
+  post.py       CHANGES; trashed detection after each postprocess step
   lifecycle.py  a job from start to finish, step by step; recover; shutdown
   controls.py   carries out requests
   inbox.py      request files: write, read, validate, answer
   alerts.py     Gotify, once per condition
-  manager.py    the loop: requests, each pipeline's turn, heartbeat, locks
+  manager.py    the loop: requests, the hopper's turn, heartbeat, the lock, its id
   view.py       read-only, JSON-ready: the web UI's (and CLI's) side
   checks.py     hopper check
   cli.py        the hopper command
-scripts/        the library, in the image at /usr/share/hopper/scripts
-examples/media  the owner's media scripts (FileBot, beets, ebook-tools)
+scripts/        the library, in the image at /usr/share/hopper/scripts:
+                dir/ (copy, flatten, by-date, archive, null, each.py),
+                file/ (prefix, suffix), postprocess/ (gotify, jellyfin, webhook, null)
+examples/modules  the owner's modules, each a folder that could be a repo:
+                hopper-filebot, hopper-beets, hopper-wrtag, hopper-ebooks,
+                hopper-ffmpeg (not in the image: mounted at /process)
                 (tool images are other projects': ebook-tools' is the owner's
                 fork, github.com/yeroc03/ebook-tools, published to ghcr.io)
-tools/          nas-setup.sh, hopper.bash (host-side helpers)
-tests/          unittest; tests/bin has stand-ins for docker, FileBot, wrtag, beets
+tools/          hopper.bash (host-side helper)
+tests/          unittest; tests/bin has stand-ins for docker, FileBot, wrtag,
+                beets, ffmpeg; tests/fixtures/schema_v1.sql for the upgrade test
 ```
 
 ## Working on it
 
 ```
-cd tests && python3 -m unittest              # ~100 tests, a few seconds
+cd tests && python3 -m unittest              # ~150 tests, about ten seconds
 TEST_ROOT=/mnt/btr python3 -m unittest # on btrfs: real reflinks
-python3 -m pyflakes hopper tests
-shellcheck -x scripts/*/*.sh examples/media/*/*.sh tools/*.sh tests/bin/docker
+python3 -m pyflakes hopper tests scripts/dir/each.py
+shellcheck -x scripts/*/*.sh examples/modules/*/*/*.sh tools/hopper.bash tests/bin/docker
 ```
 
-- `tests/helpers.py` `Env` builds a share, scripts and data in a temp
-  folder and drives the real `Manager` with a fake clock: `drop`, `settle`,
-  `process`, `finish`, `run_until`, `tick`, `advance`. Scripts are real
-  processes; `run_until` gives them real time between ticks.
+- `tests/helpers.py` `Env` builds a share, a module (`env.module`, with
+  `dir/` or `file/` made by `env.script("process"|"file"|"postprocess", ...)`),
+  a postprocess folder and data in a temp folder, and drives the real
+  `Manager` with a fake clock: `drop`, `settle`, `process`, `finish`,
+  `run_until`, `tick`, `advance`. Scripts are real processes; `run_until`
+  gives them real time between ticks.
+- The tests run as root in the workspace: `test_user.py` becomes other
+  users only in forked children, and `helpers` drops `PUID` from the test
+  process's environment (the CLI tests run `cli.main` in-process).
 - Run the suite on ext4 (inode reuse, real copies) *and* on btrfs
   (reflinks): they catch different things. A loop-mounted btrfs image works
   in the Claude workspace (`apt-get install btrfs-progs`, `mkfs.btrfs`,
   `mount -o loop`).
 - Schema changes: bump `SCHEMA_VERSION`, add a function to `MIGRATIONS`,
-  update `schema.sql`, and test the upgrade like `tests/test_db.py` does.
-  Version 1 was never released before this note was written, so it could
-  still change freely; once a NAS runs it, migrate.
-- New settings: add to `GLOBAL_KEYS` or `PIPELINE_KEYS` (and `ENV_*`) in
-  `config.py`, and document them in `docs/config.md`.
+  update `schema.sql`, and test the upgrade like `tests/test_db.py` does
+  (`FromVersionOneTests` also checks an upgraded database has exactly a
+  fresh one's tables, columns and indexes).
+- New settings: add to `SETTINGS` in `config.py` and document them in
+  `docs/parameters.md` (`test_every_setting_is_documented` checks).
+  Variables hopper sets for scripts go in `SCRIPT_VARIABLES`.
 - New request actions: `inbox.ACTIONS`, a handler in `controls.py`, a CLI
   command, `docs/interface.md`.
 - `view` results only ever gain keys: the web UI depends on them.
@@ -119,7 +149,7 @@ shellcheck -x scripts/*/*.sh examples/media/*/*.sh tools/*.sh tests/bin/docker
 - From swatch: Syncthing writes to a temp name and renames, so a
   re-download has a new inode; DSM's `docker` needs `sudo`; Synology ACLs
   override `chown`; containers run as `PUID:PGID` without DSM's
-  supplementary groups (hence `group_add: DOCKER_GID`); FileBot's license
+  supplementary groups (0.1 needed `group_add`; 0.2 joins the socket's group itself); FileBot's license
   must be mounted as a file at `/data/filebot/license.txt` (a wrong host
   path becomes an empty folder); `sentriz/wrtag` starts `wrtagweb` unless
   `--entrypoint wrtag`; FileBot `--q` values starting with `{` or `@` are
@@ -142,14 +172,14 @@ shellcheck -x scripts/*/*.sh examples/media/*/*.sh tools/*.sh tests/bin/docker
   run as root.
 - An upstream `.gitignore` of `.*/` silently kept `.github/` out of a commit
   in the ebook-tools fork: check `git status` lists a new hidden folder.
-- Script settings are shell command lines (`config.split_commands`):
-  `cleanup gotify` is cleanup with an argument, `cleanup; gotify` is two
-  scripts. The tests themselves fell for the old space-separated form, so
-  `hopper check` warns about arguments that are script names.
+- Step settings are shell command lines (`config.split_commands`):
+  `gotify jellyfin` is gotify with an argument, `gotify; jellyfin` is two
+  steps. The tests themselves fell for the old space-separated form, so
+  `hopper check` warns about arguments that are step names.
 - A test variable named `HOPPER_...` is itself an unknown hopper setting
   and makes `config.load` refuse to start: hence `TEST_ROOT`.
-- Music moved from wrtag to beets (`music.sh`; wrtag stays as
-  `music-wrtag.sh`). wrtag scores only MusicBrainz's top search hit, needs
+- Music moved from wrtag to beets (`hopper-beets`; wrtag stays as
+  `hopper-wrtag`). wrtag scores only MusicBrainz's top search hit, needs
   the exact track count and 95% similarity, and reads only tags: too strict
   for seedbox downloads. beets weighs several candidates and fingerprints
   (chroma). In quiet mode beets prints only "Skipping.", hence the
@@ -188,12 +218,27 @@ shellcheck -x scripts/*/*.sh examples/media/*/*.sh tools/*.sh tests/bin/docker
 - 0.1.0: the core, the library scripts, the media examples, the CLI, the
   read/request interface, docs. CI on every push and PR: lint, tests on
   ext4 and btrfs, the real `Dockerfile` built and run against Docker.
-  Nothing publishes an image: the owner builds it on the NAS. Nothing has
-  run on the NAS yet.
+  Nothing publishes an image: the owner builds it on the NAS.
+- 0.2.0 (branch `single-folder`), then in the same branch: `delete` and
+  `cleanup` as one glob-matching mechanism (`delete` defaults to `*`, no
+  Syncthing refusal), `retry` putting leftovers back, glob filters on
+  `copy`/`flatten`/`by-date` naming what to place, `*` in
+  `HOPPER_POSTPROCESS`, the beets module layering your `_beets.yaml` (the
+  owner's, shipped) between its defaults and hopper's needs. Before that:
+  one folder per hopper; settings from the
+  environment alone (`HOPPER_INPUT` ...); starting as root with PUID/PGID
+  (`hopper/user.py`, no entrypoint script); modules at `/process` with
+  `dir/` or `file/` and the library's `each`; `.reasons`; built-in `delete`
+  and `cleanup`; duplicates compared before placing; job names
+  `movies-0017`; labels `hopper.job=<id>/<job>`; schema v2 with an upgrade
+  from v1; the ffmpeg module; `docs/parameters.md` and `docs/examples.md`.
+  The container test passes against a real Docker in the workspace.
 - To confirm on the NAS: the docker CLI against DSM's Docker
   (`hopper check`), FileBot's exit codes for partial matches, that the
   linuxserver beets image runs as `--user` with `--entrypoint beet` (and
   finds `fpcalc` for chroma), wrtag's exit code for a refused match,
-  reflinks on the media shares.
+  reflinks on the media shares, an ffmpeg image with SVT-AV1 that runs as
+  `--user`, that `hopper run` as root can chown its data folder on DSM
+  (Synology ACLs), and the Docker socket's group there.
 - Next: the web UI (phase 2), built on `hopper.view` and `hopper.inbox`.
   Open questions in `docs/design.md` and `docs/edge-cases.md`.

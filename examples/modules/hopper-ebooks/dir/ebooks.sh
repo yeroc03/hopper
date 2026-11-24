@@ -1,5 +1,5 @@
 #!/bin/bash
-# books: ebook-tools finds each book's ISBN and metadata, and files it flat.
+# ebooks: ebook-tools finds each book's ISBN and metadata, and files it flat.
 #
 #   some_scan_v2.epub  ->  Title - Author, Author [9781234567890].epub
 #
@@ -10,14 +10,14 @@
 #
 # The tool comes from ghcr.io/yeroc03/ebook-tools (github.com/yeroc03/ebook-tools,
 # a fork of na--/ebook-tools with a current calibre), pulled the first time
-# it's used. It's slow: give this pipeline HOPPER_MAX_FILES=25.
+# it's used. It's slow: give its hopper HOPPER_MAX_FILES=25.
 #
 #   EBOOK_TOOLS_IMAGE              default ghcr.io/yeroc03/ebook-tools:latest
 #                                  (pin a :sha-... tag once one works for you)
 #   ISBN_METADATA_FETCH_ORDER      default Amazon.com,Google
 #   ORGANIZE_WITHOUT_ISBN_SOURCES  default Amazon.com,Google
 #
-# hopper process script: $1 = input folder, $2 = output folder.
+# hopper dir/ entry: $1 = input folder, $2 = output folder.
 set -euo pipefail
 image=${EBOOK_TOOLS_IMAGE:-ghcr.io/yeroc03/ebook-tools:latest}
 review=$HOPPER_JOB_DIR/review

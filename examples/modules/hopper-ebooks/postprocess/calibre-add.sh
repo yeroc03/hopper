@@ -1,11 +1,11 @@
 #!/bin/bash
-# _calibre-add: add the books a job placed to a Calibre library (Calibre-Web's).
+# calibre-add: add the books a job placed to a Calibre library (Calibre-Web's).
 #
 # An action around files, so a postprocess script: the books in processed
-# stay as they are; calibredb copies them into its own library. The leading
-# _ means it runs only when a pipeline names it:
+# stay as they are; calibredb copies them into its own library. Mount this
+# module's postprocess/ folder at /postprocess and name it:
 #
-#   HOPPER_POSTPROCESS: cleanup; _calibre-add; gotify
+#   HOPPER_POSTPROCESS: cleanup; calibre-add; gotify
 #
 #   CALIBRE_LIBRARY    the library folder, default _calibre beside processed
 #   EBOOK_TOOLS_IMAGE  default ghcr.io/yeroc03/ebook-tools:latest (it has calibredb)

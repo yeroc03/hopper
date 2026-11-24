@@ -2,43 +2,107 @@
 
 ## In one paragraph
 
-hopper watches a folder. When new files have arrived and the folder has
-been quiet for a while, it copies them (as reflinks, free) into a private
-job folder and runs a **process script** with two folders, `input` and
-`output`. Whatever the script moves to `output` is placed in the
-**processed** folder, never overwriting anything; whatever it leaves is put
-back raw in **`_unprocessed/job-NNNN`**, with a note saying why. Then
-**postprocess scripts** act around the result (notify, refresh a library,
-throw away junk leftovers), and every step is recorded. It's `tee` for
+A hopper is a container that watches one folder. When new files have
+arrived and the folder has been quiet for a while, it copies them (as
+reflinks, free) into a private job folder and runs its **process module**
+with two folders, `input` and `output`. Whatever the module moves to
+`output` is placed in the **output** folder, never overwriting anything;
+whatever it leaves is put back raw in the **unprocessed** folder
+(`_unprocessed/movies-0017`), with a note saying why. Then **postprocess
+steps** act around the result (delete the originals, throw away junk,
+notify, refresh a library), and every step is recorded. It's `tee` for
 file processing: one stream in, two exits, and a record. Or a harvester's
 hopper: what comes in is fed through, the grain goes one way and the chaff
 another.
 
-hopper doesn't know what media is. The media setup (FileBot, beets,
-ebook-tools) is a set of example scripts; the same container files phone
-photos by date, packs arrivals into archives, or anything else a script
-can do to a folder.
+hopper doesn't know what media is. FileBot, beets, ebook-tools and ffmpeg
+are example modules; the same image files phone photos by date, packs
+arrivals into archives, or anything else a script can do to a folder.
+
+## What it does, in two views
+
+Over time, a loop of three stages:
+
+```
+while true; do
+    wait          # until the folder is quiet: the clock
+    process       # copy in, execute the module, judge, move out
+    postprocess   # delete, execute steps, notify
+done              # and log every line of it
+```
+
+The job states are this loop: files `waiting`; the job `staging`,
+`running`, `publishing`; then `post`, then `done`. A hopper runs one turn
+at a time. Process has two halves: the module owns only the middle
+(`running`); hopper copies in before it, then judges and moves out after
+it, and the module never sees either side.
+
+To files, five verbs:
+
+| Verb | What hopper does | Where |
+|---|---|---|
+| copy/move | stage the batch into the job (reflinks), place results, gather leftovers, put leftovers back on `retry` | `stager`, `jobs`, `publisher`, `fsops` |
+| execute | the module's entry (through `each` for `file/`), postprocess scripts, and stopping them and their tool containers | `runner`, `lifecycle`, `docker` |
+| delete | `delete`, `cleanup`, tidying the job folder | `builtins`, `fsops` |
+| log | the database, history, job logs, CHANGES, `why.txt`, `.reasons`, and what the CLI and web UI read | `db`, `post`, `view` |
+| notify | hopper's own alerts (`gotify`, `jellyfin` and `webhook` are executed steps) | `alerts` |
+
+and two things that aren't verbs, and make hopper more than a script
+runner: **when** (watching, waiting for quiet, holding off for temp files,
+batching releases whole: `inventory`) and **knowing** (after the module
+runs, working out what happened to each file by following inodes and
+generations, never by asking the module: `jobs.trace`, `compare_taken`).
+The rest is plumbing: `config`, `user`, `checks`, `cli`, `manager`.
+
+Every file ends in one of three places, and only two are decisions: what
+was asked for (placed), what was asked to be thrown away (trashed), and
+what nobody decided either way (set aside raw in the unprocessed folder,
+with the reason). The default for the undecided is the safe one.
 
 ## How a file moves
 
 ```
-watch folder (Syncthing's _download, read only)
+input folder (Syncthing's _download, another hopper's output, an SMB inbox)
    │  scanned every 30 s; new path or new inode = new file
    │  quiet for 120 s, no temp file still growing
    ▼
-.hopper/job-0017/input/   reflink copies, same layout
-   │  process script: INPUT OUTPUT [its own arguments]
+.hopper/movies/movies-0017/input/   reflink copies, same layout
+   │  the module's entry: INPUT OUTPUT [arguments]
+   │  (or, for a file/ module, each runs it per file: FILE OUTDIR [arguments])
    ▼
-.hopper/job-0017/output/  what the script finished, under its new names
+.hopper/movies/movies-0017/output/  what it finished, under its new names
    │
-   ├── output/*            ──► processed/   (renamed into place, never replacing)
-   ├── left in the job     ──► _unprocessed/job-0017/  raw, original paths, why.txt
-   └── deleted by script   ──► recorded as consumed
+   ├── output/*            ──► output folder (compared first, then renamed in, never replacing)
+   ├── left in the job     ──► _unprocessed/movies-0017/  raw, original paths, why.txt
+   └── deleted by it       ──► recorded as consumed
    │
    ▼
-postprocess scripts: UNPROCESSED PROCESSED CHANGES
-   (notify, refresh, clean up leftovers)
+postprocess steps: delete, cleanup (built in); scripts get UNPROCESSED OUTPUT CHANGES
 ```
+
+## Composing hoppers
+
+One hopper does one thing to one folder, which is what lets hoppers be
+combined without any machinery between them:
+
+- **In series**: one hopper's output folder is the next one's input. The
+  hand-off isn't a special case. A hopper fed by another sees what any
+  hopper sees, files arriving in a folder, and the quiet time covers it as
+  it covers a slow SMB copy. Placing is atomic per file and a job's files
+  are placed close together (compared first, then renamed), so the next
+  hopper never sees half a file. The upstream hopper can't overwrite
+  anything downstream, and with `delete` the downstream hopper empties the
+  hand-off folder as it goes.
+- **In parallel**: independent hoppers on independent folders, which may
+  share an output (an encode chain and FileBot both filing into one
+  `sorted`, each never overwriting the other).
+- **Never two hoppers on one folder.** To feed two pipelines from one
+  folder, a first hopper splits it into two output folders.
+
+A **group** is a compose stack of related hoppers (media, documents), their
+data folders under `/volume1/docker/hopper/<group>/<name>/data`, and later
+one web UI that finds them by that folder. There's no registry and no UI
+across groups.
 
 ## Parts
 
@@ -47,31 +111,41 @@ only through `db.py`.
 
 | Module | Responsible for |
 |---|---|
-| `config` | environment variables and TOML into `Settings` and `Pipeline`s; unknown keys are errors |
-| `fsops` | walking, reflinks, placing without overwriting, identity (inode + generation) |
+| `config` | the environment into one `Config`; unknown `HOPPER_` variables are errors |
+| `user` | starting as root: the links, the data folder, then becoming PUID:PGID |
+| `fsops` | walking, reflinks, placing without overwriting, identity (inode + generation), links |
 | `model`, `db`, `schema.sql` | the records, and every SQL statement |
-| `scripts` | finding scripts (yours, then the library), run-parts, the `#!` line |
-| `inventory` | the watch folder against the database: arrivals, changes, gone, quiet, temp files |
-| `stager` | filling a job folder; rebuilding one after a restart |
+| `scripts` | finding the module's entry (or the library's), postprocess steps, the `#!` line, checksums |
+| `inventory` | the input folder against the database: arrivals, changes, gone, quiet, temp files |
+| `stager` | filling a job folder, with its copy of the module; rebuilding one after a restart |
 | `runner` | one script as a child process, polled, stoppable with everything it started |
 | `docker` | the two things hopper asks Docker: remove a job's labelled containers; its own mounts |
-| `jobs` | a job folder: tracing what the script did, placing a file, getting a raw original back |
+| `jobs` | a job folder: tracing what the entry did, comparing and placing, getting a raw original back |
 | `publisher` | deciding each file's outcome and carrying it out; dry-run reports |
+| `builtins` | the `delete` and `cleanup` steps |
 | `post` | the CHANGES file, and noting leftovers a postprocess script deleted |
 | `lifecycle` | taking a job from start to finish, one step per call; recovery after a restart |
 | `controls`, `inbox` | requests from the CLI and the web UI |
 | `alerts` | hopper's own warnings, to Gotify, once per condition |
-| `manager` | the loop: requests, each pipeline's turn, heartbeat, locks |
+| `manager` | the loop: requests, the hopper's turn, heartbeat, the lock |
 | `view` | everything there is to know, as plain data (the web UI's side) |
 | `checks`, `cli` | `hopper check`, and the command |
 
+The library (`scripts/`) and `each` are outside the core: hopper only knows
+to put `each` in front of a `file/` entry.
+
 ## Decisions, and why
 
+**One hopper, one folder.** A container watches one folder, runs one
+module, and has one database, one lock, one workspace. 0.1 ran several
+pipelines per container; every function then had to ask "which pipeline?",
+and the TOML file to set them up made a hopper harder to write than a
+compose service. Now the only way to combine hoppers is through folders.
+
 **Watch the disk, not Syncthing.** A scan every 30 seconds sees every
-change, whoever made it: Syncthing, an SMB copy, a script. swatch followed
-Syncthing's event stream and missed things when events were lost or
-misread; a walk of the folder can't miss a file that's there. The cost is a
-few seconds' delay, and a walk of a few thousand files is cheap.
+change, whoever made it: Syncthing, an SMB copy, a script, another hopper.
+swatch followed Syncthing's event stream and missed things when events were
+lost or misread; a walk of the folder can't miss a file that's there.
 
 **A file is its path and inode.** Syncthing (like most copy tools) writes
 to a temporary name and renames it into place, so a re-download arrives
@@ -80,32 +154,44 @@ changed in place keeps its inode and is not processed again (see
 [edge cases](edge-cases.md)).
 
 **Quiet, not complete.** hopper can't know a release is complete, only that
-nothing has changed for `quiet_seconds` and no temp file is still growing.
-A temp file unchanged for `stalled_minutes` stops counting, so a stalled
-download doesn't hold everything else forever.
+nothing has changed for `HOPPER_QUIET_SECONDS` and no temp file is still
+growing. A temp file unchanged for `HOPPER_STALLED_MINUTES` stops counting,
+so a stalled download doesn't hold everything else forever.
 
-**One job at a time per pipeline.** Simple to reason about, and a pipeline's
-next batch waits for its last. Pipelines don't wait for each other: an
-eight-hour encode in one doesn't hold up downloads in another.
+**One job at a time.** Simple to reason about, and the next batch waits for
+the last. Hoppers don't wait for each other: an eight-hour encode in one
+doesn't hold up downloads in another.
 
 **Releases stay whole.** A job takes the oldest waiting files up to
-`max_files`, but never splits a top-level folder across two jobs.
+`HOPPER_MAX_FILES`, but never splits a top-level folder across two jobs.
 
 **Copies are reflinks.** On btrfs a reflink shares the original's blocks:
 instant, free, and the original can't be touched through it. On a
 filesystem without reflinks hopper makes real copies (and says so), unless
-told `staging = "reflink"`.
+told `HOPPER_STAGING=reflink`.
 
-**The script sees only two folders**, and any arguments the pipeline gives
-it. No paths to the library, no database, no hopper API. A script can be
+**A module sees only two folders**, and the arguments the hopper gives it.
+No paths to the library, no database, no hopper API. A module can be
 written, tested and reused without hopper, and hopper can't be broken by
-one: it decides what happened by looking. Process and postprocess scripts
-take their own arguments the same way (after the ones hopper gives), so a
-small general script like `suffix " (copy)"` serves many pipelines.
+one: it decides what happened by looking. So a module is often ten lines:
+the guarantees (never overwrite, nothing lost, every step can run twice)
+are hopper's.
+
+**Two granularities, one contract each.** A `dir/` entry gets the whole
+job; a `file/` entry gets one file and an empty folder, and the library's
+`each` runs it per file. A module is one or the other, so which contract an
+entry speaks is never a guess. Writing for one file is simpler, and `each`
+gives one-bad-file-doesn't-fail-the-job for free.
+
+**A job runs its own copy of the module.** Taken when the job starts, kept
+in the job folder with its checksum recorded: pulling a module's repo
+mid-job changes nothing, and a job cut off by a restart reruns with what it
+started with. hopper does no git: a module is a mounted folder, often a
+clone.
 
 **Follow files by inode and generation.** A move or rename inside the job
 folder keeps a file's inode, so hopper knows which output came from which
-input whatever the script named it. The generation number is checked too,
+input whatever the module named it. The generation number is checked too,
 because ext4 hands a deleted file's inode number to the next new file at
 once (an encode replacing its source would otherwise look like the source,
 renamed).
@@ -116,96 +202,141 @@ file keeps its inode. A taken name holding the same bytes makes the new file
 a duplicate (nothing to do); different bytes make a clash, and the input
 goes to unprocessed raw, "already in the library as ...". Names differing
 only in case clash too (SMB clients can't tell them apart). Folders merge.
-A file the script made (an extra) that clashes is kept in the job's
+A file the module made (an extra) that clashes is kept in the job's
 unprocessed folder under `_extras/`, never dropped: it may be an encode.
 
-**Failure means nothing placed.** A script that exits non-zero has said
+**Compare first, place after.** Comparing two 50 GB files takes minutes.
+All of a job's taken names are compared before anything is placed, so the
+placing itself is a quick run of renames and a hopper reading the output
+sees the job arrive together. Each answer is kept with the taken file's
+inode, size and time, and the link still has the final say if the name
+changes hands in between.
+
+**Failure means nothing placed.** An entry that exits non-zero has said
 "this went wrong", so none of its output is trusted: every input goes back
 raw. A tool that merely matched nothing should exit 0 and leave the files.
+(`each` decides per file, so a `file/` module's one bad file doesn't fail
+the job.)
 
-**Leftovers are raw, grouped by job.** `_unprocessed/job-0017` holds the
-job's leftovers exactly as they arrived, at their original paths, with
-`why.txt`. They gather inside the job folder first and move with one
-rename, so a folder in `_unprocessed` is always complete. Raw means the
-job's own copy if the script left it unchanged, else a fresh copy of the
-original, else (if the original has left the watch folder) the script's
-changed copy, noted as such.
+**Leftovers are raw, grouped by job, with reasons.** `_unprocessed/movies-0017`
+holds the job's leftovers exactly as they arrived, at their original paths,
+with `why.txt`: the reason the entry wrote to `.reasons`, else "left in the
+job folder". They gather inside the job folder first and move with one
+rename, so a folder in the unprocessed folder is always complete. Job names
+carry the hopper's name, so hoppers can share an unprocessed folder.
 
-**Postprocess acts around files, never on them.** Notifying, refreshing,
-adding to another library. The one change allowed is deleting leftovers,
-which is how filtering junk works: hopper notes them as `trashed`.
-Postprocess runs after failed jobs too: it's how failures are heard about.
+**Deleting is hopper's job.** Removing files is done by two built-in steps,
+because only hopper knows each file's identity. They're one operation on
+two folders, with globs naming what they act on: `delete` removes this
+job's originals from the input folder (all, by default), each only if it's
+still the file the job took; `cleanup` removes junk among this job's
+leftovers, recorded as `trashed`. Neither depends on the other. Each alone
+loses nothing: after `delete`, every original has its counterpart (placed,
+a duplicate, set aside, or consumed by the module); after `cleanup`, the
+originals are still in the input folder. Together they're the one
+combination that removes files for good, which is asked for and recorded,
+so nothing is lost that wasn't asked to be. There's no special case for
+Syncthing folders: `delete` is opt-in, and a deleted download can be
+fetched again. Postprocess scripts act around files and may delete
+leftovers, nothing else. Postprocess runs after failed jobs too: it's how
+failures are heard about.
+
+**A module can be sloppy with `input/`, and must be careful with
+`output/`.** It works on a throwaway copy: it can leave files, scribble
+temp files anywhere outside `output/`, change files in place, or crash,
+and the originals are untouched, the leftovers are gathered for it, and
+the job folder is thrown away. `output/` is its one promise: everything
+there is placed. And it must never tidy up: an input it deletes counts as
+consumed (made into something), so `rm -r "$1"/*` at the end would make
+every unused file vanish from the record of what's left over.
+
+**Filters name what you want.** The library's `copy`, `flatten` and
+`by-date` take globs naming what to place, like `cp *.txt`; what they don't
+name is set aside. `cleanup`'s globs name what to throw away. So what
+nobody named either way is kept, never placed by accident and never
+deleted.
+
+**Retry puts things back.** `retry` sends a job's leftovers through again:
+from their originals if they're still in the input folder, else by putting
+the raw copies back where they arrived (never over a file that has since
+taken the name), so they arrive again like anything new.
 
 **Every step can run twice.** Each job records its state before acting, and
 each step checks what's already done (a file's destination is noted before
 it's moved, so an interrupted move is recognised). After a restart:
 staging and running jobs run again from fresh copies (at most
-`max_attempts` in all; a clean `docker stop` doesn't count), publishing
-carries on, an interrupted postprocess script runs again.
+`HOPPER_MAX_ATTEMPTS` in all; a clean `docker stop` doesn't count),
+publishing carries on, an interrupted postprocess step runs again.
 
-**Nothing escapes the loop.** Each pipeline's turn is guarded: an error is
-logged, alerted once, shown as the pipeline's status, and that pipeline
-rests for a scan interval. A crash would become a restart loop under Docker.
+**Nothing escapes the loop.** The hopper's turn is guarded: an error is
+logged, alerted once, shown as its status, and it rests for a scan
+interval. A crash would become a restart loop under Docker.
 
 **One writer.** Only the manager changes files, the database or Docker. The
 CLI and the web UI read through `view` and ask through request files. The
 database uses SQLite's rollback journal, not WAL, so a reader on a
 read-only mount can open it.
 
-**Never create a share.** A pipeline's folders are made only inside a
-folder that already exists, so a share that isn't mounted shows as
-"unavailable" instead of quietly filling the container's own disk.
+**Start as root, run as the user.** Compose alone makes a hopper: it starts
+as root, makes its links (`/input`, `/output`, `/unprocessed`,
+`/workspace`) and takes over its data folder, then becomes `PUID:PGID` for
+good, with the Docker socket's group added. `docker exec ... hopper` starts
+as root too, and becomes the user before reading or writing anything. No
+`user:`, no `group_add:`, nothing to set up on the NAS first.
 
-**One container per share; each share one mount, at its own path.** Each
-share gets its own hopper (own database, lock and log). A share is mounted
-once, whole, because renames and reflinks don't cross mounts, even two
-mounts of the same disk; hopper refuses a pipeline whose folders span
-mounts rather than let every job stop at publishing. And it's mounted at
-the path it has on the NAS, because scripts hand job folder paths to tool
-containers and Docker reads those paths on the NAS.
+**Never create a share.** A hopper's folders are made only inside a folder
+that already exists, so a share that isn't mounted shows as "unavailable"
+instead of quietly filling the container's own disk.
 
-**Tool containers are throwaway, and labelled.** A script runs FileBot or
-an encoder as `docker run --rm --label "$HOPPER_LABEL" ...`. The label
-(instance and job) is hopper's only handle on a container that runs beside
-it: when a job ends, is stopped, times out or was cut off, hopper removes
-whatever still carries it.
+**Each share one mount, at its own path.** A share is mounted once, whole,
+because renames and reflinks don't cross mounts, even two mounts of the
+same disk; hopper refuses folders that span mounts rather than let every
+job stop at publishing. And it's mounted at the path it has on the NAS,
+because modules hand job folder paths to tool containers and Docker reads
+those paths on the NAS. The links make the same folders easy to find inside
+the container without translating any path.
 
-**A lock per scratch folder.** Two hoppers pointed at the same folders
-would trip over each other's job numbers; the second finds the lock held
-and waits, saying "locked".
+**Tool containers are throwaway, labelled and named.** A module runs
+FileBot or an encoder as `docker run --rm --label "$HOPPER_LABEL" --name
+"$HOPPER_CONTAINER-filebot" ...`. The label (`hopper.job=<id>/<job>`, the id
+made once per hopper) is hopper's only handle on a container that runs
+beside it: when a job ends, is stopped, times out or was cut off, hopper
+removes whatever still carries it. Resource limits are Docker's, set per
+module from the environment.
 
-**Dry runs have their own numbers.** `dry-0003` runs a pipeline's script
-(or another) over any folder, the library included, places nothing, and
-writes a report: what each file would become (`process`, `unchanged`,
-`duplicate`, `clash`, `unprocessed`, `consumed`, `extra`).
+**A lock per workspace.** Two hoppers given the same name and input would
+share a workspace; the second finds the lock held and waits, saying
+"locked".
 
-**Starting over.** `reset now` counts everything in the watch folder as
+**Dry runs have their own names.** `movies-dry-0003` runs the hopper's
+entry (or another) over any folder, the output folder included, places
+nothing, and writes a report: what each file would become (`process`,
+`unchanged`, `duplicate`, `clash`, `unprocessed`, `consumed`, `extra`).
+
+**Starting over.** `reset now` counts everything in the input folder as
 seen; `reset null` makes it all new, which is also how a hopper pointed at
-a static folder of unsorted files processes it. A new pipeline starts as
-`reset now` (or `null`, with `first_scan = "null"`).
-
-**Chaining.** A pipeline's processed folder can be another's watch folder:
-placing is atomic, so the next pipeline never sees half a file. An encoder
-pipeline feeding the movies pipeline works this way. Never place into a
-folder Syncthing owns, and never in a circle (`hopper check` refuses both
-a loop and a processed folder inside its own watch folder).
+a static folder of unsorted files processes it. A new hopper starts as
+`reset now` (or `null`, with `HOPPER_FIRST_SCAN=null`).
 
 ## What the database keeps
 
 | Table | One row per | Holds |
 |---|---|---|
-| `pipelines` | pipeline | paused, status in a word, reset time and mode |
-| `files` | file ever seen in a watch folder | path, inode, size, mtime, state (`waiting`, `in_job`, `handled`, `gone`) |
-| `jobs` | job or dry run | kind and number, state, attempt, script and its checksum, exit code, reason, progress, counts |
-| `job_files` | input of a job | original inode, the copy's inode and generation, outcome, where it ended up, why |
-| `job_extras` | file a script made | outcome, where it ended up, why |
-| `post_runs` | postprocess script run | exit code, reason |
+| `state` | (one row) | paused, status in a word, reset time and mode |
+| `files` | file ever seen in the input folder | path, inode, size, mtime, state (`waiting`, `in_job`, `handled`, `gone`) |
+| `jobs` | job or dry run | name, kind and number, state, attempt, entry and its module's checksum, exit code, reason, progress, counts |
+| `job_files` | input of a job | original inode, the copy's inode and generation, outcome, where it ended up, why, when `delete` removed its original |
+| `job_extras` | file an entry made | outcome, where it ended up, why |
+| `post_runs` | postprocess step run | exit code, reason |
 | `history` | event | the timeline `hopper history` shows |
-| `kv` | small fact | schema version, the config snapshot for the web UI |
+| `kv` | small fact | schema version, the hopper's id, the config snapshot for the web UI |
 
 Schema changes: bump `SCHEMA_VERSION`, add a function to `MIGRATIONS` in
 `db.py`, update `schema.sql`, and test the upgrade (`tests/test_db.py`
-shows how). A live database must upgrade in place.
+shows how). A live database must upgrade in place: 0.1's upgrades to 0.2's,
+keeping its jobs' names (`job-0017`) so they match the folders already in
+the unprocessed folder. A 0.1 database holding several pipelines is refused:
+give each hopper its own data folder.
 
 ## Beside swatch
 
@@ -219,26 +350,27 @@ seen), and watch a few jobs.
 | swatch | hopper |
 |---|---|
 | Syncthing's event API | a walk of the folder |
-| steps, promote rules, per-type config | one script with two folders |
-| `sorted/`, `_unsorted/` | `processed/`, `_unprocessed/job-NNNN` (names configurable: the media setup keeps `sorted` and `_unsorted`) |
-| one manager for every type | one container per share |
-| Gotify built in for everything | hopper's own alerts built in; job reports are a postprocess script |
+| steps, promote rules, per-type config | one module with two folders |
+| `sorted/`, `_unsorted/` | an output and an unprocessed folder, named as you like (the media group keeps `sorted` and `_unsorted`) |
+| one manager for every type | one container per folder |
+| Gotify built in for everything | hopper's own alerts built in; job reports are a postprocess step |
 
 ## Open questions
 
-- **`copy`** is the name of the library script that places files as they
+- **`copy`** is the name of the library entry that places files as they
   arrived. It *moves* inside the job folder (the originals are never
   touched either way). `file`, `place` or `as-is` might say it better.
 - **Hints.** A web UI action "sort this leftover as *Title (Year)*" needs a
-  way to hand a script a hint per file. Likely a third, optional folder or
-  a `hints.tsv` in the job folder; to be designed with the UI.
+  way to hand an entry a hint per file. Likely a `hints.tsv` in the job
+  folder; to be designed with the UI.
 - **Long jobs.** A restart reruns an interrupted job from the start. An
-  encoder pipeline might want to resume instead; for now, give it
-  `max_files = 1` so a rerun costs one file.
+  encoding hopper gets `HOPPER_MAX_FILES=1` so a rerun costs one file.
+- **Parallel `each`.** Running a `file/` entry on several files at once.
+  Not needed yet: Docker's limits and one job at a time are enough.
 - **Split albums.** A release whose files arrive in two bursts more than
-  `quiet_seconds` apart becomes two jobs. Raise `quiet_seconds` for music if
-  it happens.
+  the quiet time apart becomes two jobs. Raise `HOPPER_QUIET_SECONDS` for
+  music if it happens.
 - **Growth.** `history`, `files` rows for gone files, logs and CHANGES
   files grow forever. Small, but a `hopper prune` may be wanted in a year.
-- **The web UI's scope**: phase 2. The surface it builds on is in
-  [interface](interface.md).
+- **The web UI's scope**: phase 2, one per group. The surface it builds on
+  is in [interface](interface.md).

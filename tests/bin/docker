@@ -6,8 +6,8 @@
 #   docker run --rm --label L --user U -v HOST:CONT -w DIR -e K=V IMAGE CMD...
 #
 # Images it knows stand in for real tools: *filebot* runs fake-filebot,
-# --entrypoint wrtag runs fake-wrtag, and --entrypoint beet runs fake-beet
-# (all in this folder).
+# *ffmpeg* runs fake-ffmpeg, --entrypoint wrtag runs fake-wrtag, and
+# --entrypoint beet runs fake-beet (all in this folder).
 #   docker ps -aq --filter label=L        prints $DOCKER_PS_IDS (none by default)
 #   docker rm -f IDS...                   just logged
 #   docker version / inspect              fail, like a daemon that can't be reached
@@ -49,6 +49,8 @@ elif [[ -n $entrypoint ]]; then
     set -- "$entrypoint" "$@"
 elif [[ $image == *filebot* ]]; then
     set -- "$here/fake-filebot" "$@"
+elif [[ $image == *ffmpeg* ]]; then
+    set -- "$here/fake-ffmpeg" "$@"
 fi
 translate() {
     local path=$1 mount host cont

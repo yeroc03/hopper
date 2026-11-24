@@ -2,14 +2,17 @@
 
 A job folder looks like this while its script runs::
 
-    <scratch_dir>/job-0017/
-        input/        copies of the job's files, laid out as in the watch folder
+    <workspace>/movies-0017/
+        input/        copies of the job's files, laid out as in the input folder
         output/       empty at first: the script moves what it finished here
-        .control/     hopper's: the copy of the process script that runs
+        tmp/          the script's scratch space (its TMPDIR); thrown away with the job
+        .control/     hopper's: a copy of the module folder the entry came from,
+                      as .control/dir/ or .control/file/
         .progress     the script's, if it likes: its last line shows as progress
+        .reasons      the script's, if it likes: why it left a file (path, a tab, why)
 
 The copies in input/ are reflinks: they share the originals' blocks, so they
-cost no space and the originals in the watch folder are never touched.
+cost no space and the originals in the input folder are never touched.
 
 Afterwards hopper reads the folder by inode. Each copy keeps its inode when
 the script (or a tool container it runs) moves or renames it within the job
@@ -37,10 +40,12 @@ from . import fsops
 
 INPUT = "input"
 OUTPUT = "output"
+TMP = "tmp"
 CONTROL = ".control"
 PROGRESS = ".progress"
-BUILDING = ".unprocessed"      # leftovers gather here before moving to unprocessed_dir
-HOPPERS_OWN = {CONTROL, PROGRESS, BUILDING}
+REASONS = ".reasons"
+BUILDING = ".unprocessed"      # leftovers gather here before moving to the unprocessed folder
+HOPPERS_OWN = {CONTROL, PROGRESS, REASONS, BUILDING}
 
 
 @dataclass(frozen=True)
@@ -56,8 +61,28 @@ class Folder:
         return self.root / OUTPUT
 
     @property
+    def tmp(self) -> Path:
+        return self.root / TMP
+
+    @property
     def control(self) -> Path:
         return self.root / CONTROL
+
+    def module(self, contract: str) -> Path:
+        """The job's own copy of the module folder its entry came from: .control/dir or
+        .control/file, so the copy also says which contract the entry follows."""
+        return self.control / contract
+
+    def copied_module(self) -> Optional[Tuple[str, Path]]:
+        """(contract, folder) of the module copy this job holds, if any."""
+        for contract in ("dir", "file"):
+            if (self.control / contract).is_dir():
+                return contract, self.control / contract
+        return None
+
+    @property
+    def reasons(self) -> Path:
+        return self.root / REASONS
 
     @property
     def progress(self) -> Path:
@@ -68,7 +93,7 @@ class Folder:
         return self.root / BUILDING
 
     def create(self) -> None:
-        for path in (self.input, self.output, self.control):
+        for path in (self.input, self.output, self.tmp, self.control):
             path.mkdir(parents=True, exist_ok=True)
 
     def remove(self) -> None:
@@ -85,6 +110,34 @@ class Folder:
             return None
         lines = [ln.strip() for ln in lines if ln.strip()]
         return lines[-1][:200] if lines else None
+
+    def read_reasons(self) -> Dict[str, str]:
+        """What the script wrote to .reasons: path (relative to input/) -> why it left it.
+        One line per file, the path and the reason separated by a tab, escaped as in CHANGES."""
+        try:
+            text = self.reasons.read_text(errors="replace")
+        except OSError:
+            return {}
+        found: Dict[str, str] = {}
+        for line in text.splitlines():
+            path, tab, why = line.partition("\t")
+            if tab and path.strip() and why.strip():
+                found[unescape(path.strip())] = unescape(why.strip())[:300]
+        return found
+
+
+def unescape(text: str) -> str:
+    """The reverse of a CHANGES field's escaping: \\t, \\n, \\\\ back to a tab, a newline, \\."""
+    out, i = [], 0
+    while i < len(text):
+        c = text[i]
+        if c == "\\" and i + 1 < len(text):
+            out.append({"t": "\t", "n": "\n", "\\": "\\"}.get(text[i + 1], text[i:i + 2]))
+            i += 2
+        else:
+            out.append(c)
+            i += 1
+    return "".join(out)
 
 
 # -- reading what the script did -------------------------------------------------------------
@@ -186,11 +239,45 @@ def obstacle(root: Path, rel: str) -> Optional[str]:
     return None
 
 
-def place(src: Path, root: Path, rel: str) -> Tuple[str, Optional[str]]:
+Stamp = Tuple[int, int, int]           # a file's inode, size and mtime: is it still the same?
+Compared = Dict[str, Tuple[Stamp, bool]]
+
+
+def _stamp(path: Path) -> Optional[Stamp]:
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return st.st_ino, st.st_size, st.st_mtime_ns
+
+
+def compare_taken(output: Path, root: Path, rels: Iterable[str]) -> Compared:
+    """Compare first, place after: for each name in rels already taken in root by a
+    regular file, whether the job's file (output/rel) holds the same bytes.
+
+    Two big files take minutes to compare. Done before anything is placed, the
+    placing itself is a quick run of renames, so whatever reads the output folder
+    (another hopper) sees a job's files arrive close together. Each answer is
+    kept with the taken file's stamp; place() uses it only if that file is still
+    the same one, and compares again otherwise.
+    """
+    found: Compared = {}
+    for rel in rels:
+        dst = root / rel
+        stamp = _stamp(dst)
+        if stamp is None or not os.path.isfile(dst) or os.path.islink(dst):
+            continue
+        found[rel] = (stamp, fsops.same_content(output / rel, dst))
+    return found
+
+
+def place(src: Path, root: Path, rel: str,
+          compared: Optional[Compared] = None) -> Tuple[str, Optional[str]]:
     """Move src to root/rel without overwriting anything.
 
     Returns (PLACED, None), (DUPLICATE, None) when an identical file is
-    already there (src is left where it is), or (CLASH, why).
+    already there (src is left where it is), or (CLASH, why). compared: the
+    answers of compare_taken, used while still true.
     """
     why = obstacle(root, rel)
     if why:
@@ -200,7 +287,12 @@ def place(src: Path, root: Path, rel: str) -> Tuple[str, Optional[str]]:
         fsops.publish(src, dst)
         return PLACED, None
     except FileExistsError:
-        if fsops.same_content(src, dst):
+        known = (compared or {}).get(rel)
+        if known is not None and known[0] == _stamp(dst):
+            same = known[1]
+        else:
+            same = fsops.same_content(src, dst)
+        if same:
             return DUPLICATE, None
         return CLASH, "a different file already has that name"
 
@@ -241,7 +333,7 @@ def raw_source(staged: Ident, size: int, mtime_ns: int, t: Trace, folder: Folder
     """Where to get an input back from, untouched: (path, how) or (None, why not).
 
     In order: the job's copy if the script left it as it was (moved or renamed
-    is fine); else the original in the watch folder, if it's still the same
+    is fine); else the original in the input folder, if it's still the same
     file; else the job's copy even though the script changed it; else nothing.
     """
     paths = t.copies(staged, in_output=False)
@@ -258,7 +350,7 @@ def raw_source(staged: Ident, size: int, mtime_ns: int, t: Trace, folder: Folder
         pass
     if paths:
         return folder.root / paths[0], CHANGED_COPY
-    return None, "the original has left the watch folder and the job's copy is gone"
+    return None, "the original has left the input folder and the job's copy is gone"
 
 
 def take(src: Path, how: str, dst: Path, staging: str) -> bool:
@@ -271,10 +363,12 @@ def take(src: Path, how: str, dst: Path, staging: str) -> bool:
     return False
 
 
-def copy_script(script: Path, folder: Folder) -> Path:
-    """The job's own copy of its process script: editing the script mid-job changes nothing."""
+def snapshot(module: Path, contract: str, folder: Folder) -> Path:
+    """The job's own copy of the module folder its entry came from (helpers included):
+    a `git pull` or an edit mid-job changes nothing for a job already running."""
     folder.control.mkdir(parents=True, exist_ok=True)
-    dst = folder.control / script.name
-    shutil.copyfile(script, dst)
-    dst.chmod(0o755)
+    dst = folder.module(contract)
+    if dst.exists():
+        shutil.rmtree(dst)
+    shutil.copytree(module, dst, symlinks=True, ignore=shutil.ignore_patterns(".git"))
     return dst

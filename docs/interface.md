@@ -12,35 +12,42 @@ its **data folder**, and only two Python modules are involved:
 The CLI is built on exactly these: `hopper status --json` prints what
 `view.status` returns, and `hopper pause` calls `inbox.submit`. A web UI
 needs nothing else, no socket, no network port on the hopper side, and no
-access to the shares.
+access to the shares. The CLI stays as capable as the web UI: anything one
+can do, the other can.
 
 ## The data folder
 
 ```
 data/
-  hopper.db            SQLite, rollback journal (no WAL), so it opens read-only
-  heartbeat            {"at": 1795429563.0, "pid": 7, "version": "0.1.0", "instance": "movies"}
-  logs/job-0017.log    everything the job's scripts printed
-  changes/job-0017.tsv the job's CHANGES file
-  dry-runs/dry-0003.tsv a dry run's report
-  requests/            requests waiting; requests/answers/<id>.json answers (kept a day)
+  hopper.db                    SQLite, rollback journal (no WAL), so it opens read-only
+  heartbeat                    {"at": 1795429563.0, "pid": 7, "version": "0.2.0", "name": "movies", "id": "3f9c0a1e"}
+  logs/movies-0017.log         everything the job's entry and steps printed
+  changes/movies-0017.tsv      the job's CHANGES file
+  dry-runs/movies-dry-0003.tsv a dry run's report
+  requests/                    requests waiting; requests/answers/<id>.json answers (kept a day)
 ```
 
-## Mounting it for a web UI
+## A group, and its web UI
 
-Each hopper's data folder is `${HOPPER_HOME}/data/<name>`. The UI mounts
-the parent once and finds them all:
+A group's hoppers keep their data folders side by side:
+`/volume1/docker/hopper/media/movies/data`, `.../media/tv/data` ... The
+group's UI mounts the group folder once and finds them all:
 
 ```yaml
 ui:
-  user: "${PUID}:${PGID}"
+  image: hopper:latest
+  command: web                              # phase 2
+  environment:
+    PUID: ${PUID}
+    PGID: ${PGID}
   volumes:
-    - ${HOPPER_HOME}/data:/hoppers        # /hoppers/movies/hopper.db, /hoppers/tv/hopper.db ...
+    - ${HOPPERS}/media:/hoppers             # /hoppers/movies/data/hopper.db ...
 ```
 
 It needs write access only to each `requests/` folder. (A stricter setup
-mounts `data` read-only and each `requests/` read-write on top; the
-database is opened read-only either way.)
+mounts the group read-only and each `requests/` read-write on top; the
+database is opened read-only either way.) There's one UI per group, and no
+UI across groups.
 
 ```python
 from pathlib import Path
@@ -51,8 +58,12 @@ for folder in view.discover(Path("/hoppers")):
         print(view.status(h))
 ```
 
-A hopper whose heartbeat is older than `view.STALE_SECONDS` (120) is down
-(`status()["heartbeat"]["up"]` is false).
+`discover(root)` finds `root` itself if it holds `hopper.db`, a folder in it
+that does, or the `data/` folder of one. A hopper whose heartbeat is older
+than `view.STALE_SECONDS` (120) is down (`status()["heartbeat"]["up"]` is
+false). Each hopper has an `id`, made once and kept in its database: two
+hoppers with one name in different groups have different ids, and a UI
+registering hoppers can refuse a second with a name it already has.
 
 ## Reading: `hopper.view`
 
@@ -60,57 +71,66 @@ Open with `view.Hopper(data_dir)` (a context manager). Then:
 
 | Function | Returns |
 |---|---|
-| `status(h)` | `{instance, version, started_at, heartbeat: {up, at, age_seconds, pid, version}, pipelines: [...]}`; each pipeline: `{name, status, detail, paused, in_config, waiting, reset, folders: {watch_dir, processed_dir, unprocessed_dir, scratch_dir}, process_script, postprocess_scripts, active_job, last_job}` |
-| `jobs(h, kind="job"\|"dry"\|None, pipeline=None, limit=20, before=None)` | `{jobs: [summary...], next}`; newest first, pass `next` as `before` for the next page |
-| `job(h, "job-0017")` | the summary plus `files: [{path, size, outcome, final_path, location, reason}]`, `extras: [{path, outcome, final_path, reason, location}]`, `post_runs: [{script, position, started_at, finished_at, exit_code, reason}]`, `log`; None if there's no such job |
-| `unprocessed(h, pipeline=None, limit=50)` | `{jobs: [summary + {folder, files: [{path, reason, final_path}]}]}`: what's waiting for you in `_unprocessed` |
-| `waiting(h, pipeline=None)` | `{pipelines: [{name, files: [{path, size, first_seen, last_change}]}]}` |
-| `history(h, pipeline=None, job_name=None, limit=50, before=None)` | `{events: [{id, at, pipeline, job, event, detail}], next}` |
-| `report(h, "dry-0003")` | a dry run's summary plus `rows: [{status, from, to, note}]` |
-| `log(h, "job-0017", tail=200)` | `{name, path, lines}` |
+| `status(h)` | `{name, id, version, started_at, heartbeat: {up, at, age_seconds, pid, version}, status, detail, paused, waiting, reset, folders: {input, output, unprocessed, workspace, process, postprocess, data}, process, postprocess, active_job, last_job}` |
+| `jobs(h, kind="job"\|"dry"\|None, limit=20, before=None)` | `{jobs: [summary...], next}`; newest first, pass `next` as `before` for the next page |
+| `job(h, "movies-0017")` | the summary plus `files: [{path, size, outcome, final_path, location, reason, removed}]`, `extras: [{path, outcome, final_path, reason, location}]`, `post_runs: [{script, position, started_at, finished_at, exit_code, reason}]`, `log`; None if there's no such job |
+| `unprocessed(h, limit=50)` | `{jobs: [summary + {folder, files: [{path, reason, final_path}]}]}`: what's waiting for you in the unprocessed folder |
+| `waiting(h)` | `{files: [{path, size, first_seen, last_change}]}` |
+| `history(h, job_name=None, limit=50, before=None)` | `{events: [{id, at, job, event, detail}], next}` |
+| `report(h, "movies-dry-0003")` | a dry run's summary plus `rows: [{status, from, to, note}]` |
+| `log(h, "movies-0017", tail=200)` | `{name, path, lines}` |
 | `heartbeat(h)` | as in `status` |
 
-A job summary: `{name, id, kind, pipeline, state, finished, ok, attempt,
+`job`, `report` and `log` take a job's full name (`movies-0017`) or the
+CLI's short forms (`17`, `dry-3`).
+
+A job summary: `{name, id, kind, number, state, finished, ok, attempt,
 created_at, started_at, finished_at, exit_code, reason, progress,
-process_script, process_args, counts, source, limit, report}`. `counts` is like
-`{"processed": 3, "unprocessed": 1, "extra processed": 1}`. `ok` is None
-until the job finishes.
+process_script, process_args, counts, source, limit, report}`. `counts` is
+like `{"processed": 3, "unprocessed": 1, "extra processed": 1}`. `ok` is
+None until the job finishes. `progress` is the last line the entry (or
+`each`) wrote to `.progress`.
 
-Paths: `path` is relative to the folder the job read (the watch folder);
-`final_path` is relative to the folder its outcome names (`processed_dir`
-for processed and duplicate, `unprocessed_dir` for unprocessed, where it
-starts with `job-0017/`); `location` is the absolute path on the NAS.
+`status` gives `process` and `postprocess` as set (`["filebot",
+"TheMovieDB", "{ny} {vf}"]`), or None when they're left to the defaults;
+`hopper scripts --json` says what they resolve to.
 
-**Words a UI will show.** Pipeline status: `idle`, `settling` (files
-waiting for a quiet folder), `running`, `paused`, `no script`, `locked`,
-`unavailable`, `error`. Job states: `queued` (dry runs), `staging`,
-`running`, `publishing`, `reporting` (dry runs), `post`, `done`, `failed`.
-File outcomes: `processed`, `duplicate`, `unprocessed`, `trashed`,
-`consumed`, `lost`, `retried`; extras: `processed`, `duplicate`,
+Paths: `path` is relative to the folder the job read (the input folder);
+`final_path` is relative to the folder its outcome names (the output folder
+for processed and duplicate, the unprocessed folder for unprocessed, where
+it starts with the job's name); `location` is the absolute path on the NAS.
+`removed` is when `delete` removed the original, or None.
+
+**Words a UI will show.** Status: `idle`, `settling` (files waiting for a
+quiet folder), `running`, `paused`, `no script` (no process entry to run),
+`locked`, `unavailable`, `error`. Job states: `queued` (dry runs),
+`staging`, `running`, `publishing`, `reporting` (dry runs), `post`, `done`,
+`failed`. File outcomes: `processed`, `duplicate`, `unprocessed`,
+`trashed`, `consumed`, `lost`, `retried`; extras: `processed`, `duplicate`,
 `unprocessed` (kept in the job's folder under `_extras/`), `trashed`.
 
 ## Writing: `hopper.inbox`
 
 ```python
-rid = inbox.submit(Path("/hoppers/movies/requests"), "pause", by="web", pipeline="movies")
-answer = inbox.wait(Path("/hoppers/movies/requests"), rid, seconds=10)
+rid = inbox.submit(Path("/hoppers/movies/data/requests"), "pause", by="web")
+answer = inbox.wait(Path("/hoppers/movies/data/requests"), rid, seconds=10)
 # {"id": rid, "ok": True, "message": "movies paused: ...", "at": ...}
 ```
 
 | Action | Fields | Does |
 |---|---|---|
-| `pause`, `resume` | `pipeline`? | stop starting jobs, or start again (a running one finishes) |
-| `stop` | `pipeline`? or `job`? | stop the running job: it fails, inputs go raw to unprocessed |
-| `retry` | `job` | that job's leftovers whose originals are still in the watch folder are queued again (their copies in unprocessed are removed) |
-| `reset` | `mode` (`now`/`null`), `pipeline`? | `now`: everything in the watch folder counts as seen; `null`: everything there is new |
-| `post` | `job` | run the job's postprocess scripts again |
-| `dry_run` | `pipeline`?, `source`?, `process`?, `limit`? | queue a dry run; `process` is a script and its arguments, as in a shell (`"suffix _%Y%m%d"`); the answer's `job` is its name (`dry-0003`) |
+| `pause`, `resume` | | stop starting jobs, or start again (a running one finishes) |
+| `stop` | `job`? | stop the running job (it fails, inputs go raw to unprocessed), or cancel a queued dry run |
+| `retry` | `job` | that job's leftovers go through again: queued from their originals if those are still in the input folder (the copies in unprocessed are removed), else put back where they arrived; never over a file that has since taken the name. The answer's `queued`, `put_back` and `stuck` list them |
+| `reset` | `mode` (`now`/`null`) | `now`: everything in the input folder counts as seen; `null`: everything there is new |
+| `post` | `job` | run the job's postprocess steps again |
+| `dry_run` | `source`?, `process`?, `limit`? | queue a dry run; `process` is an entry and its arguments, as in a shell (`"suffix _%Y%m%d"`); the answer's `job` is its name (`movies-dry-0003`) |
 
-`pipeline` may be left out when the hopper has one pipeline. `by` is a free
-word saying who asked (`cli`, `web`); it lands in the history. A request
-the manager can't carry out is answered `ok: false` with the reason, and
-changes nothing. Unknown actions or fields are refused when the request is
-made (`inbox.RequestError`), before anything is written.
+`by` is a free word saying who asked (`cli`, `web`); it lands in the
+history. A request the manager can't carry out is answered `ok: false` with
+the reason, and changes nothing. Unknown actions or fields (0.1's
+`pipeline`, say) are refused when the request is made
+(`inbox.RequestError`), before anything is written.
 
 ## Rules the interface keeps
 
@@ -119,4 +139,7 @@ made (`inbox.RequestError`), before anything is written.
 - Requests are files, not calls: the UI never waits on the manager to be
   up, and a request made while it's down is carried out when it starts.
 - The schema can grow (new tables, new columns), so read through `view`
-  rather than with SQL of your own; `view`'s results only ever gain keys.
+  rather than with SQL of your own.
+- `view`'s results only ever gain keys. 0.2 reshaped them once, before any
+  UI was built on them: one hopper per data folder, so `status` lost its
+  `pipelines` list and `instance`, and `waiting` its `pipelines`.

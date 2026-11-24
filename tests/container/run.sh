@@ -11,9 +11,11 @@
 #                  machine's docker CLI (for machines that can't build the
 #                  real Dockerfile, like the Claude workspace).
 #
-# hopper runs the way compose.yaml runs it: the share mounted at its own
-# path, the Docker socket, a non-root user. Then:
+# hopper runs the way compose.yaml runs it: started as root with PUID and
+# PGID, the share mounted at its own path, a module at /process, the Docker
+# socket. Then:
 #
+#   0. it made its links and runs as PUID, with the socket's group;
 #   1. `hopper check` passes, including the same-path mount check;
 #   2. a job runs archive.sh, whose tool container is a real `docker run`;
 #   3. a container a script leaves running is removed by its job's label;
@@ -38,7 +40,6 @@ work=${work:-$(mktemp -d)}
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 name=hopper-container-test
 uid=1000
-socket_gid=$(stat -c %g /var/run/docker.sock)
 
 say() { printf '\n== %s\n' "$*"; }
 fail() { printf 'FAIL: %s\n' "$*" >&2; docker logs "$name" 2>&1 | tail -20 >&2; exit 1; }
@@ -64,7 +65,7 @@ if [[ -z $image ]]; then
     image=hopper:container-test
     say "building $image on $base"
     context=$(mktemp -d)
-    cp -r "$repo/hopper" "$repo/scripts" "$repo/examples" "$context/"
+    cp -r "$repo/hopper" "$repo/scripts" "$context/"
     cp "$(command -v docker)" "$context/docker"
     docker build -q -t "$image" --build-arg BASE="$base" -f "$repo/tests/container/Dockerfile" "$context"
     rm -rf "$context"
@@ -75,8 +76,8 @@ docker image inspect "$base" > /dev/null 2>&1 || docker pull -q "$base"
 
 say "folders in $work"
 rm -rf "$work"
-mkdir -p "$work/share/_download" "$work/data" "$work/scripts/process" "$work/scripts/postprocess"
-cat > "$work/scripts/process/test.sh" <<'SCRIPT'
+mkdir -p "$work/share/_download" "$work/module/dir"
+cat > "$work/module/dir/test.sh" <<'SCRIPT'
 #!/bin/bash
 # leak: leave a container running; slow: take a while; then archive.sh
 set -euo pipefail
@@ -86,20 +87,43 @@ fi
 if [[ -e $1/slow ]]; then
     sleep 20
 fi
-exec bash /usr/share/hopper/scripts/process/archive.sh "$@"
+exec bash /usr/share/hopper/scripts/dir/archive.sh "$@"
 SCRIPT
-chown -R "$uid:$uid" "$work"
+chown -R "$uid:$uid" "$work/share"
+# The data folder isn't there: hopper makes it, and it's the user's.
 
-docker run -d --name "$name" --init --user "$uid:$uid" --group-add "$socket_gid" \
-    -e HOPPER_NAME=test -e HOPPER_WATCH_DIR="$work/share/_download" \
-    -e HOPPER_PROCESS=test -e HOPPER_POSTPROCESS=none \
+docker run -d --name "$name" --init -e PUID="$uid" -e PGID="$uid" \
+    -e HOPPER_NAME=test -e HOPPER_INPUT="$work/share/_download" -e HOPPER_POSTPROCESS=none \
     -e HOPPER_QUIET_SECONDS=3 -e HOPPER_SCAN_SECONDS=1 -e ARCHIVE_IMAGE="$base" \
     -v /var/run/docker.sock:/var/run/docker.sock \
     -v "$work/share:$work/share" \
-    -v "$work/scripts:/scripts:ro" \
+    -v "$work/module:/process:ro" \
     -v "$work/data:/data" \
     "$image" > /dev/null
 wait_for 20 in_hopper health || fail "the manager never became healthy"
+
+say "0. links, and the user it runs as"
+[[ $(docker exec "$name" readlink /input) == "$work/share/_download" ]] || fail "no /input link"
+[[ $(docker exec "$name" readlink /workspace) == "$work/share/.hopper/test" ]] \
+    || fail "no /workspace link"
+[[ $(stat -c %u "$work/data") == "$uid" && $(stat -c %u "$work/data/hopper.db") == "$uid" ]] \
+    || fail "the data folder isn't the user's"
+owner=$(docker exec "$name" python3 -c '
+import os
+for pid in os.listdir("/proc"):
+    if not pid.isdigit() or pid == "1":            # 1 is docker-init, root
+        continue
+    try:
+        cmd = open(f"/proc/{pid}/cmdline", "rb").read().split(b"\0")
+        status = open(f"/proc/{pid}/status").read().splitlines()
+    except OSError:
+        continue
+    if b"run" in cmd and any(c.endswith(b"hopper") for c in cmd):
+        print(next(line.split()[1] for line in status if line.startswith("Uid:")))
+        break
+')
+[[ $owner == "$uid" ]] || fail "the manager runs as ${owner:-?}, not $uid"
+id=$(in_hopper status --json | python3 -c "import json, sys; print(json.load(sys.stdin)['id'])")
 
 say "1. hopper check"
 in_hopper check || fail "hopper check found a problem"
@@ -110,7 +134,7 @@ mkdir -p "$work/share/_download/photos"
 echo one > "$work/share/_download/photos/1.jpg"
 echo two > "$work/share/_download/notes.txt"
 chown -R "$uid:$uid" "$work/share/_download"
-wait_for 60 job_is job-0001 "done" || fail "job-0001 didn't finish"
+wait_for 60 job_is test-0001 "done" || fail "test-0001 didn't finish"
 ls "$work/share/processed"
 [[ -f $work/share/processed/photos.tar.gz && -f $work/share/processed/notes.txt.tar.gz ]] \
     || fail "the archives aren't in processed"
@@ -121,20 +145,20 @@ tar -tzf "$work/share/processed/photos.tar.gz" | grep -q photos/1.jpg || fail "b
 say "3. a leaked container is removed by its label"
 echo x > "$work/share/_download/leak"
 chown "$uid:$uid" "$work/share/_download/leak"
-wait_for 60 job_is job-0002 "done" || fail "job-0002 didn't finish"
-left=$(docker ps -q --filter label=hopper.job=test/job-0002)
+wait_for 60 job_is test-0002 "done" || fail "test-0002 didn't finish"
+left=$(docker ps -q --filter "label=hopper.job=$id/test-0002")
 [[ -z $left ]] || fail "container $left is still running"
 
 say "4. docker stop mid-job, then start"
 echo x > "$work/share/_download/slow"
 echo three > "$work/share/_download/3.txt"
 chown "$uid:$uid" "$work/share/_download/slow" "$work/share/_download/3.txt"
-wait_for 60 job_is job-0003 running || fail "job-0003 didn't start"
+wait_for 60 job_is test-0003 running || fail "test-0003 didn't start"
 docker stop -t 30 "$name" > /dev/null
 docker start "$name" > /dev/null
-wait_for 90 job_is job-0003 "done" || fail "job-0003 didn't finish after the restart"
-[[ $(job_field job-0003 attempt) == 1 ]] || fail "the clean stop counted as an attempt"
-[[ -f $work/share/processed/3.txt.tar.gz ]] || fail "job-0003's archive is missing"
+wait_for 90 job_is test-0003 "done" || fail "test-0003 didn't finish after the restart"
+[[ $(job_field test-0003 attempt) == 1 ]] || fail "the clean stop counted as an attempt"
+[[ -f $work/share/processed/3.txt.tar.gz ]] || fail "test-0003's archive is missing"
 
 say "history"
 in_hopper history --limit 30

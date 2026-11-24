@@ -7,7 +7,6 @@ FROM ${BASE}
 COPY docker /usr/local/bin/docker
 COPY hopper /opt/hopper/hopper
 COPY scripts /usr/share/hopper/scripts
-COPY examples /usr/share/hopper/examples
 RUN printf '#!/bin/sh\nexec python3 -m hopper "$@"\n' > /usr/local/bin/hopper \
  && chmod a+rx /usr/local/bin/hopper /usr/local/bin/docker \
  && chmod -R a+rX /opt/hopper /usr/share/hopper

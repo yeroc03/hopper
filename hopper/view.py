@@ -8,14 +8,14 @@ CLI's ``--json`` output is exactly what these return.
 
 To change something, write a request with ``hopper.inbox.submit``.
 
-A web UI watching several hoppers mounts their data folders side by side
-(``/hoppers/movies``, ``/hoppers/tv`` ...), finds them with ``discover``,
+A group's web UI mounts the group's folder (``/volume1/docker/hopper/media``
+as ``/hoppers``), finds every hopper's data folder in it with ``discover``,
 opens each with ``Hopper`` and shows ``status`` for each. A hopper whose
 heartbeat is older than ``STALE_SECONDS`` is down.
 
 Paths in these results: ``path`` is relative to the folder a job read (the
-watch folder); ``final_path`` is relative to the folder its outcome names
-(processed_dir for processed and duplicate, unprocessed_dir for
+input folder); ``final_path`` is relative to the folder its outcome names
+(the output folder for processed and duplicate, the unprocessed folder for
 unprocessed); ``location`` is the same as an absolute path on the NAS.
 """
 from __future__ import annotations
@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from .db import Database
-from .model import KIND_DRY, Event, Job, JobState, Outcome, parse_job_name
+from .model import KIND_DRY, Event, FileState, Job, JobState, Outcome, job_ref
 
 STALE_SECONDS = 120
 Data = Dict[str, Any]
@@ -40,7 +40,9 @@ class Hopper:
         self.data_dir = Path(data_dir)
         self.db = Database(self.data_dir / "hopper.db", readonly=True)
         raw = self.db.kv.get("config")
-        self.config: Data = json.loads(raw) if raw else {"settings": {}, "pipelines": []}
+        snapshot: Data = json.loads(raw) if raw else {}
+        self.config: Data = snapshot.get("config") or {}
+        self.id: Optional[str] = snapshot.get("id")
 
     def close(self) -> None:
         self.db.close()
@@ -52,26 +54,27 @@ class Hopper:
         self.close()
 
     @property
-    def instance(self) -> str:
-        return self.config.get("settings", {}).get("instance") or self.data_dir.name
-
-    def pipeline_config(self, name: str) -> Data:
-        for p in self.config.get("pipelines", []):
-            if p.get("name") == name:
-                return p
-        return {}
+    def name(self) -> str:
+        return self.config.get("name") or self.data_dir.name
 
     def find_job(self, name: str) -> Optional[Job]:
-        kind, number = parse_job_name(name)
-        return self.db.jobs.find(kind, number)
+        try:
+            return self.db.jobs.find(job_ref(name))
+        except ValueError:
+            return None
 
 
 def discover(root: Path) -> List[Path]:
-    """Data folders holding a hopper database: root itself, or the folders directly in it."""
+    """Data folders holding a hopper database: root itself, or a folder directly in it,
+    or the data/ folder of one (a group folder: <group>/<hopper>/data)."""
     root = Path(root)
     found = [root] if (root / "hopper.db").is_file() else []
     if root.is_dir():
-        found += sorted(d for d in root.iterdir() if (d / "hopper.db").is_file())
+        for d in sorted(root.iterdir()):
+            if (d / "hopper.db").is_file():
+                found.append(d)
+            elif (d / "data" / "hopper.db").is_file():
+                found.append(d / "data")
     return found
 
 
@@ -90,34 +93,33 @@ def heartbeat(h: Hopper, now: Optional[float] = None) -> Data:
 
 # -- status -------------------------------------------------------------------------------------
 
+FOLDERS = {"input": "input_dir", "output": "output_dir", "unprocessed": "unprocessed_dir",
+           "workspace": "workspace_dir", "process": "process_dir",
+           "postprocess": "postprocess_dir", "data": "data_dir"}
+
+
 def status(h: Hopper, now: Optional[float] = None) -> Data:
-    pipelines = []
-    for row in h.db.pipelines.all():
-        cfg = h.pipeline_config(row.name)
-        active = h.db.jobs.active(row.name)
-        last = next((j for j in h.db.jobs.recent(kind="job", pipeline=row.name, limit=5)
-                     if j.state in JobState.FINISHED), None)
-        pipelines.append({
-            "name": row.name,
-            "status": row.status,
-            "detail": row.status_detail,
-            "paused": bool(row.paused),
-            "in_config": bool(cfg),
-            "waiting": h.db.files.count(row.name, "waiting"),
-            "reset": {"at": row.reset_at, "mode": row.reset_mode} if row.reset_at else None,
-            "folders": {k: cfg.get(k) for k in ("watch_dir", "processed_dir", "unprocessed_dir",
-                                                 "scratch_dir")},
-            "process_script": cfg.get("process_script"),
-            "postprocess_scripts": cfg.get("postprocess_scripts"),
-            "active_job": job_summary(active) if active else None,
-            "last_job": job_summary(last) if last else None,
-        })
+    cfg = h.config
+    row = h.db.state.get()
+    active = h.db.jobs.active()
+    last = next((j for j in h.db.jobs.recent(kind="job", limit=5)
+                 if j.state in JobState.FINISHED), None)
     return {
-        "instance": h.instance,
+        "name": h.name,
+        "id": h.id,
         "version": h.db.kv.get("version"),
         "started_at": h.db.kv.get("started_at"),
         "heartbeat": heartbeat(h, now),
-        "pipelines": pipelines,
+        "status": row.status,
+        "detail": row.status_detail,
+        "paused": bool(row.paused),
+        "waiting": h.db.files.count(FileState.WAITING),
+        "reset": {"at": row.reset_at, "mode": row.reset_mode} if row.reset_at else None,
+        "folders": {name: cfg.get(key) for name, key in FOLDERS.items()},
+        "process": cfg.get("process"),
+        "postprocess": cfg.get("postprocess"),
+        "active_job": job_summary(active) if active else None,
+        "last_job": job_summary(last) if last else None,
     }
 
 
@@ -125,7 +127,7 @@ def status(h: Hopper, now: Optional[float] = None) -> Data:
 
 def job_summary(job: Job) -> Data:
     return {
-        "name": job.name, "id": job.id, "kind": job.kind, "pipeline": job.pipeline,
+        "name": job.name, "id": job.id, "kind": job.kind, "number": job.number,
         "state": job.state,
         "finished": job.state in JobState.FINISHED,
         "ok": job.state == JobState.DONE if job.state in JobState.FINISHED else None,
@@ -138,24 +140,23 @@ def job_summary(job: Job) -> Data:
     }
 
 
-def jobs(h: Hopper, kind: Optional[str] = "job", pipeline: Optional[str] = None,
-         limit: int = 20, before: Optional[int] = None) -> Data:
+def jobs(h: Hopper, kind: Optional[str] = "job", limit: int = 20,
+         before: Optional[int] = None) -> Data:
     """Newest first. Pass the result's ``next`` as ``before`` for the page after."""
-    found = h.db.jobs.recent(kind=kind, limit=limit, before=before, pipeline=pipeline)
+    found = h.db.jobs.recent(kind=kind, limit=limit, before=before)
     return {"jobs": [job_summary(j) for j in found],
             "next": found[-1].id if len(found) == limit else None}
 
 
-def _location(h: Hopper, pipeline: str, outcome: Optional[str], final_path: Optional[str],
+def _location(h: Hopper, outcome: Optional[str], final_path: Optional[str],
               kind: str) -> Optional[str]:
     if not final_path or kind == KIND_DRY:
         return None
-    cfg = h.pipeline_config(pipeline)
-    folder = {Outcome.PROCESSED: "processed_dir", Outcome.DUPLICATE: "processed_dir",
+    folder = {Outcome.PROCESSED: "output_dir", Outcome.DUPLICATE: "output_dir",
               Outcome.UNPROCESSED: "unprocessed_dir"}.get(outcome or "")
-    if not folder or not cfg.get(folder):
+    if not folder or not h.config.get(folder):
         return None
-    return str(Path(cfg[folder]) / final_path)
+    return str(Path(h.config[folder]) / final_path)
 
 
 def job(h: Hopper, name: str) -> Optional[Data]:
@@ -166,12 +167,12 @@ def job(h: Hopper, name: str) -> Optional[Data]:
     data = job_summary(j)
     data["files"] = [{
         "path": f.path, "size": f.size, "outcome": f.outcome, "final_path": f.final_path,
-        "location": _location(h, j.pipeline, f.outcome, f.final_path, j.kind),
-        "reason": f.reason,
+        "location": _location(h, f.outcome, f.final_path, j.kind),
+        "reason": f.reason, "removed": f.removed,
     } for f in h.db.job_files.for_job(j.id)]
     data["extras"] = [{"path": x.path, "outcome": x.outcome, "final_path": x.final_path,
                        "reason": x.reason,
-                       "location": _location(h, j.pipeline, x.outcome, x.final_path, j.kind)}
+                       "location": _location(h, x.outcome, x.final_path, j.kind)}
                       for x in h.db.extras.for_job(j.id)]
     data["post_runs"] = [{"script": r.script, "position": r.position, "started_at": r.started_at,
                           "finished_at": r.finished_at, "exit_code": r.exit_code,
@@ -181,40 +182,37 @@ def job(h: Hopper, name: str) -> Optional[Data]:
     return data
 
 
-def unprocessed(h: Hopper, pipeline: Optional[str] = None, limit: int = 50) -> Data:
+def unprocessed(h: Hopper, limit: int = 50) -> Data:
     """Jobs that left files in their unprocessed folder, newest first, with those files."""
     result = []
-    for j in h.db.jobs.with_leftovers(limit=limit, pipeline=pipeline):
+    for j in h.db.jobs.with_leftovers(limit=limit):
         files = [f for f in h.db.job_files.for_job(j.id) if f.outcome == Outcome.UNPROCESSED]
         folder = files[0].final_path.split("/", 1)[0] if files and files[0].final_path else None
-        cfg = h.pipeline_config(j.pipeline)
+        base = h.config.get("unprocessed_dir")
         result.append({
             **job_summary(j),
-            "folder": str(Path(cfg["unprocessed_dir"]) / folder)
-            if folder and cfg.get("unprocessed_dir") else None,
+            "folder": str(Path(base) / folder) if folder and base else None,
             "files": [{"path": f.path, "reason": f.reason, "final_path": f.final_path}
                       for f in files],
         })
     return {"jobs": result}
 
 
-def waiting(h: Hopper, pipeline: Optional[str] = None) -> Data:
-    names = [pipeline] if pipeline else [p.name for p in h.db.pipelines.all()]
-    return {"pipelines": [{"name": n, "files": [
+def waiting(h: Hopper) -> Data:
+    return {"files": [
         {"path": f.path, "size": f.size, "first_seen": f.first_seen, "last_change": f.last_change}
-        for f in h.db.files.waiting(n)]} for n in names]}
+        for f in h.db.files.waiting()]}
 
 
-def history(h: Hopper, pipeline: Optional[str] = None, job_name: Optional[str] = None,
-            limit: int = 50, before: Optional[int] = None) -> Data:
-    events = h.db.history.recent(limit=limit, before=before, pipeline=pipeline, job=job_name)
+def history(h: Hopper, job_name: Optional[str] = None, limit: int = 50,
+            before: Optional[int] = None) -> Data:
+    events = h.db.history.recent(limit=limit, before=before, job=job_name)
     return {"events": [event(e) for e in events],
             "next": events[-1].id if len(events) == limit else None}
 
 
 def event(e: Event) -> Data:
-    return {"id": e.id, "at": e.at, "pipeline": e.pipeline, "job": e.job, "event": e.event,
-            "detail": e.detail}
+    return {"id": e.id, "at": e.at, "job": e.job, "event": e.event, "detail": e.detail}
 
 
 def report(h: Hopper, name: str) -> Optional[Data]:

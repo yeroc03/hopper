@@ -2,12 +2,13 @@
 
 ``Env`` builds, in a temporary folder::
 
-    share/_download      the watch folder (Syncthing's, in real life)
-    share/processed      processed_dir
-    share/_unprocessed   unprocessed_dir
-    share/.hopper        scratch_dir
-    scripts/process, scripts/postprocess    "your" scripts
-    data/                hopper's database, logs, requests
+    share/_download            the input folder (Syncthing's, in real life)
+    share/processed            the output folder
+    share/_unprocessed         the unprocessed folder
+    share/.hopper/<name>       the workspace
+    process/dir                "your" module (process/file for a file/ module)
+    postprocess/               "your" postprocess scripts
+    data/                      hopper's database, logs, requests
 
 The library is the repository's own scripts/ folder, so the shipped scripts
 are what the tests run.
@@ -32,6 +33,9 @@ from typing import Callable, Dict, List, Optional
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
 sys.path.insert(0, str(REPO))
+# The CLI tests run hopper's command in this process: it mustn't become PUID.
+os.environ.pop("PUID", None)
+os.environ.pop("PGID", None)
 
 from hopper import config  # noqa: E402
 from hopper.alerts import Alerts  # noqa: E402
@@ -66,25 +70,28 @@ def temp_root() -> Path:
 class Env:
     def __init__(self, test=None, name: str = "movies", process: Optional[str] = None,
                  postprocess: Optional[str] = "none", extra_env: Optional[Dict[str, str]] = None,
-                 **pipeline):
+                 **settings):
         self.root = temp_root()
         if test is not None:
             test.addCleanup(self.close)
+        self.name = name
         self.share = self.root / "share"
         self.watch = self.share / "_download"
         self.processed = self.share / "processed"
         self.unprocessed = self.share / "_unprocessed"
-        self.scratch = self.share / ".hopper"
-        self.scripts = self.root / "scripts"
+        self.scratch = self.share / ".hopper" / name
+        self.module = self.root / "process"
+        self.post_dir = self.root / "postprocess"
         self.data = self.root / "data"
-        for d in (self.watch, self.scripts / "process", self.scripts / "postprocess"):
+        for d in (self.watch, self.module, self.post_dir):
             d.mkdir(parents=True)
         self.clock = FakeClock()
         self.sent: List[tuple] = []
         self.docker_log = self.root / "docker.log"
         self.env = {
-            "HOPPER_NAME": name, "HOPPER_WATCH_DIR": str(self.watch),
-            "HOPPER_DATA_DIR": str(self.data), "HOPPER_SCRIPTS_DIR": str(self.scripts),
+            "HOPPER_NAME": name, "HOPPER_INPUT": str(self.watch),
+            "HOPPER_DATA_DIR": str(self.data), "HOPPER_PROCESS_DIR": str(self.module),
+            "HOPPER_POSTPROCESS_DIR": str(self.post_dir),
             "HOPPER_LIBRARY_DIR": str(LIBRARY), "HOPPER_QUIET_SECONDS": "60",
             "HOPPER_SCAN_SECONDS": "10",
             "PATH": f"{FAKE_BIN}:{os.environ.get('PATH', '/usr/bin:/bin')}",
@@ -94,7 +101,7 @@ class Env:
             self.env["HOPPER_PROCESS"] = process
         if postprocess is not None:
             self.env["HOPPER_POSTPROCESS"] = postprocess
-        for key, value in pipeline.items():
+        for key, value in settings.items():
             self.env["HOPPER_" + key.upper()] = str(value)
         self.env.update(extra_env or {})
         self.manager: Optional[Manager] = None
@@ -110,7 +117,7 @@ class Env:
 
     def start(self) -> Manager:
         cfg = self.config()
-        alerts = Alerts(cfg.settings.instance, {}, send=self._send)
+        alerts = Alerts(cfg.name, {}, send=self._send)
         self.manager = Manager(cfg, clock=self.clock, env=self.env, alerts=alerts)
         alerts.history = self.manager._alert_history
         self.manager.start()
@@ -134,7 +141,12 @@ class Env:
         return self.manager.db
 
     def script(self, kind: str, name: str, body: str, shebang: str = "#!/bin/bash") -> Path:
-        path = self.scripts / kind / name
+        """A script of "yours": kind "process" (a dir/ entry), "file" (a file/ entry) or
+        "postprocess"."""
+        folder = {"process": self.module / "dir", "file": self.module / "file",
+                  "postprocess": self.post_dir}[kind]
+        folder.mkdir(parents=True, exist_ok=True)
+        path = folder / name
         path.write_text(f"{shebang}\n{body.strip()}\n")
         return path
 
@@ -159,11 +171,10 @@ class Env:
 
     def settle(self) -> None:
         """Let the folder go quiet: a scan sees what arrived, quiet_seconds pass, a job starts."""
-        scan = self.manager.settings.scan_seconds
+        scan = self.manager.cfg.scan_seconds
         self.advance(scan)
         self.tick()
-        p = self.manager.config.pipelines[0]
-        self.advance(p.quiet_seconds + scan + 1)
+        self.advance(self.manager.cfg.quiet_seconds + scan + 1)
         self.tick()
 
     def run_until(self, done: Callable[[], bool], timeout: float = 15.0, step: float = 1.0) -> None:
@@ -177,15 +188,10 @@ class Env:
             time.sleep(0.02)
             self.advance(step)
 
-    def idle(self, pipeline: Optional[str] = None) -> bool:
-        names = [pipeline] if pipeline else self.manager.config.names
-        for name in names:
-            if self.db.jobs.active(name):
-                return False
-            for j in self.db.jobs.recent(pipeline=name, limit=20):
-                if j.state == JobState.QUEUED:
-                    return False
-        return True
+    def idle(self) -> bool:
+        if self.db.jobs.active():
+            return False
+        return not any(j.state == JobState.QUEUED for j in self.db.jobs.recent(limit=20))
 
     def finish(self, timeout: float = 15.0) -> None:
         self.run_until(self.idle, timeout)
@@ -211,7 +217,7 @@ class Env:
     def history_text(self) -> str:
         if not self.manager:
             return ""
-        return "\n".join(f"  {e.at} {e.pipeline or ''} {e.job or ''} {e.event}: {e.detail or ''}"
+        return "\n".join(f"  {e.at} {e.job or ''} {e.event}: {e.detail or ''}"
                          for e in reversed(self.db.history.recent(limit=60)))
 
     def log(self, job) -> str:

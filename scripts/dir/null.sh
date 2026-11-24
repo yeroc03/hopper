@@ -5,5 +5,5 @@
 # folder, raw, grouped by job. Useful to collect what arrives without
 # touching it, or to try a pipeline's postprocess scripts.
 #
-# hopper process script: $1 = input folder, $2 = output folder.
+# hopper dir/ entry: $1 = input folder, $2 = output folder.
 exit 0

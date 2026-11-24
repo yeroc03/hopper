@@ -17,32 +17,59 @@ class CheckTests(unittest.TestCase):
         errors = [f for f in findings if f.level == checks.ERROR]
         self.assertEqual(errors, [])
         text = " ".join(f.message for f in findings)
-        self.assertIn("process: copy.sh (hopper's library)", text)
+        self.assertIn("copy.sh (dir/ in hopper's library)", text)
 
-    def test_missing_watch_folder_and_script(self):
+    def test_a_missing_input_folder(self):
         env = Env(self)
-        env.watch.rmdir()
+        env.watch.rmdir()                       # made when the hopper starts: a warning
         findings = checks.run(env.config(), use_docker=False)
-        self.assertTrue(any(f.level == checks.ERROR and "doesn't exist" in f.message
+        self.assertTrue(any(f.level == checks.WARN and "hopper will make it" in f.message
+                            for f in findings))
+        env.env["HOPPER_INPUT"] = str(env.root / "no-share" / "_download")
+        findings = checks.run(env.config(), use_docker=False)
+        self.assertTrue(any(f.level == checks.ERROR and "is the share mounted" in f.message
                             for f in findings))
 
     def test_no_process_script_is_a_warning(self):
         env = Env(self)
         findings = checks.run(env.config(), use_docker=False)
-        self.assertTrue(any(f.level == checks.WARN and "no process script" in f.message
+        self.assertTrue(any(f.level == checks.WARN and "no process module" in f.message
                             for f in findings))
 
-    def test_processed_inside_the_watch_folder(self):
-        env = Env(self, process="copy", processed_dir=None)
-        env.env["HOPPER_PROCESSED_DIR"] = str(env.watch / "done")
+    def test_a_module_with_both_contracts_is_an_error(self):
+        env = Env(self)
+        env.script("process", "a.sh", "true")
+        env.script("file", "b.sh", "true")
         findings = checks.run(env.config(), use_docker=False)
-        self.assertTrue(any("inside the watch folder" in m for lvl, m in levels(findings)
+        self.assertTrue(any(f.level == checks.ERROR and "both dir/ and file/" in f.message
+                            for f in findings))
+
+    def test_output_inside_the_input_folder(self):
+        env = Env(self, process="copy")
+        env.env["HOPPER_OUTPUT"] = str(env.watch / "done")
+        findings = checks.run(env.config(), use_docker=False)
+        self.assertTrue(any("inside the input folder" in m for lvl, m in levels(findings)
                             if lvl == checks.ERROR))
 
     def test_a_forgotten_semicolon(self):
-        env = Env(self, process="copy", postprocess="cleanup gotify")
+        env = Env(self, process="copy", postprocess="gotify jellyfin")
         findings = checks.run(env.config(), use_docker=False)
-        self.assertTrue(any(f.level == checks.WARN and "(cleanup; gotify)" in f.message
+        self.assertTrue(any(f.level == checks.WARN and "(gotify; jellyfin)" in f.message
+                            for f in findings))
+
+    def test_builtins(self):
+        env = Env(self, process="copy", postprocess="cleanup '*.nfo'; *; delete")
+        env.script("postprocess", "cleanup.sh", "true")
+        findings = checks.run(env.config(), use_docker=False)
+        oks = [m for lvl, m in levels(findings) if lvl == checks.OK]
+        errors = [m for lvl, m in levels(findings) if lvl == checks.ERROR]
+        self.assertTrue(any("name of a built-in" in m for m in errors))
+        self.assertTrue(any("removed for good" in m for m in oks))       # said, not refused
+
+    def test_every_script_in_the_folder(self):
+        env = Env(self, process="copy", postprocess="delete; *")
+        findings = checks.run(env.config(), use_docker=False)
+        self.assertTrue(any(f.level == checks.WARN and "there are none" in f.message
                             for f in findings))
 
     def test_missing_postprocess_and_bad_interpreter(self):
