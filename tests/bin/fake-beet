@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
-"""A stand-in for `beet -c CONFIG... import INPUT`, for tests: tags nothing.
-It reads the last config (music.sh's hopper.yaml) for the output folder and
-path format, and moves the .flac files of each folder in INPUT there, with
-$albumartist "Artist", $album the folder's name, $disc 01, $track counted
-and $title the file's name. A folder with "unknown" in its name, and loose
-files at the top of INPUT, are skipped, as beets skips what it can't match.
+"""A stand-in for `beet -c CONFIG import INPUT`, for tests: tags nothing.
+It reads beets' three layers the way beets does (BEETSDIR's config.yaml,
+then the file it includes, then the -c file, each winning over the one
+before) for the output folder and path format, and moves the .flac files of
+each folder in INPUT there, with $albumartist and $artist "Artist", $album
+the folder's name, $disc 01, $track counted, $title the file's name and
+$is_multidisc 0. Of beets' path functions it knows %title, %if and %right.
+A folder with "unknown" in its name, and loose files at the top of INPUT,
+are skipped, as beets skips what it can't match.
 
-The config holds container paths; the docker stand-in translated the
+The configs hold container paths; the docker stand-in translated the
 arguments, so the container's job folder is found from the config's
 hopperreport.input and mapped onto INPUT's parent."""
 import os
@@ -19,39 +22,72 @@ configs = []
 while args and args[0] == "-c":
     configs.append(Path(args[1]))
     args = args[2:]
-if args[:1] != ["import"] or len(args) != 2 or not configs:
+if args[:1] != ["import"] or len(args) != 2 or len(configs) != 1:
     print(f"fake-beet: can't do {sys.argv[1:]}", file=sys.stderr)
     sys.exit(1)
 host_input = Path(args[1])
 
-settings = {}
-section = ""
-for line in configs[-1].read_text().splitlines():
-    line = line.split(" #")[0].rstrip()
-    m = re.match(r"^( *)([a-z_]+): *(.*)$", line)
-    if not m:
-        continue
-    indent, key, value = m.groups()
-    if not indent:
-        section = key
-        settings[key] = value
-    else:
-        settings[f"{section}.{key}"] = value.strip("'").replace("''", "'")
 
-for want in ("import.move", "import.quiet", "import.write"):
-    assert settings.get(want) == "yes", f"{want} isn't yes"
-assert "musicbrainz" in settings["plugins"] and "hopperreport" in settings["plugins"]
-print("fake-beet: -c " + " ".join(c.name for c in configs))
-base = Path(os.environ["BEETSDIR"]) / "config.yaml"
-include = re.search(r"^include: \[(.*)\]$", base.read_text(), re.M)
-print("fake-beet: includes " + (Path(include.group(1)).name if include else "nothing"))
+def read(path: Path) -> dict:
+    """key: value lines, one level of nesting (section.key), quotes taken off."""
+    found, section = {}, ""
+    for line in path.read_text().splitlines():
+        line = re.split(r" +#", line)[0].rstrip()
+        m = re.match(r"^( *)([a-z_:]+): *(.*)$", line)
+        if not m:
+            continue
+        indent, key, value = m.groups()
+        value = value.strip()
+        if len(value) > 1 and value[0] == value[-1] == "'":
+            value = value[1:-1].replace("''", "'")
+        if not indent:
+            section = key
+            found[key] = value
+        else:
+            found[f"{section}.{key}"] = value
+    return found
 
-cont_job = Path(settings["hopperreport.input"]).parent
+
+top = read(configs[0])
+cont_job = Path(top["hopperreport.input"]).parent
 host_job = host_input.parent
 
 
 def host(path: str) -> Path:
     return host_job / Path(path).relative_to(cont_job)
+
+
+base = Path(os.environ["BEETSDIR"]) / "config.yaml"
+settings = read(base)
+include = re.search(r"^include: \[(.*)\]$", base.read_text(), re.M)
+if include:
+    settings.update(read(host(include.group(1))))
+settings.update(top)
+
+for want in ("import.move", "import.quiet", "import.write"):
+    assert settings.get(want) == "yes", f"{want} isn't yes"
+assert "musicbrainz" in settings["plugins"] and "hopperreport" in settings["plugins"]
+print("fake-beet: -c " + " ".join(c.name for c in configs))
+print("fake-beet: includes " + (Path(include.group(1)).name if include else "nothing"))
+print("fake-beet: plugins " + settings["plugins"])
+print("fake-beet: path " + settings["paths.default"])
+if "match.strong_rec_thresh" in settings:
+    print("fake-beet: strong_rec_thresh " + settings["match.strong_rec_thresh"])
+
+
+def evaluate(fmt: str, fields: dict) -> str:
+    text = re.sub(r"\$([a-z_]+)", lambda m: fields[m.group(1)], fmt)
+    functions = {
+        "title": lambda a: a[0],
+        "right": lambda a: a[0][-int(a[1]):],
+        "if": lambda a: a[1] if a[0] not in ("", "0") else (a[2] if len(a) > 2 else ""),
+    }
+    while True:
+        new = re.sub(r"%([a-z]+)\{([^{}]*)\}",
+                     lambda m: functions[m.group(1)](m.group(2).split(",")), text)
+        if new == text:
+            return text
+        text = new
 
 
 output = host(settings["directory"])
@@ -62,9 +98,9 @@ for folder in sorted({p.parent for p in host_input.rglob("*.flac")}):
         print(f"beets: skipped {name}/: no candidates")
         continue
     for n, path in enumerate(sorted(folder.glob("*.flac")), 1):
-        fields = {"albumartist": "Artist", "album": folder.name, "disc": "01",
-                  "track": f"{n:02d}", "title": path.stem}
-        target = output / (re.sub(r"\$([a-z]+)", lambda m: fields[m.group(1)], fmt) + path.suffix)
+        fields = {"albumartist": "Artist", "artist": "Artist", "album": folder.name,
+                  "disc": "01", "track": f"{n:02d}", "title": path.stem, "is_multidisc": "0"}
+        target = output / (evaluate(fmt, fields) + path.suffix)
         target.parent.mkdir(parents=True, exist_ok=True)
         os.rename(path, target)
     print(f"beets: tagged {name}/ as Artist - {folder.name} (100.0%)")

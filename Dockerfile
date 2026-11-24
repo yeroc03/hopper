@@ -1,12 +1,17 @@
-# hopper: one image for every hopper container (one container per share).
+# hopper: one image for every hopper (a hopper is one container watching one folder).
 #
 #   docker build -t hopper:latest .
 #
 # Inside: the hopper command, Python's standard library (hopper needs
 # nothing else), bash and curl for scripts, the docker CLI (no daemon) so
-# scripts can run tool containers through the NAS's own Docker, and the
-# library of general scripts at /usr/share/hopper/scripts. Your own scripts
-# are mounted at /scripts.
+# modules can run tool containers through the NAS's own Docker, and the
+# library at /usr/share/hopper/scripts (dir/, file/, postprocess/). Modules
+# aren't in the image: a hopper's module is mounted at /process (the
+# examples in examples/modules, or a clone of a module's repo).
+#
+# The container starts as root: `hopper run` makes /input, /output,
+# /unprocessed and /workspace, takes over its data folder, then runs as
+# PUID:PGID with the Docker socket's group (see hopper/user.py).
 FROM python:3.12-slim
 
 # The docker CLI talks to the NAS's Docker through the mounted socket and
@@ -29,7 +34,6 @@ COPY hopper ./hopper
 RUN pip install --no-cache-dir . && rm -rf /src
 
 COPY scripts /usr/share/hopper/scripts
-COPY examples /usr/share/hopper/examples
 RUN chmod -R a+rX /usr/share/hopper \
  && find /usr/share/hopper -name '*.sh' -o -name '*.py' | xargs chmod a+x
 

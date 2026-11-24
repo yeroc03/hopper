@@ -30,24 +30,26 @@ class ViewTests(unittest.TestCase):
     def test_status(self):
         with view.Hopper(self.env.data) as h:
             data = view.status(h, now=self.env.clock())
-        self.assertEqual(data["instance"], "movies")
-        p = data["pipelines"][0]
-        self.assertEqual(p["status"], "idle")
-        self.assertEqual(p["folders"]["watch_dir"], str(self.env.watch))
-        self.assertEqual(p["last_job"]["name"], "job-0001")
-        self.assertEqual(p["last_job"]["counts"], {"unprocessed": 1})
+        self.assertEqual(data["name"], "movies")
+        self.assertEqual(data["id"], self.env.manager.id)
+        self.assertEqual(data["status"], "idle")
+        self.assertEqual(data["folders"]["input"], str(self.env.watch))
+        self.assertEqual(data["folders"]["workspace"], str(self.env.scratch))
+        self.assertEqual(data["process"], ["null"])
+        self.assertEqual(data["last_job"]["name"], "movies-0001")
+        self.assertEqual(data["last_job"]["counts"], {"unprocessed": 1})
         self.assertTrue(data["heartbeat"]["up"])
         json.dumps(data)                        # all plain data
 
     def test_job_and_unprocessed(self):
         with view.Hopper(self.env.data) as h:
-            data = view.job(h, "job-0001")
+            data = view.job(h, "movies-0001")
             left = view.unprocessed(h)
-            self.assertIsNone(view.job(h, "job-0099"))
+            self.assertIsNone(view.job(h, "movies-0099"))
         f = data["files"][0]
         self.assertEqual((f["path"], f["outcome"]), ("Rel/a.mkv", "unprocessed"))
-        self.assertEqual(f["location"], str(self.env.unprocessed / "job-0001" / "Rel" / "a.mkv"))
-        self.assertEqual(left["jobs"][0]["folder"], str(self.env.unprocessed / "job-0001"))
+        self.assertEqual(f["location"], str(self.env.unprocessed / "movies-0001" / "Rel" / "a.mkv"))
+        self.assertEqual(left["jobs"][0]["folder"], str(self.env.unprocessed / "movies-0001"))
 
     def test_history_pages(self):
         with view.Hopper(self.env.data) as h:
@@ -60,29 +62,35 @@ class ViewTests(unittest.TestCase):
         self.assertEqual(view.discover(self.env.data), [self.env.data])
         self.assertEqual(view.discover(self.env.root), [self.env.data])     # one level down
         self.assertEqual(view.discover(self.env.share), [])
+        group = self.env.root / "group"                  # <group>/<hopper>/data
+        (group / "movies").mkdir(parents=True)
+        os.symlink(self.env.data, group / "movies" / "data")
+        self.assertEqual(view.discover(group), [group / "movies" / "data"])
 
     def test_cli_reads(self):
         data = str(self.env.data)
         code, out, _ = run_cli("--data", data, "status", "--json")
-        self.assertEqual((code, json.loads(out)["instance"]), (0, "movies"))
+        self.assertEqual((code, json.loads(out)["name"]), (0, "movies"))
         code, out, _ = run_cli("--data", data, "job", "1")
         self.assertIn("Rel/a.mkv", out)
         code, out, _ = run_cli("--data", data, "jobs")
-        self.assertIn("job-0001", out)
-        code, out, _ = run_cli("--data", data, "log", "job-0001")
+        self.assertIn("movies-0001", out)
+        code, out, _ = run_cli("--data", data, "log", "movies-0001")
         self.assertIn("null.sh", out)
         code, out, _ = run_cli("--data", data, "history")
         self.assertIn("job started", out)
-        self.assertEqual(run_cli("--data", data, "job", "nope")[0], 2)
+        self.assertEqual(run_cli("--data", data, "job", "nope")[0], 1)
+        code, out, _ = run_cli("--data", data, "job", "dry-1")
+        self.assertEqual(code, 1)
 
     def test_cli_requests(self):
         data = str(self.env.data)
         code, out, _ = run_cli("--data", data, "pause", "--no-wait")
         self.assertEqual(code, 0)
         self.env.tick()
-        self.assertTrue(self.env.db.pipelines.get("movies").paused)
-        code, out, err = run_cli("--data", data, "reset", "movies", "sometime")
-        self.assertEqual(code, 2)
+        self.assertTrue(self.env.db.state.get().paused)
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            run_cli("--data", data, "reset", "sometime")             # argparse refuses it
         code, _, _ = run_cli("--data", data, "reset", "null", "--no-wait")
         self.assertEqual(code, 0)
         self.env.tick()
@@ -105,12 +113,12 @@ class MoreCliTests(unittest.TestCase):
         self.assertEqual(code, 0)
         env.tick()
         env.finish()
-        code, out, _ = run_cli("--data", data, "report", "dry-0001")
+        code, out, _ = run_cli("--data", data, "report", "movies-dry-0001")
         self.assertIn("process  Rel/a.mkv  Rel/a.mkv", out)
-        code, out, _ = run_cli("--data", data, "report", "dry-0001", "--json")
+        code, out, _ = run_cli("--data", data, "report", "movies-dry-0001", "--json")
         self.assertEqual(json.loads(out)["rows"][0]["status"], "process")
         code, out, _ = run_cli("--data", data, "dry-runs")
-        self.assertIn("dry-0001", out)
+        self.assertIn("movies-dry-0001", out)
         saved = dict(os.environ)
         try:
             os.environ.update({k: v for k, v in env.env.items() if k.startswith("HOPPER_")})
@@ -119,8 +127,11 @@ class MoreCliTests(unittest.TestCase):
             os.environ.clear()
             os.environ.update(saved)
         got = json.loads(out)
-        self.assertEqual(got["pipelines"][0]["process"]["name"], "copy.sh")
-        self.assertIn("by-date.sh", got["library"]["process"])
+        self.assertEqual(got["process"]["name"], "copy.sh")
+        self.assertEqual(got["process"]["contract"], "dir")
+        self.assertIn("by-date.sh", got["library"]["dir"])
+        self.assertIn("prefix.sh", got["library"]["file"])
+        self.assertNotIn("cleanup.sh", got["library"]["postprocess"])     # built in now
 
     def test_stopping_a_queued_dry_run_cancels_it(self):
         env = Env(self)
@@ -128,7 +139,7 @@ class MoreCliTests(unittest.TestCase):
         env.start()
         env.tick()
         env.drop("a.mkv")
-        env.settle()                                         # job-0001 running
+        env.settle()                                         # movies-0001 running
         rid = inbox.submit(env.data / "requests", "dry_run")
         env.tick()
         self.assertTrue(inbox.wait(env.data / "requests", rid, seconds=0)["ok"])
@@ -137,7 +148,7 @@ class MoreCliTests(unittest.TestCase):
         rid = inbox.submit(env.data / "requests", "stop", job=dry.name)
         env.tick()
         self.assertEqual(inbox.wait(env.data / "requests", rid, seconds=0)["message"],
-                         "dry-0001 cancelled")
+                         "movies-dry-0001 cancelled")
         self.assertEqual(env.db.jobs.get(dry.id).state, "failed")
 
 

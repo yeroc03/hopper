@@ -4,16 +4,16 @@ Every postprocess script is run as::
 
     script UNPROCESSED PROCESSED CHANGES [its own arguments]
 
-- UNPROCESSED: the job's folder in unprocessed_dir (_unprocessed/job-0017).
+- UNPROCESSED: the job's folder in the unprocessed folder (_unprocessed/movies-0017).
   It may not exist: a job that left nothing behind has none.
-- PROCESSED: the pipeline's processed_dir, the library.
+- PROCESSED: the hopper's output folder, the library.
 - CHANGES: a file with one line per file the job handled, three fields
   separated by tabs::
 
       status    from                        to
       processed Some.Movie.2020/movie.mkv   Some Movie (2020)/Some Movie (2020).mkv
 
-  from is the path in the watch folder, to the path in PROCESSED or
+  from is the path in the input folder, to the path in PROCESSED or
   UNPROCESSED (whichever its status names). Statuses: processed,
   duplicate, unprocessed, consumed, trashed, lost, retried, and for files
   the script made rather than received: extra, extra-duplicate,
@@ -24,11 +24,12 @@ Every postprocess script is run as::
   works (bash merges empty tab-separated fields). A backslash, tab or
   newline in a name is written \\\\, \\t, \\n.
 
-A postprocess script may delete files from UNPROCESSED (that's how a
-cleanup script throws away samples and .nfo files) and nothing else. After
-each one, hopper notes which of the job's leftovers are gone (``trashed``),
-rewrites the folder's why.txt and the CHANGES file for the next script, and
-removes the folder if nothing is left in it.
+Deleting is hopper's job: the built-in ``cleanup`` throws away junk
+leftovers, and the built-in ``delete`` removes originals from the input
+folder (see ``hopper.builtins``). If a script does delete a leftover anyway,
+hopper notices after it ends: the leftover is noted as ``trashed``, why.txt
+and the CHANGES file are rewritten for the next step, and the folder is
+removed once nothing is left in it.
 """
 from __future__ import annotations
 
@@ -37,7 +38,7 @@ from pathlib import Path
 from typing import List, Tuple
 
 from . import fsops
-from .config import Pipeline, Settings
+from .config import Config
 from .db import Database
 from .model import Job, Outcome
 from .publisher import count_outcomes, escape, write_why
@@ -48,18 +49,18 @@ EXTRA_STATUS = {Outcome.PROCESSED: "extra", Outcome.DUPLICATE: "extra-duplicate"
 
 
 class Post:
-    def __init__(self, db: Database, settings: Settings):
+    def __init__(self, db: Database, cfg: Config):
         self.db = db
-        self.settings = settings
+        self.cfg = cfg
 
     def changes_path(self, job: Job) -> Path:
-        return self.settings.data_dir / "changes" / f"{job.name}.tsv"
+        return self.cfg.changes_dir / f"{job.name}.tsv"
 
-    def unprocessed_folder(self, job: Job, p: Pipeline) -> Path:
+    def unprocessed_folder(self, job: Job) -> Path:
         for jf in self.db.job_files.for_job(job.id):
             if jf.outcome in (Outcome.UNPROCESSED, Outcome.TRASHED) and jf.final_path:
-                return p.unprocessed_dir / jf.final_path.split("/", 1)[0]
-        return p.unprocessed_dir / job.name
+                return self.cfg.unprocessed_dir / jf.final_path.split("/", 1)[0]
+        return self.cfg.unprocessed_dir / job.name
 
     def lines(self, job: Job) -> List[Tuple[str, str, str]]:
         rows = []
@@ -89,29 +90,29 @@ class Post:
         os.replace(tmp, path)
         return path
 
-    def arguments(self, job: Job, p: Pipeline) -> List[str]:
-        return [str(self.unprocessed_folder(job, p)), str(p.processed_dir),
+    def arguments(self, job: Job) -> List[str]:
+        return [str(self.unprocessed_folder(job)), str(self.cfg.output_dir),
                 str(self.write_changes(job))]
 
-    def after(self, job: Job, p: Pipeline, script: str) -> int:
-        """Note the leftovers a postprocess script deleted. Returns how many."""
-        folder = self.unprocessed_folder(job, p)
+    def after(self, job: Job, script: str) -> int:
+        """Note the leftovers a postprocess step deleted. Returns how many."""
+        folder = self.unprocessed_folder(job)
         trashed = 0
         for jf in self.db.job_files.for_job(job.id):
             if jf.outcome != Outcome.UNPROCESSED or not jf.final_path:
                 continue
-            if not os.path.lexists(p.unprocessed_dir / jf.final_path):
+            if not os.path.lexists(self.cfg.unprocessed_dir / jf.final_path):
                 self.db.job_files.decide(job.id, jf.path, Outcome.TRASHED, jf.final_path,
                                          f"deleted by {script} ({jf.reason})")
                 trashed += 1
         for x in self.db.extras.for_job(job.id):
             if x.outcome == Outcome.UNPROCESSED and x.final_path and \
-                    not os.path.lexists(p.unprocessed_dir / x.final_path):
+                    not os.path.lexists(self.cfg.unprocessed_dir / x.final_path):
                 self.db.extras.add(job.id, x.path, Outcome.TRASHED,
                                    f"deleted by {script} ({x.reason})", x.final_path)
                 trashed += 1
         if trashed:
-            self.db.history.add("trashed", job.pipeline, job.name,
+            self.db.history.add("trashed", job.name,
                                 f"{script} deleted {trashed} leftovers")
             self.db.jobs.update(job.id, counts=count_outcomes(self.db, job.id))
         if folder.is_dir():

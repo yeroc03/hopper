@@ -2,10 +2,11 @@
 #
 # Source it from your ~/.profile:   source /volume1/docker/hopper/repo/tools/hopper.bash
 # Then:                             hopper movies status
-#                                   hopper tv log job-0003
+#                                   hopper tv log tv-0003
 #                                   hopper music dry-run --wait
 #
-# NAME is the service in compose.yaml; its container is hopper-NAME.
+# NAME is the hopper's name; its container is hopper-NAME. docker exec runs
+# as root, and hopper becomes PUID:PGID before doing anything.
 hopper() {
     local name=${1:?usage: hopper NAME COMMAND...}
     shift

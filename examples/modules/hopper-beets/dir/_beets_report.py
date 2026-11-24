@@ -1,5 +1,5 @@
 """hopperreport: a beets plugin that says, one line per album, what beets
-decided and why. music.sh copies it into the job folder and loads it.
+decided and why. beets.sh copies it into the job folder and loads it.
 
     beets: tagged Album (2001)/ as Artist - Album (98.2%)
     beets: skipped Other/: 87.1% like Artist - Other, needs over 96.0%;
@@ -11,7 +11,7 @@ wouldn't say whether an album was refused for its tags, its track count or
 because MusicBrainz found nothing. It also writes the album it's on to
 hopper's .progress file, and a count at the end.
 
-Settings (music.sh sets them): hopperreport.input, the input folder as beets
+Settings (beets.sh sets them): hopperreport.input, the input folder as beets
 sees it, cut from the front of names; hopperreport.progress, the file.
 """
 from beets import config

@@ -12,15 +12,15 @@ from typing import Dict, List, Optional
 
 
 class FileState:
-    """A file in a watch folder."""
+    """A file in the input folder."""
     WAITING = "waiting"      # new: will go into the next job
     IN_JOB = "in_job"        # a job has it
     HANDLED = "handled"      # done with, or counted as seen by `reset now`
-    GONE = "gone"            # no longer in the watch folder
+    GONE = "gone"            # no longer in the input folder
 
 
 class JobState:
-    QUEUED = "queued"               # dry runs: requested, waiting for the pipeline to be free
+    QUEUED = "queued"               # dry runs: requested, waiting for the hopper to be free
     STAGING = "staging"
     RUNNING = "running"
     PUBLISHING = "publishing"       # real jobs: placing output/ and the leftovers
@@ -35,12 +35,12 @@ class JobState:
 
 class Outcome:
     """What a job did with one input file."""
-    PROCESSED = "processed"        # published to processed_dir
+    PROCESSED = "processed"        # placed in the output folder
     DUPLICATE = "duplicate"        # identical to a file already there: nothing placed
-    UNPROCESSED = "unprocessed"    # raw, in unprocessed_dir/job-NNNN
-    TRASHED = "trashed"            # deleted from there by a postprocess script
+    UNPROCESSED = "unprocessed"    # raw, in the unprocessed folder: <unprocessed>/movies-0017
+    TRASHED = "trashed"            # deleted from there by the built-in cleanup (or a script)
     CONSUMED = "consumed"          # the process script made something new from it, then deleted it
-    LOST = "lost"                  # had to be restored, but the original had left the watch folder
+    LOST = "lost"                  # had to be restored, but the original had left the input folder
     RETRIED = "retried"            # sent back to the queue by `hopper retry`; its leftover removed
 
     FINAL = (PROCESSED, DUPLICATE, UNPROCESSED, TRASHED, CONSUMED, LOST, RETRIED)
@@ -61,19 +61,25 @@ KIND_JOB = "job"
 KIND_DRY = "dry"
 
 
-def job_name(kind: str, number: int) -> str:
-    return f"{kind}-{number:04d}"
+def job_name(hopper: str, kind: str, number: int) -> str:
+    """A job's name carries its hopper's: movies-0017, and dry runs movies-dry-0003."""
+    if kind == KIND_DRY:
+        return f"{hopper}-dry-{number:04d}"
+    return f"{hopper}-{number:04d}"
 
 
-def parse_job_name(name: str):
-    """'job-0017' -> ('job', 17); a bare '17' means a real job."""
-    text = name.strip()
+def job_ref(text: str):
+    """What a job is called by on the command line: (kind, number) for a bare number
+    ("17", a real job) or "dry-3" (a dry run), else the full name as given."""
+    text = text.strip()
     if text.isdigit():
         return KIND_JOB, int(text)
-    kind, _, number = text.partition("-")
-    if kind in (KIND_JOB, KIND_DRY) and number.isdigit():
-        return kind, int(number)
-    raise ValueError(f"not a job name: {name!r} (expected job-0017, dry-0003 or 17)")
+    head, _, number = text.partition("-")
+    if head in (KIND_JOB, KIND_DRY) and number.isdigit():
+        return head, int(number)
+    if not text:
+        raise ValueError("no job named")
+    return text
 
 
 class Row:
@@ -86,7 +92,6 @@ class Row:
 @dataclass
 class FileRow(Row):
     id: int
-    pipeline: str
     path: str
     inode: int
     size: int
@@ -100,15 +105,15 @@ class FileRow(Row):
 @dataclass
 class Job(Row):
     id: int
+    name: str                             # movies-0017, movies-dry-0003
     kind: str
     number: int
-    pipeline: str
     state: str
     attempt: int
     created_at: str
     process_script: Optional[str] = None
     process_args: Optional[str] = None    # JSON list
-    script_sha256: Optional[str] = None
+    script_sha256: Optional[str] = None   # the checksum of the process folder that ran
     started_at: Optional[str] = None
     finished_at: Optional[str] = None
     exit_code: Optional[int] = None
@@ -120,10 +125,6 @@ class Job(Row):
     source: Optional[str] = None          # dry runs: the folder read
     file_limit: Optional[int] = None      # dry runs: at most this many files
     report: Optional[str] = None          # dry runs: path of the report
-
-    @property
-    def name(self) -> str:
-        return job_name(self.kind, self.number)
 
     @property
     def counts_dict(self) -> Dict[str, int]:
@@ -161,6 +162,7 @@ class JobFile(Row):
     outcome: Optional[str] = None
     final_path: Optional[str] = None
     reason: Optional[str] = None
+    removed: Optional[str] = None         # when the built-in delete removed its original
 
 
 @dataclass
@@ -189,14 +191,13 @@ class Event(Row):
     id: int
     at: str
     event: str
-    pipeline: Optional[str] = None
     job: Optional[str] = None
     detail: Optional[str] = None
 
 
 @dataclass
-class PipelineRow(Row):
-    name: str
+class StateRow(Row):
+    """The hopper's own state: paused or not, what it's doing, when it was last reset."""
     paused: int
     status: str
     status_detail: Optional[str] = None

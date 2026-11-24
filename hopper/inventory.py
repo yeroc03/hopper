@@ -1,6 +1,6 @@
-"""Inventory: a pipeline's watch folder compared with what the database remembers.
+"""Inventory: the input folder compared with what the database remembers.
 
-Each scan walks the watch folder and settles every difference:
+Each scan walks the input folder and settles every difference:
 
 - a path not seen before, or a known path with a new inode: a new file
   (a re-download or a repack gets a new inode, because Syncthing and most
@@ -13,10 +13,10 @@ It also keeps an eye on temp files (``.syncthing.*.tmp``, ``*.part``...):
 while one is still growing, the folder isn't quiet. One that hasn't changed
 for ``stalled_minutes`` is a stalled download and stops counting.
 
-The very first scan of a pipeline records what's already there as handled,
-so a new hopper doesn't process an existing pile until you ask
-(``hopper reset <pipeline> null``), unless the pipeline says
-``first_scan = "null"``: then everything already there is new.
+The very first scan records what's already there as handled, so a new hopper
+doesn't process an existing pile until you ask (``hopper reset null``),
+unless it's set up with ``HOPPER_FIRST_SCAN=null``: then everything already
+there is new.
 
 A scan that couldn't read part of the folder never concludes that files there
 are gone.
@@ -27,14 +27,14 @@ from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Tuple
 
 from . import fsops
-from .config import Pipeline, Settings
+from .config import Config
 from .db import Database
 from .model import FileState
 
 
 @dataclass
 class Watch:
-    """What the inventory remembers about one watch folder between scans (in memory)."""
+    """What the inventory remembers about the input folder between scans (in memory)."""
     last_change: float = 0.0                       # the clock, when anything last changed
     temps: Dict[str, Tuple[int, int, float]] = field(default_factory=dict)  # path -> size, mtime, since
     errors: List[str] = field(default_factory=list)
@@ -50,34 +50,30 @@ class ScanResult:
 
 
 class Inventory:
-    def __init__(self, db: Database, settings: Settings, clock: Callable[[], float]):
+    def __init__(self, db: Database, cfg: Config, clock: Callable[[], float]):
         self.db = db
-        self.settings = settings
+        self.cfg = cfg
         self.clock = clock
-        self.watches: Dict[str, Watch] = {}
+        self.w = Watch(last_change=clock())
 
-    def watch(self, name: str) -> Watch:
-        return self.watches.setdefault(name, Watch(last_change=self.clock()))
-
-    def scan(self, p: Pipeline, as_handled: bool = False) -> ScanResult:
-        """Walk the watch folder and record what changed. as_handled: new files count as seen."""
-        w = self.watch(p.name)
+    def scan(self, as_handled: bool = False) -> ScanResult:
+        """Walk the input folder and record what changed. as_handled: new files count as seen."""
+        cfg, w = self.cfg, self.w
         now = self.clock()
         result = ScanResult()
         errors: List[str] = []
-        if not p.watch_dir.is_dir():
-            result.errors = [f"{p.watch_dir} isn't a folder (or can't be read)"]
+        if not cfg.input_dir.is_dir():
+            result.errors = [f"{cfg.input_dir} isn't a folder (or can't be read)"]
             w.errors = result.errors
             return result
-        files, temps = fsops.walk(p.watch_dir, self.settings.temp_patterns, errors)
+        files, temps = fsops.walk(cfg.input_dir, cfg.temp_patterns, errors)
         result.errors = errors
         w.errors = errors
 
-        row = self.db.pipelines.ensure(p.name)
-        result.first = not row.seeded
-        seen_already = as_handled or (result.first and p.first_scan == "now")
+        result.first = not self.db.state.get().seeded
+        seen_already = as_handled or (result.first and cfg.first_scan == "now")
         new_state = FileState.HANDLED if seen_already else FileState.WAITING
-        known = self.db.files.known(p.name)
+        known = self.db.files.known()
         changed = False
         arrivals: Dict[str, List[str]] = {}       # top-level entry -> files, for the history
 
@@ -85,7 +81,7 @@ class Inventory:
             for rel, e in files.items():
                 k = known.get(rel)
                 if k is None or k.inode != e.inode:
-                    self.db.files.arrived(p.name, rel, e.inode, e.size, e.mtime_ns, new_state)
+                    self.db.files.arrived(rel, e.inode, e.size, e.mtime_ns, new_state)
                     changed = True
                     result.arrived += 1
                     if new_state == FileState.WAITING:
@@ -103,21 +99,21 @@ class Inventory:
                         changed = True
                         result.gone += 1
                         if k.state == FileState.WAITING:
-                            self.db.history.add("gone before it was processed", p.name, detail=rel)
+                            self.db.history.add("gone before it was processed", detail=rel)
             for top, names in arrivals.items():
-                self.db.history.add("arrived", p.name, detail=names[0] if len(names) == 1
+                self.db.history.add("arrived", detail=names[0] if len(names) == 1
                                     else f"{top}/ ({len(names)} files)")
             if result.first:
-                self.db.pipelines.set_seeded(p.name)
-                if p.first_scan == "now":
+                self.db.state.set_seeded()
+                if cfg.first_scan == "now":
                     detail = (f"{len(files)} files already here recorded as seen; "
-                              f"`hopper reset {p.name} null` would process them")
+                              "`hopper reset null` would process them")
                 else:
-                    detail = f"{len(files)} files already here are new (first_scan = null)"
-                self.db.history.add("first scan", p.name, detail=detail)
+                    detail = f"{len(files)} files already here are new (HOPPER_FIRST_SCAN=null)"
+                self.db.history.add("first scan", detail=detail)
 
         # Temp files: growing ones hold the folder; stalled ones stop counting.
-        stalled_after = self.settings.stalled_minutes * 60
+        stalled_after = cfg.stalled_minutes * 60
         seen = {}
         for rel, e in temps.items():
             before = w.temps.get(rel)
@@ -131,15 +127,14 @@ class Inventory:
             w.last_change = now
         return result
 
-    def quiet_for(self, name: str) -> float:
-        """Seconds since anything changed in the watch folder."""
-        return self.clock() - self.watch(name).last_change
+    def quiet_for(self) -> float:
+        """Seconds since anything changed in the input folder."""
+        return self.clock() - self.w.last_change
 
-    def busy(self, name: str) -> bool:
+    def busy(self) -> bool:
         """A temp file is still growing (or hasn't stalled yet)."""
-        w = self.watch(name)
-        stalled_after = self.settings.stalled_minutes * 60
-        return any(self.clock() - since < stalled_after for _s, _m, since in w.temps.values())
+        stalled_after = self.cfg.stalled_minutes * 60
+        return any(self.clock() - since < stalled_after for _s, _m, since in self.w.temps.values())
 
 
 def batch(waiting, max_files: int):

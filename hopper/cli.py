@@ -3,24 +3,27 @@
 Inside a hopper container (``docker exec hopper-movies hopper status``):
 
     hopper run                         the manager: the container's own command
+    hopper links [--root DIR]          make /input, /output, /unprocessed, /workspace
     hopper check                       is everything in place?
     hopper health                      exit 0 if the manager is alive (Docker's healthcheck)
-    hopper status                      what each pipeline is doing
+    hopper status                      what the hopper is doing
     hopper jobs [--dry]                recent jobs (or dry runs)
     hopper job JOB                     one job in full: every file and where it went
     hopper log JOB                     a job's log: its scripts' output
-    hopper waiting [PIPELINE]          files waiting for the next job
-    hopper unprocessed                 jobs that left files in their unprocessed folder
+    hopper waiting                     files waiting for the next job
+    hopper unprocessed                 jobs that left files in the unprocessed folder
     hopper history                     the timeline
-    hopper scripts                     which scripts run, and what ships with hopper
-    hopper pause|resume [PIPELINE]     stop starting jobs, or start again
-    hopper stop [PIPELINE|JOB]         stop a running job
+    hopper scripts                     what runs, and what ships with hopper
+    hopper pause|resume                stop starting jobs, or start again
+    hopper stop [JOB]                  stop the running job
     hopper retry JOB                   queue a job's leftovers again
-    hopper reset [PIPELINE] now|null   now: what's there counts as seen; null: it's all new
-    hopper post JOB                    run a job's postprocess scripts again
-    hopper dry-run [PIPELINE] [--source DIR] [--process SCRIPT] [--limit N]
+    hopper reset now|null              now: what's there counts as seen; null: it's all new
+    hopper post JOB                    run a job's postprocess steps again
+    hopper dry-run [--source DIR] [--process ENTRY] [--limit N]
     hopper report DRY                  a dry run's report
     hopper version
+
+A job is named in full (movies-0017), by its number (17), or as dry-3.
 
 Reading commands take --json and print exactly what ``hopper.view`` returns.
 Commands that change something leave a request for the manager (see
@@ -37,8 +40,8 @@ import time
 from pathlib import Path
 from typing import Dict, List, Optional
 
-from . import __version__, checks, config, inbox, scripts, view
-from .model import KIND_DRY, parse_job_name
+from . import __version__, checks, config, fsops, inbox, scripts, user, view
+from .model import KIND_DRY
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -48,11 +51,14 @@ def main(argv: Optional[List[str]] = None) -> int:
         parser.print_help()
         return 2
     try:
+        if args.command != "links":
+            for note in user.start(args.command):
+                print(f"hopper: {note}", file=sys.stderr)
         return args.func(args)
     except config.ConfigError as exc:
         print(f"hopper: config: {exc}", file=sys.stderr)
         return 2
-    except (inbox.RequestError, ValueError) as exc:
+    except (inbox.RequestError, user.UserError, ValueError) as exc:
         print(f"hopper: {exc}", file=sys.stderr)
         return 2
     except BrokenPipeError:
@@ -72,13 +78,14 @@ def build_parser() -> argparse.ArgumentParser:
         return p
 
     cmd("run", cmd_run, "run the manager (the container's command)")
+    p = cmd("links", cmd_links, "make /input, /output, /unprocessed and /workspace")
+    p.add_argument("--root", type=Path, default=Path("/"), help="where to make them (default /)")
     cmd("check", cmd_check, "check config, folders, scripts and Docker", True)
     p = cmd("health", cmd_health, "exit 0 if the manager is alive")
     p.add_argument("--max-age", type=int, default=view.STALE_SECONDS)
-    cmd("status", cmd_status, "what each pipeline is doing", True)
+    cmd("status", cmd_status, "what the hopper is doing", True)
     p = cmd("jobs", cmd_jobs, "recent jobs", True)
     p.add_argument("--dry", action="store_true", help="dry runs instead")
-    p.add_argument("--pipeline")
     p.add_argument("--limit", type=int, default=20)
     p.add_argument("--before", type=int, help="page: the 'next' value from the last page")
     p = cmd("dry-runs", cmd_dry_runs, "recent dry runs", True)
@@ -88,13 +95,10 @@ def build_parser() -> argparse.ArgumentParser:
     p = cmd("log", cmd_log, "a job's log")
     p.add_argument("job")
     p.add_argument("--tail", type=int, default=0, help="only the last N lines")
-    p = cmd("waiting", cmd_waiting, "files waiting for the next job", True)
-    p.add_argument("pipeline", nargs="?")
+    cmd("waiting", cmd_waiting, "files waiting for the next job", True)
     p = cmd("unprocessed", cmd_unprocessed, "jobs that left files behind", True)
-    p.add_argument("--pipeline")
     p.add_argument("--limit", type=int, default=20)
     p = cmd("history", cmd_history, "the timeline", True)
-    p.add_argument("--pipeline")
     p.add_argument("--job")
     p.add_argument("--limit", type=int, default=40)
     p.add_argument("--before", type=int)
@@ -104,25 +108,23 @@ def build_parser() -> argparse.ArgumentParser:
     cmd("version", cmd_version, "print the version")
 
     for name, help in (("pause", "start no new jobs"), ("resume", "start jobs again")):
-        p = cmd(name, cmd_request(name), help)
-        p.add_argument("pipeline", nargs="?")
-    p = cmd("stop", cmd_stop, "stop a running job")
-    p.add_argument("target", nargs="?", help="a pipeline or a job (default: the only pipeline)")
+        cmd(name, cmd_request(name), help)
+    p = cmd("stop", cmd_request("stop"), "stop the running job")
+    p.add_argument("job", nargs="?", help="the job (default: whichever is running)")
     p = cmd("retry", cmd_request("retry"), "queue a job's leftovers again")
     p.add_argument("job")
-    p = cmd("reset", cmd_reset, "what's in the watch folder now: seen (now) or new (null)")
-    p.add_argument("words", nargs="+", metavar="[PIPELINE] now|null")
-    p = cmd("post", cmd_request("post"), "run a job's postprocess scripts again")
+    p = cmd("reset", cmd_reset, "what's in the input folder now: seen (now) or new (null)")
+    p.add_argument("mode", choices=("now", "null"))
+    p = cmd("post", cmd_request("post"), "run a job's postprocess steps again")
     p.add_argument("job")
-    p = cmd("dry-run", cmd_dry_run, "run the process script over a folder, publishing nothing")
-    p.add_argument("pipeline", nargs="?")
-    p.add_argument("--source", help="the folder to read (default: the watch folder)")
-    p.add_argument("--process", help='a different process script to try, with any arguments: '
+    p = cmd("dry-run", cmd_dry_run, "run the process entry over a folder, placing nothing")
+    p.add_argument("--source", help="the folder to read (default: the input folder)")
+    p.add_argument("--process", help='a different process entry to try, with any arguments: '
                    '"suffix _%%Y%%m%%d"')
     p.add_argument("--limit", type=int, help="at most this many files (whole releases)")
     p.add_argument("--wait", action="store_true", help="wait for it to finish and show the report")
     for p in sub.choices.values():
-        if p.get_default("func") in (cmd_stop, cmd_reset, cmd_dry_run) or \
+        if p.get_default("func") in (cmd_reset, cmd_dry_run) or \
                 getattr(p.get_default("func"), "is_request", False):
             p.add_argument("--no-wait", action="store_true", help="don't wait for the answer")
     return parser
@@ -134,7 +136,7 @@ def data_dir(args) -> Path:
     if args.data:
         return args.data
     try:
-        return config.load().settings.data_dir
+        return config.load().data_dir
     except config.ConfigError:
         return Path(os.environ.get("HOPPER_DATA_DIR") or config.DEFAULT_DATA_DIR)
 
@@ -169,7 +171,7 @@ def submit(args, action: str, **fields) -> int:
 
 def cmd_request(action: str):
     def run(args) -> int:
-        fields = {k: getattr(args, k) for k in ("pipeline", "job") if getattr(args, k, None)}
+        fields = {k: getattr(args, k) for k in ("job",) if getattr(args, k, None)}
         return submit(args, action, **fields)
     run.is_request = True
     return run
@@ -193,11 +195,7 @@ def cmd_run(args) -> int:
                         format="%(asctime)s %(levelname)s %(message)s")
     from .manager import Manager
     cfg = config.load()
-    if not cfg.pipelines:
-        print("hopper: no pipelines: set HOPPER_NAME and HOPPER_WATCH_DIR, or HOPPER_CONFIG",
-              file=sys.stderr)
-        return 2
-    data = cfg.settings.data_dir
+    data = cfg.data_dir
     try:
         data.mkdir(parents=True, exist_ok=True)
         probe = data / ".hopper-write-test"
@@ -205,9 +203,19 @@ def cmd_run(args) -> int:
         probe.unlink()
     except OSError as exc:
         print(f"hopper: can't write to {data} as uid {os.getuid()} ({exc.strerror}): mount a "
-              f"folder there that this user owns (see tools/nas-setup.sh)", file=sys.stderr)
+              f"folder there this user can write to", file=sys.stderr)
         return 2
     Manager(cfg).run()
+    return 0
+
+
+def cmd_links(args) -> int:
+    """Name the hopper's spaces in its container: /input, /output, /unprocessed and
+    /workspace, each a link to the real folder in the share. hopper run makes them itself
+    when it starts as root (see hopper.user); hopper always works with the real paths."""
+    cfg = config.load()
+    for line in fsops.make_links({k: v for k, v in cfg.spaces().items()}, args.root):
+        print(line)
     return 0
 
 
@@ -243,28 +251,27 @@ def cmd_status(args) -> int:
     def text(d):
         beat = d["heartbeat"]
         up = "up" if beat["up"] else ("down" if beat["at"] else "not started")
-        yield f"hopper {d['instance']} {d['version'] or ''}: {up}" + (
+        yield f"hopper {d['name']} {d['version'] or ''}: {up}" + (
             f" (heartbeat {beat['age_seconds']}s ago)" if beat["at"] else "")
-        for p in d["pipelines"]:
-            yield ""
-            yield f"{p['name']}: {p['status']}" + (f" - {p['detail']}" if p["detail"] else "")
-            yield f"  watching  {p['folders']['watch_dir']}"
-            yield f"  processed {p['folders']['processed_dir']}"
-            yield f"  leftovers {p['folders']['unprocessed_dir']}"
-            if p["last_job"]:
-                j = p["last_job"]
-                yield f"  last job  {j['name']} {j['state']} {j['finished_at'] or ''}: " \
-                      f"{_counts(j['counts'])}"
-            if not p["in_config"]:
-                yield "  (no longer in the config)"
+        yield f"  {d['status']}" + (f": {d['detail']}" if d["detail"] else "")
+        folders = d["folders"]
+        for name in ("input", "output", "unprocessed", "workspace"):
+            yield f"  {name:<12} {folders.get(name) or '-'}"
+        if d["active_job"]:
+            j = d["active_job"]
+            yield f"  running      {j['name']} {j['state']}" + (
+                f": {j['progress']}" if j.get("progress") else "")
+        if d["last_job"]:
+            j = d["last_job"]
+            yield f"  last job     {j['name']} {j['state']} {j['finished_at'] or ''}: " \
+                  f"{_counts(j['counts'])}"
     return emit(args, data, text)
 
 
 def _jobs_text(d):
-    rows = [["job", "pipeline", "state", "finished", "files"]]
+    rows = [["job", "state", "finished", "files"]]
     for j in d["jobs"]:
-        rows.append([j["name"], j["pipeline"], j["state"] + ("" if j["ok"] in (None, True)
-                                                               else " (failed)"),
+        rows.append([j["name"], j["state"] + ("" if j["ok"] in (None, True) else " (failed)"),
                      j["finished_at"] or j["progress"] or "", _counts(j["counts"])])
     yield from _table(rows)
     if d.get("next"):
@@ -273,8 +280,8 @@ def _jobs_text(d):
 
 def cmd_jobs(args) -> int:
     with open_hopper(args) as h:
-        data = view.jobs(h, kind=KIND_DRY if args.dry else "job", pipeline=args.pipeline,
-                         limit=args.limit, before=args.before)
+        data = view.jobs(h, kind=KIND_DRY if args.dry else "job", limit=args.limit,
+                         before=args.before)
     return emit(args, data, _jobs_text)
 
 
@@ -293,7 +300,7 @@ def cmd_job(args) -> int:
 
     def text(d):
         command = " ".join([d["process_script"], *d["process_args"]]) if d["process_script"] else ""
-        yield f"{d['name']} ({d['pipeline']}): {d['state']}, {command}" + (
+        yield f"{d['name']}: {d['state']}, {command}" + (
             f" exited {d['exit_code']}" if d["exit_code"] is not None else "")
         if d["reason"]:
             yield f"  {d['reason']}"
@@ -326,25 +333,24 @@ def cmd_log(args) -> int:
 
 def cmd_waiting(args) -> int:
     with open_hopper(args) as h:
-        data = view.waiting(h, args.pipeline)
+        data = view.waiting(h)
 
     def text(d):
-        for p in d["pipelines"]:
-            yield f"{p['name']}: {len(p['files'])} files waiting"
-            for f in p["files"]:
-                yield f"  {f['path']}"
+        yield f"{len(d['files'])} files waiting"
+        for f in d["files"]:
+            yield f"  {f['path']}"
     return emit(args, data, text)
 
 
 def cmd_unprocessed(args) -> int:
     with open_hopper(args) as h:
-        data = view.unprocessed(h, pipeline=args.pipeline, limit=args.limit)
+        data = view.unprocessed(h, limit=args.limit)
 
     def text(d):
         if not d["jobs"]:
             yield "nothing unprocessed"
         for j in d["jobs"]:
-            yield f"{j['name']} ({j['pipeline']}) {j['finished_at'] or ''}: {j['folder']}"
+            yield f"{j['name']} {j['finished_at'] or ''}: {j['folder']}"
             for f in j["files"]:
                 yield f"  {f['path']}: {f['reason']}"
     return emit(args, data, text)
@@ -352,13 +358,12 @@ def cmd_unprocessed(args) -> int:
 
 def cmd_history(args) -> int:
     with open_hopper(args) as h:
-        data = view.history(h, pipeline=args.pipeline, job_name=args.job, limit=args.limit,
-                            before=args.before)
+        data = view.history(h, job_name=args.job, limit=args.limit, before=args.before)
 
     def text(d):
         for e in reversed(d["events"]):
-            where = "/".join(x for x in (e["pipeline"], e["job"]) if x)
-            yield f"{e['at']}  {where:<18} {e['event']}" + (f": {e['detail']}" if e["detail"] else "")
+            yield f"{e['at']}  {e['job'] or '':<18} {e['event']}" + (
+                f": {e['detail']}" if e["detail"] else "")
         if d.get("next"):
             yield f"(older: --before {d['next']})"
     return emit(args, data, text)
@@ -366,38 +371,42 @@ def cmd_history(args) -> int:
 
 def cmd_scripts(args) -> int:
     cfg = config.load()
-    s = cfg.settings
-    data = {"scripts_dir": str(s.scripts_dir), "library_dir": str(s.library_dir),
-            "library": scripts.library(s.library_dir), "pipelines": []}
-    for p in cfg.pipelines:
-        try:
-            proc = scripts.process_script(p.name, p.process_script, s.scripts_dir, s.library_dir,
-                                          len(cfg.pipelines) == 1)
-            process = {"name": proc.name, "args": list(proc.args), "path": str(proc.path),
-                       "library": proc.from_library}
-        except scripts.ScriptError as exc:
-            process = {"error": str(exc)}
-        post = []
-        for e in scripts.postprocess_scripts(p.postprocess_scripts, s.scripts_dir, s.library_dir):
-            post.append({"error": e.message, "name": e.name} if isinstance(e, scripts.Missing)
-                        else {"name": e.label, "path": str(e.path), "library": e.from_library})
-        data["pipelines"].append({"name": p.name, "process": process, "postprocess": post})
+    data = {"process_dir": str(cfg.process_dir), "postprocess_dir": str(cfg.postprocess_dir),
+            "library_dir": str(cfg.library_dir), "library": scripts.library(cfg.library_dir)}
+    try:
+        entry = scripts.find_process(cfg.process, cfg.process_dir, cfg.library_dir)
+        data["process"] = {"name": entry.name, "args": list(entry.args), "path": str(entry.path),
+                           "contract": entry.contract, "library": entry.from_library}
+    except scripts.ScriptError as exc:
+        data["process"] = {"error": str(exc)}
+    post = []
+    for e in scripts.postprocess_steps(cfg.postprocess, cfg.postprocess_dir, cfg.library_dir):
+        if isinstance(e, scripts.Missing):
+            post.append({"name": e.name, "error": e.message})
+        elif isinstance(e, scripts.Builtin):
+            post.append({"name": e.label, "builtin": True})
+        else:
+            post.append({"name": e.label, "path": str(e.path), "library": e.from_library})
+    data["postprocess"] = post
 
     def text(d):
-        for p in d["pipelines"]:
-            proc = p["process"]
-            yield f"{p['name']}:"
-            yield "  process      " + (" ".join([proc["path"], *proc["args"]]) if "path" in proc
-                                       else f"NONE: {proc['error']}")
-            for e in p["postprocess"] or [{"name": "(none)", "path": ""}]:
-                yield "  postprocess  " + (e.get("path") or e["name"]) + (
-                    f"  {e['name']}" if e.get("path") and " " in e["name"] else "") + (
-                    f"  MISSING: {e['error']}" if "error" in e else "")
+        proc = d["process"]
+        yield "process      " + (f"{proc['contract']}/ " + " ".join([proc["path"], *proc["args"]])
+                                 if "path" in proc else f"NONE: {proc['error']}")
+        for e in d["postprocess"] or [{"name": "(none)"}]:
+            if e.get("builtin"):
+                yield f"postprocess  {e['name']}  (built in)"
+            elif "error" in e:
+                yield f"postprocess  {e['name']}  MISSING: {e['error']}"
+            else:
+                yield f"postprocess  {e.get('path') or e['name']}" + (
+                    f"  {e['name']}" if " " in e["name"] else "")
         yield ""
-        yield f"your scripts:     {d['scripts_dir']}/process, /postprocess"
+        yield f"your module:      {d['process_dir']}   your postprocess: {d['postprocess_dir']}"
         yield f"hopper's library: {d['library_dir']}"
         for kind, names in d["library"].items():
             yield f"  {kind:<12} {' '.join(names) or '-'}"
+        yield f"  built in     {' '.join(scripts.BUILTINS)}"
     return emit(args, data, text)
 
 
@@ -410,7 +419,7 @@ def cmd_report(args) -> int:
 
     def text(d):
         command = " ".join([d["process_script"] or "?", *d["process_args"]])
-        yield f"{d['name']} ({d['pipeline']}): {d['state']}, {command} over {d['source']}"
+        yield f"{d['name']}: {d['state']}, {command} over {d['source']}"
         if d["reason"]:
             yield f"  {d['reason']}"
         rows = [["status", "from", "to", "note"]] + [
@@ -425,29 +434,14 @@ def cmd_version(args) -> int:
     return 0
 
 
-def cmd_stop(args) -> int:
-    target = args.target
-    if target:
-        try:
-            parse_job_name(target)
-            return submit(args, "stop", job=target)
-        except ValueError:
-            return submit(args, "stop", pipeline=target)
-    return submit(args, "stop")
-
-
 def cmd_reset(args) -> int:
-    words = args.words
-    if len(words) > 2 or words[-1] not in ("now", "null"):
-        print("usage: hopper reset [PIPELINE] now|null", file=sys.stderr)
-        return 2
-    return submit(args, "reset", pipeline=words[0] if len(words) == 2 else None, mode=words[-1])
+    return submit(args, "reset", mode=args.mode)
 
 
 def cmd_dry_run(args) -> int:
     folder = data_dir(args) / "requests"
-    rid = inbox.submit(folder, "dry_run", by="cli", pipeline=args.pipeline, source=args.source,
-                       process=args.process, limit=args.limit)
+    rid = inbox.submit(folder, "dry_run", by="cli", source=args.source, process=args.process,
+                       limit=args.limit)
     if args.no_wait:
         print(f"request {rid} left for the manager")
         return 0
@@ -462,7 +456,7 @@ def cmd_dry_run(args) -> int:
     while True:
         with open_hopper(args) as h:
             j = h.find_job(name)
-            if j.state in ("done", "failed"):
+            if j is None or j.state in ("done", "failed"):
                 break
         time.sleep(2)
     args.job, args.json = name, False

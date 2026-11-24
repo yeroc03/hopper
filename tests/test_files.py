@@ -87,6 +87,22 @@ class StageAndPlaceTests(FolderTests):
         self.assertEqual(jobs.place(self.make("o6", "2"), lib, "Album/02.flac"), (jobs.PLACED, None))
         self.assertEqual((lib / "Album/02.flac").read_text(), "2")
 
+    def test_a_comparison_counts_only_while_the_taken_file_is_the_same(self):
+        out, lib = self.root / "out", self.root / "lib"
+        self.make("out/a", "same")
+        self.make("lib/a", "same")
+        self.make("out/new", "n")
+        compared = jobs.compare_taken(out, lib, ["a", "new"])
+        self.assertEqual(list(compared), ["a"])                 # only taken names
+        self.assertTrue(compared["a"][1])
+        (lib / "a").unlink()                                    # replaced after the comparison
+        self.make("lib/a", "different")
+        self.assertEqual(jobs.place(out / "a", lib, "a", compared),
+                         (jobs.CLASH, "a different file already has that name"))
+        compared = jobs.compare_taken(out, lib, ["a"])
+        self.assertFalse(compared["a"][1])
+        self.assertEqual(jobs.place(out / "a", lib, "a", compared)[0], jobs.CLASH)
+
     def test_preview_sees_a_file_landing_on_itself(self):
         lib = self.root / "lib"
         itself = self.make("lib/a", "a")
@@ -97,9 +113,9 @@ class StageAndPlaceTests(FolderTests):
         self.assertTrue(copy.exists())                     # nothing moved
 
     def test_unique_path(self):
-        self.make("job-0001/x")
-        self.assertEqual(fsops.unique_path(self.root / "job-0001").name, "job-0001-2")
-        self.assertEqual(fsops.unique_path(self.root / "job-0002").name, "job-0002")
+        self.make("movies-0001/x")
+        self.assertEqual(fsops.unique_path(self.root / "movies-0001").name, "movies-0001-2")
+        self.assertEqual(fsops.unique_path(self.root / "movies-0002").name, "movies-0002")
 
 
 MOUNTINFO = """\
@@ -108,6 +124,23 @@ MOUNTINFO = """\
 41 22 0:44 /movies/sorted /volume2/movies/sorted rw,relatime - btrfs /dev/md2 rw
 42 22 0:44 /tv /volume2/my\\040tv rw,relatime - btrfs /dev/md2 rw
 """
+
+
+class LinkTests(FolderTests):
+    def test_make_links(self):
+        root = self.root / "root"
+        root.mkdir()
+        os.symlink("/somewhere/old", root / "output")          # from an earlier start
+        (root / "workspace").mkdir()                            # someone mounted a folder here
+        lines = fsops.make_links({"input": Path("/v/movies/_download"),
+                                  "output": Path("/v/movies/sorted"),
+                                  "workspace": Path("/v/movies/.hopper/movies")}, root)
+        self.assertEqual(os.readlink(root / "input"), "/v/movies/_download")
+        self.assertEqual(os.readlink(root / "output"), "/v/movies/sorted")
+        self.assertTrue((root / "workspace").is_dir())
+        self.assertIn(f"{root / 'workspace'} is already there and isn't a link: left alone", lines)
+        again = fsops.make_links({"input": Path("/v/movies/_download")}, root)
+        self.assertEqual(again, [f"{root / 'input'} -> /v/movies/_download"])
 
 
 class MountTests(FolderTests):
@@ -144,6 +177,14 @@ class MountTests(FolderTests):
         self.assertFalse(fsops.same_mount(mount_a, mount_b))        # ...but two mounts
         with self.assertRaises(OSError):
             os.rename(mount_a / "f", mount_b / "f")
+        fsops.move(mount_a / "f", mount_b / "f")                    # a copy, then a delete
+        self.assertEqual((mount_b / "f").read_text(), "x")
+        self.assertFalse((mount_a / "f").exists())
+        self.assertEqual(os.listdir(mount_b), ["f"])                # no temp file left
+        (mount_a / "g").write_text("y")
+        with self.assertRaises(FileExistsError):
+            fsops.move(mount_a / "g", mount_b / "f")                # never over anything
+        self.assertEqual((mount_b / "f").read_text(), "x")
 
 
 class TraceTests(FolderTests):

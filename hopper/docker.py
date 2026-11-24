@@ -21,9 +21,14 @@ import subprocess
 from typing import Dict, List, Optional
 
 
-def label(instance: str, job_name: str) -> str:
-    """The label a job's tool containers carry: hopper.job=movies/job-0017."""
-    return f"hopper.job={instance}/{job_name}"
+def label(hopper_id: str, job_name: str) -> str:
+    """The label a job's tool containers carry: hopper.job=3f9a2c1d/movies-0017.
+
+    The id is the hopper's own, made on its first start and kept in its data
+    folder, so two hoppers that happen to share a name can never remove each
+    other's containers. The job's name is there for people (and Portainer).
+    """
+    return f"hopper.job={hopper_id}/{job_name}"
 
 
 def available() -> bool:

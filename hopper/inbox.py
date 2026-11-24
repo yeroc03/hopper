@@ -7,25 +7,24 @@ so, then writes the answer to ``<data_dir>/requests/answers/<id>.json``.
 
 A request is a small JSON object::
 
-    {"id": "20261123T045210-3f2a", "action": "pause", "pipeline": "movies",
-     "by": "cli"}
+    {"id": "20261123T045210-3f2a", "action": "pause", "by": "cli"}
 
-Actions and their fields (``pipeline`` may be left out when the hopper has
-just one):
+Actions and their fields:
 
-    pause, resume        pipeline
-    stop                 pipeline or job     stop the running job (it fails, inputs go raw
+    pause, resume                            stop starting jobs, or start again
+    stop                 job?                stop the running job (it fails, inputs go raw
                                              to unprocessed)
     retry                job                 its leftovers whose originals are still in the
-                                             watch folder go back into the queue
-    reset                pipeline, mode      mode "now" (what's there counts as seen) or
+                                             input folder go back into the queue
+    reset                mode                mode "now" (what's there counts as seen) or
                                              "null" (what's there is new)
-    post                 job                 run the postprocess scripts again
-    dry_run              pipeline, source?, process?, limit?
-                                             process is a script and its arguments, written
+    post                 job                 run the postprocess steps again
+    dry_run              source?, process?, limit?
+                                             process is an entry and its arguments, written
                                              as in a shell: "suffix _%Y%m%d"
 
-An answer is ``{"id": ..., "ok": true|false, "message": "...", "job": "dry-0003"?}``.
+A job is named in full (movies-0017), by its number (17), or as dry-3.
+An answer is ``{"id": ..., "ok": true|false, "message": "...", "job": "movies-dry-0003"?}``.
 
 Writing is atomic (a temporary name, then a rename), so the manager never
 reads half a request. Anything that can write to the requests folder can
@@ -43,13 +42,13 @@ from typing import Dict, Iterator, List, Optional, Tuple
 
 ACTIONS: Dict[str, Tuple[Tuple[str, ...], Tuple[str, ...]]] = {
     # action: (required fields, optional fields)
-    "pause": ((), ("pipeline",)),
-    "resume": ((), ("pipeline",)),
-    "stop": ((), ("pipeline", "job")),
+    "pause": ((), ()),
+    "resume": ((), ()),
+    "stop": ((), ("job",)),
     "retry": (("job",), ()),
-    "reset": (("mode",), ("pipeline",)),
+    "reset": (("mode",), ()),
     "post": (("job",), ()),
-    "dry_run": ((), ("pipeline", "source", "process", "limit")),
+    "dry_run": ((), ("source", "process", "limit")),
 }
 COMMON = ("id", "action", "by", "at")
 ANSWERS = "answers"
@@ -89,7 +88,7 @@ def validate(data: Dict) -> Request:
     if "limit" in data and data["limit"] is not None:
         if not isinstance(data["limit"], int) or isinstance(data["limit"], bool) or data["limit"] < 1:
             raise RequestError("limit must be a whole number, at least 1")
-    for key in ("pipeline", "job", "source", "process", "mode", "by"):
+    for key in ("job", "source", "process", "mode", "by"):
         if key in data and data[key] is not None and not isinstance(data[key], str):
             raise RequestError(f"{key} must be text")
     rid = str(data.get("id") or new_id())

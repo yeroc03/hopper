@@ -43,17 +43,25 @@ class ShippedScriptTests(unittest.TestCase):
         Recorder.calls.clear()
         self.root = temp_root()
         self.addCleanup(fsops.remove_tree, self.root)
-        self.unprocessed = self.root / "_unprocessed" / "job-0007"
+        self.unprocessed = self.root / "_unprocessed" / "movies-0007"
         self.processed = self.root / "processed"
-        self.changes = self.root / "job-0007.tsv"
+        self.changes = self.root / "movies-0007.tsv"
         self.processed.mkdir()
 
     def run_script(self, kind, name, args, **env):
-        script = scripts.find(kind, name, Path("/nonexistent"), LIBRARY)
-        full = {"PATH": os.environ["PATH"], "HOPPER_PIPELINE": "movies", "HOPPER_JOB": "job-0007",
-                "HOPPER_INSTANCE": "movies", "HOPPER_RESULT": "ok", **env}
-        return subprocess.run(scripts.argv(script.path, args), env=full, capture_output=True,
-                              text=True, timeout=30)
+        """A library script, run as hopper runs it: a file/ entry through each."""
+        if kind == "process":
+            script = scripts.find_process((name,), Path("/nonexistent"), LIBRARY)
+            argv = scripts.argv(script.path, args)
+            if script.contract == scripts.FILE:
+                argv = scripts.argv(scripts.each_script(LIBRARY), [*args[:2], str(script.path),
+                                                                   *args[2:]])
+        else:
+            argv = scripts.argv(scripts.find_postprocess(name, Path("/nonexistent"), LIBRARY).path,
+                                args)
+        full = {"PATH": os.environ["PATH"], "HOPPER_NAME": "movies", "HOPPER_JOB": "movies-0007",
+                "HOPPER_RESULT": "ok", **env}
+        return subprocess.run(argv, env=full, capture_output=True, text=True, timeout=30)
 
     def post(self, name, lines, *extra, **env):
         self.changes.write_text("".join("\t".join(line) + "\n" for line in lines))
@@ -61,26 +69,6 @@ class ShippedScriptTests(unittest.TestCase):
                                                      str(self.changes), *extra], **env)
 
     # -- postprocess ----------------------------------------------------------------------------
-
-    def test_cleanup_defaults_arguments_and_environment(self):
-        for rel in ("Rel/movie.nfo", "Rel/Sample/clip.mkv", "Rel/movie-sample.mkv",
-                    "Rel/keep.mkv", "why.txt", "Rel/notes.TXT"):
-            path = self.unprocessed / rel
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text("x")
-        result = self.post("cleanup", [])
-        self.assertEqual(result.returncode, 0, result.stderr)
-        left = sorted(p.relative_to(self.unprocessed).as_posix()
-                      for p in self.unprocessed.rglob("*") if p.is_file())
-        self.assertEqual(left, ["Rel/keep.mkv", "Rel/notes.TXT", "why.txt"])
-        self.post("cleanup", [], "*.txt")                           # arguments, any case
-        self.assertFalse((self.unprocessed / "Rel/notes.TXT").exists())
-        self.assertTrue((self.unprocessed / "why.txt").exists())   # never hopper's note
-        self.post("cleanup", [], CLEANUP_PATTERNS="*.mkv")
-        self.assertFalse((self.unprocessed / "Rel/keep.mkv").exists())
-
-    def test_cleanup_without_a_folder(self):
-        self.assertEqual(self.post("cleanup", []).returncode, 0)
 
     def test_gotify(self):
         lines = [("processed", "a.mkv", "A (2020)/A (2020).mkv"), ("trashed", "a.nfo", "-"),
@@ -91,7 +79,7 @@ class ShippedScriptTests(unittest.TestCase):
         self.assertEqual(path, "/message")
         self.assertEqual(headers["X-Gotify-Key"], "tok")
         text = body.decode()
-        self.assertIn("hopper movies: job-0007", text)
+        self.assertIn("hopper movies: movies-0007", text)
         self.assertIn("1 processed", text)
         self.assertIn("+ A (2020)/A (2020).mkv", text)
         self.assertIn("leftovers: " + str(self.unprocessed), text)
@@ -103,7 +91,7 @@ class ShippedScriptTests(unittest.TestCase):
         self.post("gotify", [("unprocessed", "a", "a")], "problems", GOTIFY_URL=self.url,
                   GOTIFY_TOKEN="t", HOPPER_RESULT="failed", HOPPER_REASON="movies.sh exited with 3")
         body = Recorder.calls[0][2].decode()
-        self.assertIn("job-0007 failed", body)
+        self.assertIn("movies-0007 failed", body)
         self.assertIn("movies.sh exited with 3", body)
         self.assertIn('name="priority"\r\n\r\n8', body)
 
@@ -129,7 +117,8 @@ class ShippedScriptTests(unittest.TestCase):
         path, _, body = Recorder.calls[0]
         data = json.loads(body)
         self.assertEqual(path, "/hook")
-        self.assertEqual(data["job"], "job-0007")
+        self.assertEqual(data["job"], "movies-0007")
+        self.assertEqual(data["hopper"], "movies")
         self.assertEqual(data["counts"], {"processed": 1, "extra": 1})
         self.assertEqual(data["changes"][0]["from"], "a\tb")
         self.assertEqual(data["changes"][1]["from"], "")
@@ -137,6 +126,8 @@ class ShippedScriptTests(unittest.TestCase):
     # -- process --------------------------------------------------------------------------------
 
     def process(self, name, files, *extra, **env):
+        """Run a library entry over a job folder holding files; returns (left in input/,
+        in output/)."""
         job = self.root / "job"
         inp, out = job / "input", job / "output"
         for rel, (text, mtime) in files.items():
@@ -148,6 +139,7 @@ class ShippedScriptTests(unittest.TestCase):
         result = self.run_script("process", name, [str(inp), str(out), *extra],
                                  HOPPER_JOB_DIR=str(job), **env)
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.last = result
         listing = lambda d: sorted(p.relative_to(d).as_posix() for p in d.rglob("*") if p.is_file())
         return listing(inp), listing(out)
 
@@ -187,6 +179,42 @@ class ShippedScriptTests(unittest.TestCase):
         fsops.remove_tree(self.root / "job")
         _left, out = self.process("suffix", {"a.txt": ("a", 1_700_000_000)})     # the default
         self.assertRegex(out[0], r"^a_\d{8}-\d{6}\.txt$")
+
+    def test_file_dates(self):
+        july = 1_720_094_400       # 2024-07-04 12:00 UTC
+        files = {"holiday.jpg": ("h", july), "b/scan.pdf": ("s", july)}
+        _left, out = self.process("prefix", files, "--file-date", "%Y-%m-%d ", TZ="UTC")
+        self.assertEqual(out, ["2024-07-04 holiday.jpg", "b/2024-07-04 scan.pdf"])
+        fsops.remove_tree(self.root / "job")
+        _left, out = self.process("suffix", files, "--file-date", "_%Y%m%d", TZ="UTC")
+        self.assertEqual(out, ["b/scan_20240704.pdf", "holiday_20240704.jpg"])
+
+    def test_a_job_gets_one_time(self):
+        files = {f"{n}.txt": ("x", 1_700_000_000) for n in range(5)}
+        _left, out = self.process("prefix", files, "%H%M%S%N_")
+        self.assertEqual(len({name.split("_")[0] for name in out}), 1)
+
+    def test_globs_name_what_to_place(self):
+        t = 1_709_294_400          # 2024-03-01 12:00 UTC
+        files = {"Rel/a.MKV": ("v", t), "Rel/a.srt": ("s", t), "Rel/a.nfo": ("n", t),
+                 "Rel/Sample/s.mkv": ("x", t)}
+        left, out = self.process("copy", files, "*.mkv", "*.srt")
+        self.assertEqual(out, ["Rel/Sample/s.mkv", "Rel/a.MKV", "Rel/a.srt"])   # case ignored
+        self.assertEqual(left, ["Rel/a.nfo"])
+        reasons = (self.root / "job" / ".reasons").read_text()
+        self.assertEqual(reasons, "Rel/a.nfo\tnot one of: *.mkv *.srt\n")
+        fsops.remove_tree(self.root / "job")
+        left, out = self.process("copy", files, "*.mkv", "!*/Sample/*")      # no ! in plain globs
+        self.assertEqual(out, ["Rel/Sample/s.mkv", "Rel/a.MKV"])
+        fsops.remove_tree(self.root / "job")
+        left, out = self.process("flatten", files, "Rel/*.srt")              # a / matches the path
+        self.assertEqual(out, ["a.srt"])
+        fsops.remove_tree(self.root / "job")
+        left, out = self.process("by-date", files, "*.mkv", TZ="UTC")       # the default format
+        self.assertEqual(out, ["2024/03/a.MKV", "2024/03/s.mkv"])
+        fsops.remove_tree(self.root / "job")
+        left, out = self.process("by-date", files, "%Y", "*.srt", TZ="UTC")
+        self.assertEqual(out, ["2024/a.srt"])
 
     def test_copy_and_null(self):
         files = {"A/b c/d.txt": ("d", 1_700_000_000)}

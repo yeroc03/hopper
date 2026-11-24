@@ -1,6 +1,6 @@
 """File operations: everything hopper does to files, in one place.
 
-- walking a watch folder (what counts as a file, what's skipped, what's still
+- walking an input folder (what counts as a file, what's skipped, what's still
   being written);
 - staging: copying a file into a job folder as a reflink, which shares the
   original's blocks and costs no space, or as a real copy where the
@@ -9,7 +9,7 @@
   anything, atomically, so a reader never sees half a file;
 - comparing two files, and spotting names that differ only in case.
 
-None of these know about jobs, pipelines or the database.
+None of these know about jobs, hoppers or the database.
 """
 from __future__ import annotations
 
@@ -216,6 +216,26 @@ def publish(src: Path, dst: Path) -> None:
     os.unlink(src)
 
 
+def move(src: Path, dst: Path) -> None:
+    """Move src to dst, never replacing anything at dst: publish, or across mounts a copy
+    (under a hidden name, so scans skip it) published in its place, then src deleted.
+    Raises FileExistsError if dst exists."""
+    try:
+        publish(src, dst)
+        return
+    except OSError as exc:
+        if exc.errno != errno.EXDEV or isinstance(exc, FileExistsError):
+            raise
+    tmp = dst.with_name(f".hopper-{dst.name}.tmp")
+    shutil.copy2(src, tmp)
+    try:
+        publish(tmp, dst)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+    src.unlink()
+
+
 def same_content(a: Path, b: Path, chunk: int = 1 << 20) -> bool:
     """Whether two files hold the same bytes. Sizes first, so most answers are instant."""
     try:
@@ -351,3 +371,26 @@ def inside(path: Path, other: Path) -> bool:
         return True
     except ValueError:
         return False
+
+
+def make_links(links: Dict[str, Path], root: Path) -> List[str]:
+    """Symlinks root/<name> -> path, so a container shows its spaces by name (/input ...).
+    An existing link is replaced; anything else at that name is left alone. Returns what
+    happened, one line each."""
+    done = []
+    for name, target in links.items():
+        link = root / name
+        if link.is_symlink():
+            if os.readlink(link) == str(target):
+                done.append(f"{link} -> {target}")
+                continue
+            link.unlink()
+        elif os.path.lexists(link):
+            done.append(f"{link} is already there and isn't a link: left alone")
+            continue
+        try:
+            os.symlink(target, link)
+            done.append(f"{link} -> {target}")
+        except OSError as exc:
+            done.append(f"can't make {link}: {exc.strerror}")
+    return done

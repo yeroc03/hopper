@@ -22,7 +22,7 @@
 # Optional: ARCHIVE_IMAGE (default alpine:3.20). Pin a version: a tool that
 # changes under you changes your library.
 #
-# hopper process script: $1 = input folder, $2 = output folder.
+# hopper dir/ entry: $1 = input folder, $2 = output folder.
 set -euo pipefail
 input=$1
 image=${ARCHIVE_IMAGE:-alpine:3.20}

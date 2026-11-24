@@ -1,7 +1,7 @@
 #!/bin/bash
-# music-wrtag: music.sh's job done with wrtag instead of beets. wrtag is
-# stricter: one MusicBrainz candidate per release, the same number of tracks,
-# 95% alike. To use it: HOPPER_PROCESS: music-wrtag.
+# wrtag: the beets module's job done with wrtag instead. wrtag is stricter:
+# one MusicBrainz candidate per release, the same number of tracks, 95% alike.
+# To use it, mount this module at /process instead of hopper-beets.
 #
 #   Artist - Album (2001) [FLAC]/03 track.flac  ->  Artist - Album - 1-03 - Title.flac
 #
@@ -17,7 +17,7 @@
 #
 #   WRTAG_IMAGE  default sentriz/wrtag:latest. Pin a version you've tested.
 #
-# hopper process script: $1 = input folder, $2 = output folder.
+# hopper dir/ entry: $1 = input folder, $2 = output folder.
 set -euo pipefail
 input=$1
 output=$2

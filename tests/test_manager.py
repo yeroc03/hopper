@@ -1,5 +1,6 @@
 """The whole loop, end to end: real scripts, real files, a fake clock."""
 import os
+import time
 import unittest
 
 from helpers import Env
@@ -27,9 +28,32 @@ class CopyTests(unittest.TestCase):
             "Some.Movie.2020/sub/en.srt": (Outcome.PROCESSED, "Some.Movie.2020/sub/en.srt")})
         self.assertEqual(env.files(env.watch)["Some.Movie.2020/movie.mkv"], "movie")  # untouched
         self.assertFalse((env.scratch / job.name).exists())                         # tidied
-        self.assertEqual(env.db.files.count("movies", FileState.HANDLED), 2)
+        self.assertEqual(env.db.files.count(FileState.HANDLED), 2)
         self.assertEqual(job.counts_dict, {"processed": 2})
         self.assertFalse(env.unprocessed.exists() and any(env.unprocessed.iterdir()))
+
+    def test_duplicates_are_compared_before_anything_is_placed(self):
+        from unittest import mock
+        from hopper import fsops
+        env = Env(self, process="copy")
+        (env.processed / "Rel").mkdir(parents=True)
+        (env.processed / "Rel" / "b.mkv").write_text("b")       # what's coming, already there
+        env.start()
+        env.tick()
+        env.drop("Rel/a.mkv", "a")
+        env.drop("Rel/b.mkv", "b")
+        placed_yet = []
+        real = fsops.same_content
+
+        def spy(x, y):
+            placed_yet.append((env.processed / "Rel" / "a.mkv").exists())
+            return real(x, y)
+        with mock.patch("hopper.fsops.same_content", spy):
+            job = env.process()
+        self.assertEqual(placed_yet, [False])        # compared once, before a.mkv was placed
+        out = env.outcomes(job)
+        self.assertEqual(out["Rel/a.mkv"][0], Outcome.PROCESSED)
+        self.assertEqual(out["Rel/b.mkv"][0], Outcome.DUPLICATE)
 
     def test_first_scan_counts_what_is_there_as_seen(self):
         env = Env(self, process="copy")
@@ -38,7 +62,7 @@ class CopyTests(unittest.TestCase):
         env.settle()
         env.finish()
         self.assertEqual(env.db.jobs.recent(), [])
-        self.assertEqual(env.db.files.count("movies", FileState.HANDLED), 1)
+        self.assertEqual(env.db.files.count(FileState.HANDLED), 1)
 
     def test_first_scan_null_processes_what_is_there(self):
         env = Env(self, process="copy", first_scan="null")
@@ -92,7 +116,7 @@ class CopyTests(unittest.TestCase):
         outcome, _ = env.outcomes(job)["a/1.mkv"]
         self.assertEqual(outcome, Outcome.UNPROCESSED)     # the library already has a/1.mkv
         self.assertIn("already in the library", env.db.job_files.for_job(job.id)[0].reason)
-        self.assertEqual(env.files(env.unprocessed / "job-0002")["a/1.mkv"], "second")
+        self.assertEqual(env.files(env.unprocessed / "movies-0002")["a/1.mkv"], "second")
 
 
 class ContractTests(unittest.TestCase):
@@ -106,12 +130,12 @@ class ContractTests(unittest.TestCase):
         env.drop("Rel/b.nfo", "b")
         job = env.process()
         self.assertEqual(job.state, JobState.DONE)
-        folder = env.unprocessed / "job-0001"
+        folder = env.unprocessed / "movies-0001"
         got = env.files(folder)
         self.assertEqual({k: v for k, v in got.items() if k != "why.txt"},
                          {"Rel/a.mkv": "a", "Rel/b.nfo": "b"})
         self.assertIn("left in the job folder by null.sh", got["why.txt"])
-        self.assertEqual(env.outcomes(job)["Rel/a.mkv"], (Outcome.UNPROCESSED, "job-0001/Rel/a.mkv"))
+        self.assertEqual(env.outcomes(job)["Rel/a.mkv"], (Outcome.UNPROCESSED, "movies-0001/Rel/a.mkv"))
 
     def test_moved_left_and_consumed(self):
         env = Env(self)
@@ -129,7 +153,7 @@ echo poster > "$2/Movie (2020)/poster.jpg"
         job = env.process()
         self.assertEqual(env.outcomes(job), {
             "Rel/movie.mkv": (Outcome.PROCESSED, "Movie (2020)/Movie (2020).mkv"),
-            "Rel/sample.mkv": (Outcome.UNPROCESSED, "job-0001/Rel/sample.mkv"),
+            "Rel/sample.mkv": (Outcome.UNPROCESSED, "movies-0001/Rel/sample.mkv"),
             "Rel/source.m2ts": (Outcome.CONSUMED, None)})
         self.assertEqual(env.files(env.processed), {"Movie (2020)/Movie (2020).mkv": "movie",
                                                     "Movie (2020)/poster.jpg": "poster\n"})
@@ -138,7 +162,7 @@ echo poster > "$2/Movie (2020)/poster.jpg"
                          [("Movie (2020)/poster.jpg", Outcome.PROCESSED)])
         self.assertEqual(job.counts_dict, {"processed": 1, "unprocessed": 1, "consumed": 1,
                                            "extra processed": 1})
-        changes = (env.data / "changes" / "job-0001.tsv").read_text().splitlines()
+        changes = (env.data / "changes" / "movies-0001.tsv").read_text().splitlines()
         self.assertEqual(sorted(changes), sorted([
             "processed\tRel/movie.mkv\tMovie (2020)/Movie (2020).mkv",
             "unprocessed\tRel/sample.mkv\tRel/sample.mkv",
@@ -162,7 +186,7 @@ exit 3
         self.assertEqual(job.exit_code, 3)
         self.assertIn("the database said no", job.reason)
         self.assertEqual(env.files(env.processed), {})
-        got = env.files(env.unprocessed / "job-0001")
+        got = env.files(env.unprocessed / "movies-0001")
         self.assertEqual(got["Rel/a.flac"], "a")          # fresh from the watch folder, not "a tagged"
         self.assertEqual(got["Rel/b.flac"], "b")          # moved back from output/, raw
         self.assertIn("exited with 3", got["why.txt"])
@@ -181,10 +205,10 @@ exit 3
         job = env.process()
         out = env.outcomes(job)
         self.assertEqual(out["Rel/same.mkv"], (Outcome.DUPLICATE, "Rel/same.mkv"))
-        self.assertEqual(out["Rel/other.mkv"], (Outcome.UNPROCESSED, "job-0001/Rel/other.mkv"))
+        self.assertEqual(out["Rel/other.mkv"], (Outcome.UNPROCESSED, "movies-0001/Rel/other.mkv"))
         self.assertEqual(out["Rel/new.mkv"], (Outcome.PROCESSED, "Rel/new.mkv"))
         self.assertEqual((env.processed / "Rel" / "other.mkv").read_text(), "old")   # never replaced
-        self.assertEqual((env.unprocessed / "job-0001" / "Rel" / "other.mkv").read_text(), "new")
+        self.assertEqual((env.unprocessed / "movies-0001" / "Rel" / "other.mkv").read_text(), "new")
 
     def test_a_name_differing_only_in_case_is_a_clash(self):
         env = Env(self, process="copy")
@@ -209,13 +233,13 @@ exit 3
         job = env.process()
         extras = env.db.extras.for_job(job.id)
         self.assertEqual([(x.path, x.outcome, x.final_path) for x in extras],
-                         [("Rel/cover.jpg", Outcome.UNPROCESSED, "job-0001/_extras/Rel/cover.jpg")])
+                         [("Rel/cover.jpg", Outcome.UNPROCESSED, "movies-0001/_extras/Rel/cover.jpg")])
         self.assertEqual((env.processed / "Rel" / "cover.jpg").read_text(), "old")
-        folder = env.unprocessed / "job-0001"
+        folder = env.unprocessed / "movies-0001"
         self.assertEqual((folder / "_extras" / "Rel" / "cover.jpg").read_text(), "new\n")
         self.assertIn("_extras/Rel/cover.jpg", (folder / "why.txt").read_text())
         self.assertEqual(env.outcomes(job)["Rel/a.flac"][0], Outcome.PROCESSED)
-        changes = (env.data / "changes" / "job-0001.tsv").read_text()
+        changes = (env.data / "changes" / "movies-0001.tsv").read_text()
         self.assertIn("extra-unprocessed\t-\t_extras/Rel/cover.jpg", changes)
 
     def test_max_files_keeps_releases_whole(self):
@@ -229,7 +253,7 @@ exit 3
         jobs = sorted(env.db.jobs.recent(), key=lambda j: j.number)
         sizes = [len(env.db.job_files.for_job(j.id)) for j in jobs]
         self.assertEqual(sizes[0], 2)          # a/ only: adding b/ would make 4
-        env.run_until(lambda: env.db.files.count("movies", FileState.WAITING) == 0 and env.idle())
+        env.run_until(lambda: env.db.files.count(FileState.WAITING) == 0 and env.idle())
         self.assertEqual(len(env.files(env.processed)), 5)
 
     def test_timeout_stops_the_script(self):
@@ -246,7 +270,7 @@ exit 3
         job = env.db.jobs.recent()[0]
         self.assertEqual(job.state, JobState.FAILED)
         self.assertIn("timed out after 1 minutes", job.reason)
-        self.assertTrue((env.unprocessed / "job-0001" / "a.mkv").exists())
+        self.assertTrue((env.unprocessed / "movies-0001" / "a.mkv").exists())
 
     def test_progress_is_shown(self):
         env = Env(self)
@@ -291,11 +315,13 @@ pwd >> "$2/env.txt"
         self.assertIn("MY_SETTING=kept", text)
         self.assertIn(f"HOPPER_JOB={job.name}", text)
         self.assertIn(f"HOPPER_JOB_DIR={env.scratch / job.name}", text)
-        self.assertIn(f"HOPPER_LABEL=hopper.job=movies/{job.name}", text)
+        self.assertIn(f"HOPPER_LABEL=hopper.job={env.manager.id}/{job.name}", text)
         self.assertIn(f"HOPPER_USER={os.getuid()}:{os.getgid()}", text)
-        self.assertIn("HOPPER_PIPELINE=movies", text)
-        self.assertIn(f"HOPPER_SCRIPT_DIR={env.scripts / 'process'}", text)
-        self.assertNotIn("HOPPER_WATCH_DIR", text)      # hopper's own settings stay hopper's
+        self.assertIn("HOPPER_NAME=movies", text)
+        self.assertIn(f"HOPPER_CONTAINER=hopper-{job.name}", text)
+        self.assertIn(f"HOPPER_WORKSPACE={env.scratch}", text)
+        self.assertIn(f"HOPPER_SCRIPT_DIR={env.scratch / job.name / '.control' / 'dir'}", text)
+        self.assertNotIn("HOPPER_INPUT", text)          # hopper's own settings stay hopper's
         self.assertIn(str(env.scratch / job.name), text.splitlines()[-1])   # cwd
 
     def test_tool_container_example(self):
@@ -309,8 +335,8 @@ pwd >> "$2/env.txt"
         self.assertEqual(sorted(env.files(env.processed)), ["Photos.tar.gz", "notes.txt.tar.gz"])
         self.assertEqual({o for o, _ in env.outcomes(job).values()}, {Outcome.CONSUMED})
         calls = env.docker_log.read_text()
-        self.assertIn(f"--label hopper.job=movies/{job.name}", calls)
-        self.assertIn(f"ps -aq --filter label=hopper.job=movies/{job.name}", calls)
+        self.assertIn(f"--label hopper.job={env.manager.id}/{job.name}", calls)
+        self.assertIn(f"ps -aq --filter label=hopper.job={env.manager.id}/{job.name}", calls)
 
 
 class WaitingForAScriptTests(unittest.TestCase):
@@ -324,13 +350,13 @@ class WaitingForAScriptTests(unittest.TestCase):
             env.advance(20)
             env.tick()
         self.assertEqual(env.db.jobs.recent(), [])
-        row = env.db.pipelines.get("movies")
+        row = env.db.state.get()
         self.assertEqual(row.status, "no script")
-        self.assertEqual(len([s for s in env.sent if "no process script" in s[0]]), 1)
+        self.assertEqual(len([s for s in env.sent if "no process entry" in s[0]]), 1)
         env.script("process", "movies.sh", MOVE_ALL)
         env.advance(20)
         env.finish()
-        env.run_until(lambda: env.db.files.count("movies", FileState.WAITING) == 0 and env.idle())
+        env.run_until(lambda: env.db.files.count(FileState.WAITING) == 0 and env.idle())
         self.assertEqual(env.files(env.processed), {"a.mkv": "x"})
 
     def test_one_script_is_enough(self):
@@ -358,7 +384,7 @@ class PostprocessTests(unittest.TestCase):
         env.drop("Rel/a.nfo", "n")
         job = env.process()
         text = (env.root / "post.txt").read_text()
-        self.assertIn(f"first {env.unprocessed / 'job-0001'} | {env.processed}", text)
+        self.assertIn(f"first {env.unprocessed / 'movies-0001'} | {env.processed}", text)
         self.assertIn("unprocessed\tRel/a.nfo\tRel/a.nfo", text)
         self.assertIn("ok", text)
         runs = env.db.post_runs.for_job(job.id)
@@ -376,7 +402,7 @@ class PostprocessTests(unittest.TestCase):
         self.assertEqual(out["Rel/info.nfo"][0], Outcome.TRASHED)
         self.assertEqual(out["Rel/Sample/clip.mkv"][0], Outcome.TRASHED)
         self.assertEqual(out["Rel/keep.mkv"][0], Outcome.UNPROCESSED)
-        folder = env.unprocessed / "job-0001"
+        folder = env.unprocessed / "movies-0001"
         self.assertEqual(sorted(env.files(folder)), ["Rel/keep.mkv", "why.txt"])
         self.assertNotIn("info.nfo", (folder / "why.txt").read_text())
         self.assertEqual(env.db.jobs.get(job.id).counts_dict, {"trashed": 2, "unprocessed": 1})
@@ -387,7 +413,7 @@ class PostprocessTests(unittest.TestCase):
         env.tick()
         env.drop("Rel/info.nfo", "n")
         env.process()
-        self.assertFalse((env.unprocessed / "job-0001").exists())
+        self.assertFalse((env.unprocessed / "movies-0001").exists())
 
     def test_runs_after_a_failed_job_too(self):
         env = Env(self, postprocess="note")
@@ -441,7 +467,7 @@ class RequestTests(unittest.TestCase):
         env.advance(100)
         env.tick()
         self.assertEqual(env.db.jobs.recent(), [])
-        self.assertEqual(env.db.pipelines.get("movies").status, "paused")
+        self.assertEqual(env.db.state.get().status, "paused")
         self.assertTrue(self.ask(env, "resume")["ok"])
         env.finish()
         env.run_until(lambda: env.files(env.processed) == {"a.mkv": "x"})
@@ -453,13 +479,13 @@ class RequestTests(unittest.TestCase):
         env.tick()
         env.drop("a.mkv")
         env.settle()
-        answer = self.ask(env, "stop", pipeline="movies")
+        answer = self.ask(env, "stop")
         self.assertTrue(answer["ok"], answer)
         env.finish()
         job = env.db.jobs.recent()[0]
         self.assertEqual(job.state, JobState.FAILED)
         self.assertIn("stopped by request", job.reason)
-        self.assertTrue((env.unprocessed / "job-0001" / "a.mkv").exists())
+        self.assertTrue((env.unprocessed / "movies-0001" / "a.mkv").exists())
 
     def test_retry(self):
         env = Env(self, process="null")
@@ -467,28 +493,47 @@ class RequestTests(unittest.TestCase):
         env.tick()
         env.drop("Rel/a.mkv", "a")
         job = env.process()
-        self.assertTrue((env.unprocessed / "job-0001" / "Rel" / "a.mkv").exists())
+        self.assertTrue((env.unprocessed / "movies-0001" / "Rel" / "a.mkv").exists())
         env.env["HOPPER_PROCESS"] = "copy"                  # fix the pipeline, restart
         env.manager.shutdown()
         env.start()
         answer = self.ask(env, "retry", job=job.name)
         self.assertTrue(answer["ok"], answer)
-        self.assertFalse((env.unprocessed / "job-0001").exists())     # the leftover went
+        self.assertFalse((env.unprocessed / "movies-0001").exists())     # the leftover went
         env.finish()
         env.run_until(lambda: env.files(env.processed) == {"Rel/a.mkv": "a"})
         self.assertEqual(env.outcomes(job)["Rel/a.mkv"][0], Outcome.RETRIED)
 
-    def test_retry_keeps_leftovers_whose_originals_left(self):
-        env = Env(self, process="null")
+    def test_retry_puts_back_leftovers_whose_originals_left(self):
+        env = Env(self, process="null", postprocess="delete")        # the originals go
         env.start()
         env.tick()
-        env.drop("a.mkv")
+        env.drop("Rel/a.mkv", "a")
         job = env.process()
-        (env.watch / "a.mkv").unlink()
+        self.assertEqual(env.files(env.watch), {})
+        env.env.update({"HOPPER_PROCESS": "copy", "HOPPER_POSTPROCESS": "none"})
+        env.manager.shutdown()
+        env.start()
+        answer = self.ask(env, "retry", job=job.name)
+        self.assertTrue(answer["ok"], answer)
+        self.assertIn("1 put back", answer["message"])
+        self.assertEqual(env.files(env.watch), {"Rel/a.mkv": "a"})     # where it arrived
+        self.assertFalse((env.unprocessed / job.name).exists())
+        env.run_until(lambda: env.files(env.processed) == {"Rel/a.mkv": "a"})
+        self.assertEqual(env.outcomes(job)["Rel/a.mkv"][0], Outcome.RETRIED)
+
+    def test_retry_never_overwrites_a_new_file(self):
+        env = Env(self, process="null", postprocess="delete")
+        env.start()
+        env.tick()
+        env.drop("a.mkv", "old")
+        job = env.process()
+        env.drop("a.mkv", "a new download")                           # same name, since
         answer = self.ask(env, "retry", job=job.name)
         self.assertFalse(answer["ok"])
         self.assertIn("1 can't be", answer["message"])
-        self.assertTrue((env.unprocessed / "job-0001" / "a.mkv").exists())
+        self.assertEqual((env.unprocessed / job.name / "a.mkv").read_text(), "old")
+        self.assertEqual((env.watch / "a.mkv").read_text(), "a new download")
 
     def test_reset_null_then_now(self):
         env = Env(self, process="copy")
@@ -510,8 +555,9 @@ class RequestTests(unittest.TestCase):
     def test_bad_requests_are_answered(self):
         env = Env(self, process="copy")
         env.start()
-        self.assertFalse(self.ask(env, "retry", job="job-0042")["ok"])
-        self.assertFalse(self.ask(env, "pause", pipeline="nope")["ok"])
+        self.assertFalse(self.ask(env, "retry", job="movies-0042")["ok"])
+        with self.assertRaises(inbox.RequestError):            # refused before it's written
+            inbox.submit(env.data / "requests", "pause", pipeline="movies")
         (env.data / "requests" / "garbage.json").write_text("{not json")
         env.tick()
         answer = inbox.wait(env.data / "requests", "garbage", seconds=0)
@@ -527,12 +573,12 @@ class DryRunTests(unittest.TestCase):
         rid = inbox.submit(env.data / "requests", "dry_run")
         env.tick()
         answer = inbox.wait(env.data / "requests", rid, seconds=0)
-        self.assertEqual(answer["job"], "dry-0001")
+        self.assertEqual(answer["job"], "movies-dry-0001")
         env.finish()
         dry = env.db.jobs.recent(kind="dry")[0]
         self.assertEqual(dry.state, JobState.DONE)
         self.assertEqual(env.files(env.processed), {})                 # nothing published
-        report = (env.data / "dry-runs" / "dry-0001.tsv").read_text().splitlines()
+        report = (env.data / "dry-runs" / "movies-dry-0001.tsv").read_text().splitlines()
         self.assertEqual(report[1], "process\tRel/a.mkv\tRel/a.mkv\t")
         self.assertEqual(env.db.jobs.recent(kind="job"), [])            # own numbering
 
@@ -544,7 +590,7 @@ class DryRunTests(unittest.TestCase):
         inbox.submit(env.data / "requests", "dry_run", source=str(env.processed))
         env.tick()
         env.finish()
-        report = (env.data / "dry-runs" / "dry-0001.tsv").read_text().splitlines()
+        report = (env.data / "dry-runs" / "movies-dry-0001.tsv").read_text().splitlines()
         self.assertEqual(report[1].split("\t")[0], "unchanged")
         self.assertEqual((env.processed / "Rel" / "a.mkv").read_text(), "a")
 
@@ -556,8 +602,8 @@ class RecoveryTests(unittest.TestCase):
             os.killpg(child.proc.pid, 9)
             child.proc.wait()
         env.manager.db.close()
-        for fd in env.manager.locks.values():
-            os.close(fd)
+        if env.manager.lock_fd is not None:
+            os.close(env.manager.lock_fd)
         env.manager = None
 
     def test_an_interrupted_job_runs_again_then_gives_up(self):
@@ -578,7 +624,7 @@ class RecoveryTests(unittest.TestCase):
         job = env.db.jobs.recent()[0]
         self.assertEqual(job.state, JobState.FAILED)
         self.assertIn("interrupted 2 times", job.reason)
-        self.assertEqual((env.unprocessed / "job-0001" / "a.mkv").read_text(), "a")
+        self.assertEqual((env.unprocessed / "movies-0001" / "a.mkv").read_text(), "a")
 
     def test_a_clean_shutdown_is_not_an_attempt(self):
         env = Env(self)
@@ -611,7 +657,7 @@ class RecoveryTests(unittest.TestCase):
         env.tick()
         env.advance(61)
         env.finish()
-        self.assertEqual((env.unprocessed / "job-0001" / "a.mkv").read_text(), "a")
+        self.assertEqual((env.unprocessed / "movies-0001" / "a.mkv").read_text(), "a")
 
     def test_publishing_twice_changes_nothing(self):
         from hopper import jobs
@@ -652,51 +698,58 @@ class LayoutTests(unittest.TestCase):
         with mock.patch("hopper.fsops.same_mount", return_value=False):
             env.start()
             env.tick()
-        row = env.db.pipelines.get("movies")
+        row = env.db.state.get()
         self.assertEqual(row.status, "unavailable")
         self.assertIn("mount the share once", row.status_detail)
         self.assertTrue(any("folder unavailable" in title for title, _ in env.sent))
+
+    def test_an_input_folder_is_made_but_never_a_share(self):
+        env = Env(self, process="copy")
+        env.watch.rmdir()
+        env.start()
+        env.tick()
+        self.assertTrue(env.watch.is_dir())                  # another hopper's output, say
+        self.assertIn("made a folder", env.history_text())
+        other = Env(self, process="copy")
+        other.env["HOPPER_INPUT"] = str(other.root / "not-mounted" / "_download")
+        other.start()
+        other.tick()
+        self.assertEqual(other.db.state.get().status, "unavailable")
+        self.assertFalse((other.root / "not-mounted").exists())
 
     def test_a_second_hopper_on_the_same_folders_is_locked_out(self):
         env = Env(self, process="copy")
         env.start()
         env.tick()
         other = Env(self, process="copy")
-        other.env.update({k: env.env[k] for k in ("HOPPER_WATCH_DIR",)})
+        other.env["HOPPER_INPUT"] = env.env["HOPPER_INPUT"]      # same input, same name:
+        #                                                          the same workspace
         other.start()
         other.tick()
-        self.assertEqual(other.db.pipelines.get("movies").status, "locked")
+        self.assertEqual(other.db.state.get().status, "locked")
 
-    def test_chained_pipelines(self):
-        env = Env(self, process="copy")
-        tv = env.share / "tv"
-        cfg_file = env.root / "hopper.toml"
-        cfg_file.write_text(f'''
-[[pipeline]]
-name = "encode"
-watch_dir = "{env.watch}"
-processed_dir = "{tv}/_download"
-process_script = "copy"
-postprocess_scripts = []
-quiet_seconds = 60
-
-[[pipeline]]
-name = "tv"
-watch_dir = "{tv}/_download"
-process_script = "flatten"
-postprocess_scripts = []
-quiet_seconds = 60
-''')
-        for key in [k for k in env.env if k.startswith("HOPPER_") and k not in (
-                "HOPPER_DATA_DIR", "HOPPER_SCRIPTS_DIR", "HOPPER_LIBRARY_DIR", "HOPPER_SCAN_SECONDS")]:
-            del env.env[key]
-        env.env["HOPPER_CONFIG"] = str(cfg_file)
-        (tv / "_download").mkdir(parents=True)
-        env.start()
-        env.tick()
-        env.drop("Show/S01/e1.mkv", "e1")
-        env.run_until(lambda: (tv / "processed" / "e1.mkv").exists(), timeout=20, step=20)
-        self.assertEqual(env.files(tv / "processed"), {"e1.mkv": "e1"})
+    def test_hoppers_in_series(self):
+        """encode's output is tv's input: two hoppers, no special case between them."""
+        encode = Env(self, name="encode", process="copy")
+        chain = encode.share / "_encoded"
+        encode.env["HOPPER_OUTPUT"] = str(chain)
+        tv = Env(self, name="tv", process="flatten")
+        tv.env.update({"HOPPER_INPUT": str(chain), "HOPPER_OUTPUT": "sorted"})
+        chain.mkdir()
+        encode.start()
+        tv.start()
+        encode.tick()
+        tv.tick()
+        encode.drop("Show/S01/e1.mkv", "e1")
+        deadline = time.monotonic() + 20
+        while not (encode.share / "sorted" / "e1.mkv").exists():
+            self.assertLess(time.monotonic(), deadline, encode.history_text() + tv.history_text())
+            for env in (encode, tv):
+                env.tick()
+                env.advance(20)
+            time.sleep(0.02)
+        self.assertEqual(encode.files(encode.share / "sorted"), {"e1.mkv": "e1"})
+        self.assertEqual(encode.files(chain), {"Show/S01/e1.mkv": "e1"})   # encode keeps its output
 
 
 if __name__ == "__main__":

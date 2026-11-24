@@ -1,9 +1,9 @@
 """Checks: ``hopper check``, everything that can be verified before a job runs.
 
 Each check gives a finding: ok, warn (works, but you should know) or error
-(a pipeline won't work). Nothing here changes anything, apart from a
-reflink test that writes and removes two small files in a scratch folder
-that already exists.
+(the hopper won't work). Nothing here changes anything, apart from a reflink
+test that writes and removes two small files in a workspace that already
+exists.
 """
 from __future__ import annotations
 
@@ -12,10 +12,10 @@ import shlex
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List
 
 from . import docker, fsops, scripts
-from .config import Config, Pipeline
+from .config import Config
 
 OK, WARN, ERROR = "ok", "warn", "error"
 
@@ -31,20 +31,16 @@ class Finding:
 
 
 def run(cfg: Config, use_docker: bool = True) -> List[Finding]:
-    out: List[Finding] = []
-    s = cfg.settings
-    out.append(Finding(OK, "config", f"instance {s.instance}, pipelines: "
-                       + (", ".join(cfg.names) or "none")))
-    if not cfg.pipelines:
-        out.append(Finding(ERROR, "config", "no pipelines: set HOPPER_NAME and HOPPER_WATCH_DIR, "
-                           "or [[pipeline]] blocks in the HOPPER_CONFIG file"))
-    out += check_data_dir(s.data_dir)
+    out: List[Finding] = [Finding(OK, "config", f"{cfg.name}, watching {cfg.input_dir}")]
+    out += check_data_dir(cfg.data_dir)
     if os.getuid() == 0:
-        out.append(Finding(WARN, "user", "running as root: files it makes will belong to root. "
-                           "Set user: \"PUID:PGID\" in compose.yaml"))
-    for p in cfg.pipelines:
-        out += check_pipeline(cfg, p)
-    out += check_chains(cfg)
+        out.append(Finding(WARN, "user", "running as root, so what it makes belongs to root: "
+                           "set PUID and PGID (id <user> on the NAS)"))
+    else:
+        out.append(Finding(OK, "user", f"running as {os.getuid()}:{os.getgid()}"))
+    out += check_folders(cfg)
+    out += check_process(cfg)
+    out += check_postprocess(cfg)
     if use_docker:
         out += check_docker(cfg)
     if os.environ.get("GOTIFY_URL") and os.environ.get("GOTIFY_TOKEN"):
@@ -65,91 +61,130 @@ def check_data_dir(data_dir: Path) -> List[Finding]:
     return [Finding(OK, "data", f"{data_dir} is writable")]
 
 
-def check_pipeline(cfg: Config, p: Pipeline) -> List[Finding]:
+def check_folders(cfg: Config) -> List[Finding]:
     out: List[Finding] = []
-    subject = p.name
-    if not p.watch_dir.is_dir():
-        out.append(Finding(ERROR, subject, f"watch_dir {p.watch_dir} doesn't exist: is the share "
-                           "mounted at the same path inside the container?"))
-        return out
-    if not os.access(p.watch_dir, os.R_OK | os.X_OK):
-        out.append(Finding(ERROR, subject, f"can't read {p.watch_dir} as uid {os.getuid()}"))
-    out.append(Finding(OK, subject, f"watching {p.watch_dir}"))
+    source = cfg.input_dir
+    if not source.is_dir():
+        if not source.parent.is_dir():
+            out.append(Finding(ERROR, "input", f"{source} doesn't exist, nor does "
+                               f"{source.parent}: is the share mounted at the same path inside "
+                               "the container?"))
+            return out
+        out.append(Finding(WARN, "input", f"{source} doesn't exist yet: hopper will make it "
+                           "(fine if another hopper feeds it; otherwise, a typo?)"))
+    elif not os.access(source, os.R_OK | os.X_OK):
+        out.append(Finding(ERROR, "input", f"can't read {source} as uid {os.getuid()}"))
+    else:
+        out.append(Finding(OK, "input", f"watching {source}"))
 
-    for name, path in (("scratch_dir", p.scratch_dir), ("processed_dir", p.processed_dir),
-                       ("unprocessed_dir", p.unprocessed_dir)):
+    for name, path in (("output", cfg.output_dir), ("unprocessed", cfg.unprocessed_dir),
+                       ("workspace", cfg.workspace_dir)):
         if path.is_dir():
             if not os.access(path, os.W_OK | os.X_OK):
-                out.append(Finding(ERROR, subject, f"{name} {path} isn't writable"))
-        elif path.parent.is_dir():
-            out.append(Finding(OK, subject, f"{name} {path} will be created"))
+                out.append(Finding(ERROR, name, f"{path} isn't writable"))
+            else:
+                out.append(Finding(OK, name, str(path)))
+        elif path.parent.is_dir() or (name == "workspace" and path.parent.parent.is_dir()):
+            out.append(Finding(OK, name, f"{path} will be created"))
         else:
-            out.append(Finding(ERROR, subject, f"{name} {path}: {path.parent} doesn't exist"))
+            out.append(Finding(ERROR, name, f"{path}: {path.parent} doesn't exist"))
 
     # Where things are, relative to each other.
-    for name, path in (("processed_dir", p.processed_dir), ("unprocessed_dir", p.unprocessed_dir)):
-        if fsops.inside(path, p.watch_dir):
-            out.append(Finding(ERROR, subject, f"{name} is inside the watch folder: its files "
+    for name, path in (("output", cfg.output_dir), ("unprocessed", cfg.unprocessed_dir)):
+        if fsops.inside(path, source):
+            out.append(Finding(ERROR, name, f"{path} is inside the input folder: its files "
                                "would be processed again"))
-    if fsops.inside(p.watch_dir, p.processed_dir):
-        out.append(Finding(ERROR, subject, "the watch folder is inside processed_dir"))
-    if fsops.inside(p.scratch_dir, p.watch_dir) and not _hidden_below(p.scratch_dir, p.watch_dir):
-        out.append(Finding(ERROR, subject, "scratch_dir is inside the watch folder; give it a "
-                           "name starting with a dot so scans skip it"))
-    if not fsops.same_mount(p.scratch_dir, p.processed_dir, p.unprocessed_dir):
-        out.append(Finding(ERROR, subject, "scratch_dir, processed_dir and unprocessed_dir must be "
-                           "inside one mount (the share, mounted once, whole): placing a file "
+    if fsops.inside(source, cfg.output_dir):
+        out.append(Finding(ERROR, "input", "the input folder is inside the output folder"))
+    if fsops.inside(cfg.workspace_dir, source) and not _hidden_below(cfg.workspace_dir, source):
+        out.append(Finding(ERROR, "workspace", "the workspace is inside the input folder; give "
+                           "it a name starting with a dot so scans skip it"))
+    if not fsops.same_mount(cfg.workspace_dir, cfg.output_dir, cfg.unprocessed_dir):
+        out.append(Finding(ERROR, "mounts", "the workspace, output and unprocessed folders must "
+                           "be inside one mount (the share, mounted once, whole): placing a file "
                            "is a rename, and Linux refuses renames between mounts, even two "
                            "mounts of folders on the same disk"))
-    if not fsops.same_mount(p.watch_dir, p.scratch_dir):
-        level = ERROR if cfg.settings.staging == "reflink" else WARN
-        out.append(Finding(level, subject, "the watch folder isn't in the same mount as "
-                           "scratch_dir: every file is copied in full, not reflinked"))
-    elif p.scratch_dir.is_dir() and os.access(p.scratch_dir, os.W_OK):
-        if fsops.can_reflink(p.scratch_dir):
-            out.append(Finding(OK, subject, "reflinks work in scratch_dir: staging costs no space"))
+    workspace = cfg.workspace_dir if cfg.workspace_dir.is_dir() else cfg.workspace_dir.parent
+    if not fsops.same_mount(source, workspace):
+        level = ERROR if cfg.staging == "reflink" else WARN
+        out.append(Finding(level, "mounts", "the input folder isn't in the same mount as the "
+                           "workspace: every file is copied in full, not reflinked"))
+    elif workspace.is_dir() and os.access(workspace, os.W_OK):
+        if fsops.can_reflink(workspace):
+            out.append(Finding(OK, "mounts", "reflinks work in the workspace: staging costs no "
+                               "space"))
         else:
-            level = ERROR if cfg.settings.staging == "reflink" else WARN
-            out.append(Finding(level, subject, f"{p.scratch_dir} can't make reflinks (not btrfs?): "
+            level = ERROR if cfg.staging == "reflink" else WARN
+            out.append(Finding(level, "mounts", f"{workspace} can't make reflinks (not btrfs?): "
                                "every file is copied in full"))
-
-    # Scripts.
-    s = cfg.settings
-    try:
-        script = scripts.process_script(p.name, p.process_script, s.scripts_dir, s.library_dir,
-                                        len(cfg.pipelines) == 1)
-        where = "hopper's library" if script.from_library else "your scripts"
-        out.append(Finding(OK, subject, f"process: {script.label} ({where})"))
-        out += check_interpreter(subject, script.path)
-    except scripts.ScriptError as exc:
-        out.append(Finding(WARN, subject, f"{exc}. Until there is one, jobs wait"))
-    post = scripts.postprocess_scripts(p.postprocess_scripts, s.scripts_dir, s.library_dir)
-    if not post:
-        out.append(Finding(OK, subject, "postprocess: none"))
-    for entry in post:
-        if isinstance(entry, scripts.Missing):
-            out.append(Finding(ERROR, subject, f"postprocess: {entry.message}"))
-        else:
-            out.append(Finding(OK, subject, f"postprocess: {entry.label}"))
-            out += check_interpreter(subject, entry.path)
-            out += check_arguments(subject, scripts.POSTPROCESS, entry, s.scripts_dir,
-                                   s.library_dir)
     return out
 
 
-def check_arguments(subject: str, kind: str, script: scripts.Script, scripts_dir: Path,
-                    library_dir: Path) -> List[Finding]:
-    """An argument that's itself a script's name is probably a missing `;`:
-    `cleanup gotify` runs cleanup with the argument "gotify"."""
-    out = []
-    for arg in script.args:
+def check_process(cfg: Config) -> List[Finding]:
+    out: List[Finding] = []
+    try:
+        entry = scripts.find_process(cfg.process, cfg.process_dir, cfg.library_dir)
+    except scripts.ScriptError as exc:
+        level = ERROR if "both dir/ and file/" in str(exc) else WARN
+        return [Finding(level, "process", f"{exc}. Until there is one, jobs wait")]
+    where = "hopper's library" if entry.from_library else str(entry.folder)
+    out.append(Finding(OK, "process", f"{entry.label} ({entry.contract}/ in {where})"))
+    out += check_interpreter("process", entry.path)
+    if entry.contract == scripts.FILE:
         try:
-            scripts.find(kind, arg, scripts_dir, library_dir)
-        except scripts.ScriptError:
-            continue
-        out.append(Finding(WARN, subject, f"{script.name} is given the argument {arg!r}, which "
-                           f"is also a {kind} script: to run both, separate them with ; "
-                           f"({script.name.split('.')[0]}; {arg})"))
+            scripts.each_script(cfg.library_dir)
+            out.append(Finding(OK, "process", "a file/ entry: hopper runs it once per file, "
+                               "through each"))
+        except scripts.ScriptError as exc:
+            out.append(Finding(ERROR, "process", str(exc)))
+    return out
+
+
+def check_postprocess(cfg: Config) -> List[Finding]:
+    out: List[Finding] = []
+    for name in scripts.BUILTINS:
+        if scripts._matches(cfg.postprocess_dir, name):
+            out.append(Finding(ERROR, "postprocess", f"{cfg.postprocess_dir} has a script called "
+                               f"{name!r}, the name of a built-in step: rename it"))
+    steps = scripts.postprocess_steps(cfg.postprocess, cfg.postprocess_dir, cfg.library_dir)
+    if not steps:
+        out.append(Finding(OK, "postprocess", "none"))
+    if cfg.postprocess and any(c[0] == scripts.ALL_STEPS for c in cfg.postprocess) and \
+            not scripts.entries(cfg.postprocess_dir):
+        out.append(Finding(WARN, "postprocess", f"'*' runs every script in "
+                           f"{cfg.postprocess_dir}, and there are none"))
+    for step in steps:
+        if isinstance(step, scripts.Missing):
+            out.append(Finding(ERROR, "postprocess", step.message))
+        elif isinstance(step, scripts.Builtin):
+            out.append(Finding(OK, "postprocess", f"{step.label} (built in)"))
+        else:
+            out.append(Finding(OK, "postprocess", step.label))
+            out += check_interpreter("postprocess", step.path)
+            out += check_arguments(cfg, step)
+    names = {step.name for step in steps if isinstance(step, scripts.Builtin)}
+    if {"delete", "cleanup"} <= names:
+        out.append(Finding(OK, "postprocess", "delete with cleanup: a leftover cleanup throws "
+                           "away is removed for good (its original goes too)"))
+    return out
+
+
+def check_arguments(cfg: Config, step: scripts.Script) -> List[Finding]:
+    """An argument that's itself a step's name is probably a missing `;`:
+    `gotify jellyfin` runs gotify with the argument "jellyfin"."""
+    out = []
+    for arg in step.args:
+        known = arg in scripts.BUILTINS
+        if not known:
+            try:
+                scripts.find_postprocess(arg, cfg.postprocess_dir, cfg.library_dir)
+                known = True
+            except scripts.ScriptError:
+                pass
+        if known:
+            out.append(Finding(WARN, "postprocess", f"{step.name} is given the argument {arg!r}, "
+                               "which is also a postprocess step: to run both, separate them "
+                               f"with ; ({step.name.split('.')[0]}; {arg})"))
     return out
 
 
@@ -157,8 +192,7 @@ def check_interpreter(subject: str, path: Path) -> List[Finding]:
     argv = scripts.argv(path)
     interpreter = argv[0]
     if interpreter == "/usr/bin/env" and len(argv) > 2:
-        found = shutil.which(argv[1])
-        if not found:
+        if not shutil.which(argv[1]):
             return [Finding(ERROR, subject, f"{path.name} needs {argv[1]}, which isn't installed")]
         return []
     if not (os.path.isfile(interpreter) and os.access(interpreter, os.X_OK)):
@@ -167,60 +201,29 @@ def check_interpreter(subject: str, path: Path) -> List[Finding]:
     return []
 
 
-def check_chains(cfg: Config) -> List[Finding]:
-    """A pipeline may feed another (its processed_dir is the other's watch_dir), never in a circle."""
-    feeds = {}
-    for a in cfg.pipelines:
-        for b in cfg.pipelines:
-            if a is not b and _same_path(a.processed_dir, b.watch_dir):
-                feeds[a.name] = b.name
-    out = []
-    for start in feeds:
-        seen, current = [start], feeds[start]
-        while current in feeds and current not in seen:
-            seen.append(current)
-            current = feeds[current]
-        if current == start:
-            out.append(Finding(ERROR, start, "pipelines feed each other in a circle: "
-                               + " -> ".join(seen + [start])))
-            break
-    for a, b in feeds.items():
-        out.append(Finding(OK, a, f"feeds {b} (its processed_dir is {b}'s watch folder)"))
-    seen = {}
-    for p in cfg.pipelines:
-        for name in ("processed_dir", "unprocessed_dir"):
-            key = (name, os.path.normpath(getattr(p, name)))
-            if key in seen:
-                out.append(Finding(WARN, p.name, f"shares its {name} with {seen[key]} "
-                                   f"({getattr(p, name)}): fine if that's what you meant"))
-            seen.setdefault(key, p.name)
-    return out
-
-
 def check_docker(cfg: Config) -> List[Finding]:
     if not docker.available():
         return [Finding(WARN, "docker", "no docker command: scripts can't run tool containers")]
     version = docker.version()
     if version is None:
-        return [Finding(WARN, "docker", "can't reach Docker (is /var/run/docker.sock mounted, and "
-                        "DOCKER_GID in group_add?): scripts can't run tool containers")]
+        return [Finding(OK, "docker", "no Docker socket: fine for a hopper whose scripts start "
+                        "no tool containers")]
     out = [Finding(OK, "docker", f"Docker {version} reachable")]
     mounts = docker.own_mounts()
     if mounts is None:
         out.append(Finding(WARN, "docker", "can't see this container's own mounts, so can't "
                            "check they're at the same paths as on the NAS"))
         return out
-    for p in cfg.pipelines:
-        mount = _mount_for(p.scratch_dir, mounts)
-        if mount is None:
-            out.append(Finding(WARN, p.name, f"{p.scratch_dir} isn't on a mounted folder"))
-        elif mount[0] != mount[1]:
-            out.append(Finding(ERROR, p.name, f"{mount[0]} is mounted from {mount[1]} on the NAS: "
-                               "mount it at the same path, so the job folder paths scripts hand "
-                               "to tool containers are real"))
-        else:
-            out.append(Finding(OK, p.name, f"{mount[0]} is mounted at its own path: tool "
-                               "containers can be handed job folders"))
+    mount = _mount_for(cfg.workspace_dir, mounts)
+    if mount is None:
+        out.append(Finding(WARN, "docker", f"{cfg.workspace_dir} isn't on a mounted folder"))
+    elif mount[0] != mount[1]:
+        out.append(Finding(ERROR, "docker", f"{mount[0]} is mounted from {mount[1]} on the NAS: "
+                           "mount it at the same path, so the job folder paths scripts hand "
+                           "to tool containers are real"))
+    else:
+        out.append(Finding(OK, "docker", f"{mount[0]} is mounted at its own path: tool "
+                           "containers can be handed job folders"))
     return out
 
 
@@ -236,13 +239,3 @@ def _mount_for(path: Path, mounts: Dict[str, str]):
 def _hidden_below(path: Path, root: Path) -> bool:
     rel = path.resolve().relative_to(root.resolve())
     return any(part.startswith(".") for part in rel.parts)
-
-
-def _nearest(path: Path) -> Optional[Path]:
-    while not path.exists() and path != path.parent:
-        path = path.parent
-    return path if path.exists() else None
-
-
-def _same_path(a: Path, b: Path) -> bool:
-    return os.path.normpath(a) == os.path.normpath(b)
