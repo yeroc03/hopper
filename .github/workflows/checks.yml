@@ -61,7 +61,7 @@ jobs:
           docker run --rm hopper:ci version
           docker run --rm --entrypoint docker hopper:ci --version
           docker run --rm --entrypoint ls hopper:ci -l \
-              /usr/share/hopper/scripts/dir /usr/share/hopper/scripts/postprocess
+              /usr/share/hopper/scripts/process /usr/share/hopper/scripts/postprocess
 
       - name: Run hopper in a container
         run: sudo tests/container/run.sh --image hopper:ci --base python:3.12-slim "$RUNNER_TEMP/ctest"
