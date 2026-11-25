@@ -4,11 +4,14 @@ What's tested is the plumbing: the job folder mounted once, the paths
 translated, the tools' exit codes, what ends up in processed and what in
 unprocessed. The stand-ins (tests/bin/fake-*) are not the real tools.
 """
+import os
 import shutil
+import subprocess
 import unittest
 
-from helpers import REPO, Env
+from helpers import FAKE_BIN, REPO, TEMPLATE, Env, temp_root
 
+from hopper import fsops
 from hopper.model import JobState, Outcome
 
 MODULES = REPO / "examples" / "modules"
@@ -24,7 +27,7 @@ def with_module(env: Env, module: str) -> Env:
     return env
 
 
-MOVIES = 'filebot TheMovieDB "{ny} {vf}"'
+MOVIES = '. TheMovieDB "{ny} {vf}"'
 
 
 class ExampleTests(unittest.TestCase):
@@ -122,9 +125,9 @@ class ExampleTests(unittest.TestCase):
         self.assertIn(f"{env.scratch / job.name}:/scratch/job", runs[0])
 
     def test_music_without_a_config(self):
-        """The entry's own defaults: flat names, musicbrainz and chroma."""
+        """The module's own defaults: flat names, musicbrainz and chroma."""
         env = with_module(Env(self, name="music"), "hopper-beets")
-        (env.module / "dir" / "_beets.yaml").unlink()
+        (env.module / "_beets.yaml").unlink()
         job = self.music_job(env)
         self.assertEqual(job.state, JobState.DONE, env.log(job))
         self.assertEqual(env.files(env.processed), {"Artist - Album - 01-01 - 01 one.flac": "1",
@@ -133,11 +136,11 @@ class ExampleTests(unittest.TestCase):
         self.assertIn("fake-beet: plugins [musicbrainz, chroma, hopperreport]", env.log(job))
 
     def test_music_settings(self):
-        """Your config beside the script is included under hopper's; BEETS_PATH
+        """Your config in the module is included under hopper's; BEETS_PATH
         names the files when it has no paths, folders and quotes included."""
         env = with_module(Env(self, name="music", extra_env={
             "BEETS_PATH": "$albumartist/$album/$track $title's"}), "hopper-beets")
-        (env.module / "dir" / "_beets.yaml").write_text("match:\n    strong_rec_thresh: 0.1\n")
+        (env.module / "_beets.yaml").write_text("match:\n    strong_rec_thresh: 0.1\n")
         job = self.music_job(env)
         self.assertEqual(job.state, JobState.DONE, env.log(job))
         self.assertEqual(env.files(env.processed), {"Artist/Album/01 01 one's.flac": "1",
@@ -156,7 +159,7 @@ class ExampleTests(unittest.TestCase):
                  "[musicbrainz, scrub, hopperreport]")):
             with self.subTest(config=config, extra=extra):
                 env = with_module(Env(self, name="music", extra_env=extra), "hopper-beets")
-                (env.module / "dir" / "_beets.yaml").write_text(config)
+                (env.module / "_beets.yaml").write_text(config)
                 job = self.music_job(env)
                 self.assertEqual(job.state, JobState.DONE, env.log(job))
                 self.assertIn(f"fake-beet: plugins {want}", env.log(job))
@@ -168,7 +171,7 @@ class ExampleTests(unittest.TestCase):
         there, fails the job before beets runs: everything goes back raw."""
         for extra, reason in (({"BEETS_PLUGINS": "musicbrainz chroma]"}, "isn't a plugin name"),
                               ({"BEETS_PLUGINS": ""}, "BEETS_PLUGINS is empty"),
-                              ({"BEETS_CONFIG": "/process/dir/nothing.yaml"}, "nothing.yaml")):
+                              ({"BEETS_CONFIG": "/process/nothing.yaml"}, "nothing.yaml")):
             with self.subTest(extra=extra):
                 env = with_module(Env(self, name="music", extra_env=extra), "hopper-beets")
                 job = self.music_job(env)
@@ -216,7 +219,7 @@ class ExampleTests(unittest.TestCase):
 
     def test_ffmpeg_options_of_your_own(self):
         env = with_module(Env(self, name="encode",
-                              process="ffmpeg --ext mp4 -map 0 -c:v libx264 -crf 20"),
+                              process=". --ext mp4 -map 0 -c:v libx264 -crf 20"),
                           "hopper-ffmpeg")
         env.start()
         env.tick()
@@ -225,6 +228,127 @@ class ExampleTests(unittest.TestCase):
         self.assertEqual(env.files(env.processed),
                          {"clip.mp4": "encoded clip with -map_metadata 0 -map 0 -c:v libx264 "
                                       "-crf 20\n"})
+
+
+    def test_archive(self):
+        """The smallest tool-container module: labelled, so hopper can remove it."""
+        env = with_module(Env(self, name="photos"), "hopper-archive")
+        env.start()
+        env.tick()
+        env.drop("Photos/1.jpg", "one")
+        env.drop("notes.txt", "notes")
+        job = env.process()
+        self.assertEqual(job.state, JobState.DONE, env.log(job))
+        self.assertEqual(sorted(env.files(env.processed)), ["Photos.tar.gz", "notes.txt.tar.gz"])
+        self.assertEqual({o for o, _ in env.outcomes(job).values()}, {Outcome.CONSUMED})
+        calls = env.docker_log.read_text()
+        self.assertIn(f"--label hopper.job={env.manager.id}/{job.name}", calls)
+        self.assertIn(f"ps -aq --filter label=hopper.job={env.manager.id}/{job.name}", calls)
+
+    def test_the_template_works_as_it_is(self):
+        """HOPPER_PROCESS unset is ., the module at /process: the template places everything."""
+        env = Env(self)
+        shutil.rmtree(env.module)
+        shutil.copytree(TEMPLATE, env.module)
+        env.start()
+        env.tick()
+        env.drop("Rel/a.mkv", "a")
+        env.drop("b.txt", "b")
+        job = env.process()
+        self.assertEqual(job.state, JobState.DONE, env.log(job))
+        self.assertEqual(job.process_script, "process.sh")
+        self.assertEqual(env.files(env.processed), {"Rel/a.mkv": "a", "b.txt": "b"})
+
+
+class ByHandTests(unittest.TestCase):
+    """A module run by hand on two folders: _hopper.sh reads the module's test.sh."""
+
+    def setUp(self):
+        self.root = temp_root()
+        self.addCleanup(fsops.remove_tree, self.root)
+        self.input, self.output = self.root / "t" / "input", self.root / "t" / "output"
+        self.input.mkdir(parents=True)
+        self.output.mkdir()
+        self.log = self.root / "docker.log"
+
+    def run_entry(self, entry, *args, **env):
+        full = {"PATH": f"{FAKE_BIN}:{os.environ['PATH']}", "DOCKER_LOG": str(self.log),
+                "HOPPER_WORKSPACE": str(self.root / "workspace"), **env}
+        return subprocess.run([str(entry), *map(str, args)], env=full, capture_output=True,
+                              text=True, timeout=30)
+
+    def test_filebot_by_hand(self):
+        (self.input / "Some.Movie.2020.1080p").mkdir()
+        (self.input / "Some.Movie.2020.1080p" / "Some.Movie.2020.1080p.mkv").write_text("movie")
+        entry = MODULES / "hopper-filebot" / "process.sh"
+        done = self.run_entry(entry, self.input, self.output, "TheMovieDB", "{ny} {vf}",
+                              FILEBOT_LICENSE="/volume1/docker/hopper/FileBot.psm",
+                              SUDO_UID="1026", SUDO_GID="100")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(sorted(p.name for p in self.output.rglob("*.mkv")),
+                         ["Some Movie (2020).mkv"])
+        calls = self.log.read_text()
+        self.assertIn("--label hopper.job=test", calls)                 # test.sh's stand-ins
+        self.assertIn("-e PUID=1026 -e PGID=100", calls)                # the user who ran sudo
+        self.assertIn(f"-v {self.root / 't'}:/scratch/job", calls)      # both folders, one mount
+
+    def test_archive_by_hand(self):
+        (self.input / "Rel").mkdir()
+        (self.input / "Rel" / "a.txt").write_text("a")
+        done = self.run_entry(MODULES / "hopper-archive" / "process.sh", self.input, self.output)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual([p.name for p in self.output.iterdir()], ["Rel.tar.gz"])
+        self.assertIn("--label hopper.job=test", self.log.read_text())
+
+    def test_ffmpeg_by_hand_a_folder_or_one_file(self):
+        (self.input / "a.mkv").write_text("a")
+        (self.input / "b.mkv").write_text("b")
+        module = MODULES / "hopper-ffmpeg"
+        done = self.run_entry(module / "ffmpeg.sh", self.input / "a.mkv", self.output)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(sorted(p.name for p in self.output.iterdir()), ["a.mkv"])
+        done = self.run_entry(module / "process.sh", self.input, self.output, "-c:v", "libx264")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("each_file: 1 of 2 files done with ffmpeg.sh", done.stdout)  # a.mkv's taken
+        self.assertIn("encoded b with", (self.output / "b.mkv").read_text())
+
+    def test_the_template_by_hand(self):
+        (self.input / "Rel").mkdir()
+        (self.input / "Rel" / "a.txt").write_text("a")
+        done = self.run_entry(TEMPLATE / "process.sh", self.input, self.output)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual((self.output / "Rel" / "a.txt").read_text(), "a")
+        self.assertEqual([p for p in self.input.rglob("*") if p.is_file()], [])   # folders stay
+
+    def test_the_folders_must_sit_side_by_side(self):
+        entry = MODULES / "hopper-filebot" / "process.sh"
+        done = self.run_entry(entry, self.input, "/", "TheMovieDB", "{ny}")
+        self.assertEqual(done.returncode, 2)
+        self.assertIn("put them side by side", done.stderr)
+
+    def test_without_hopper_or_test_sh_it_says_so(self):
+        module = self.root / "mine"
+        shutil.copytree(MODULES / "hopper-wrtag", module)
+        (module / "test.sh").unlink()
+        done = self.run_entry(module / "process.sh", self.input, self.output)
+        self.assertEqual(done.returncode, 2)
+        self.assertIn("not under hopper, and there's no", done.stderr)
+        done = self.run_entry(module / "process.sh", self.input, self.output,
+                              HOPPER_ENABLED="1", HOPPER_USER="1:1", HOPPER_LABEL="l",
+                              HOPPER_CONTAINER="c")
+        self.assertNotIn("not under hopper", done.stderr)               # hopper's own values
+
+    def test_every_module_has_process_sh_test_sh_and_the_template_s_adapter(self):
+        for module in sorted(MODULES.iterdir()):
+            with self.subTest(module=module.name):
+                self.assertTrue((module / "process.sh").is_file())
+                self.assertTrue((module / "test.sh").is_file())
+                self.assertFalse((module / "dir").exists() or (module / "file").exists())
+                for helper in ("_hopper.sh", "_each.py"):
+                    copy = module / helper
+                    if helper == "_hopper.sh" or copy.exists():
+                        self.assertEqual(copy.read_text(), (TEMPLATE / helper).read_text(),
+                                         f"{copy} differs from the template's")
 
 
 if __name__ == "__main__":

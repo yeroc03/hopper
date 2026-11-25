@@ -28,11 +28,11 @@ jobs:
         run: |
           pip install -q pyflakes
           python -m pyflakes hopper tests tests/bin/fake-filebot tests/bin/fake-wrtag \
-              tests/bin/fake-beet tests/bin/fake-ffmpeg scripts/dir/each.py scripts/postprocess/webhook.py \
-              examples/modules/hopper-beets/dir/_beets_report.py
+              tests/bin/fake-beet tests/bin/fake-ffmpeg scripts/process/move.py template/_each.py \
+              scripts/postprocess/webhook.py examples/modules/hopper-beets/_beets_report.py
           command -v shellcheck > /dev/null || sudo apt-get install -y -q shellcheck
-          shellcheck -x scripts/*/*.sh examples/modules/*/*/*.sh tools/hopper.bash \
-              tests/bin/docker tests/container/run.sh
+          shellcheck -x scripts/postprocess/*.sh template/*.sh examples/modules/*/*.sh examples/modules/*/*/*.sh \
+              tools/hopper.bash tools/module-repo tests/bin/docker tests/container/run.sh
 
       - name: Tests on ext4
         working-directory: tests
@@ -60,9 +60,8 @@ jobs:
         run: |
           docker run --rm hopper:ci version
           docker run --rm --entrypoint docker hopper:ci --version
-          docker run --rm --entrypoint ls hopper:ci \
-              /usr/share/hopper/scripts/dir /usr/share/hopper/scripts/file \
-              /usr/share/hopper/scripts/postprocess
+          docker run --rm --entrypoint ls hopper:ci -l \
+              /usr/share/hopper/scripts/process /usr/share/hopper/scripts/postprocess
 
       - name: Run hopper in a container
         run: sudo tests/container/run.sh --image hopper:ci --base python:3.12-slim "$RUNNER_TEMP/ctest"

@@ -177,7 +177,7 @@ class Controls:
         self.db.files.forget()
         self.db.state.set_reset(mode)
         result = self.inventory.scan()
-        return True, (f"{cfg.name} reset null: {result.arrived} files in {cfg.input_dir} are new "
+        return True, (f"{cfg.name} reset all: {result.arrived} files in {cfg.input_dir} are new "
                       f"and will be processed once it has been quiet for {cfg.quiet_seconds} "
                       "seconds"), {}
 

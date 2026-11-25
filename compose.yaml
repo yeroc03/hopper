@@ -59,7 +59,7 @@ services:
       HOPPER_INPUT: /volume2/movies/_download     # Syncthing's
       HOPPER_OUTPUT: sorted                       # beside it: /volume2/movies/sorted
       HOPPER_UNPROCESSED: _unsorted
-      HOPPER_PROCESS: 'filebot TheMovieDB "{ny} {vf}"'
+      HOPPER_PROCESS: '. TheMovieDB "{ny} {vf}"'     # . is the module at /process
       HOPPER_POSTPROCESS: cleanup; gotify; jellyfin   # no delete: _download is Syncthing's
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
@@ -76,7 +76,7 @@ services:
       HOPPER_INPUT: /volume2/tv/_download
       HOPPER_OUTPUT: sorted
       HOPPER_UNPROCESSED: _unsorted
-      HOPPER_PROCESS: 'filebot TheTVDB "{ny}/{n} - {s00e00} - {t}"'   # same module, other arguments
+      HOPPER_PROCESS: '. TheTVDB "{ny}/{n} - {s00e00} - {t}"'   # same module, other arguments
       HOPPER_POSTPROCESS: cleanup; gotify; jellyfin
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
@@ -95,7 +95,7 @@ services:
       HOPPER_UNPROCESSED: _unsorted
       HOPPER_POSTPROCESS: cleanup; gotify; jellyfin
       BEETS_IMAGE: lscr.io/linuxserver/beets:latest   # beets' settings: the module's _beets.yaml
-    volumes:                                      # the module has one entry: no HOPPER_PROCESS
+    volumes:                                      # no arguments: HOPPER_PROCESS unset is .
       - /var/run/docker.sock:/var/run/docker.sock
       - /volume2/music:/volume2/music
       - ./examples/modules/hopper-beets:/process:ro

@@ -7,9 +7,9 @@ step: ``cleanup; delete; gotify``.
 
 They are one operation on two folders: remove this job's files that match
 some globs. A step's globs name what it acts on, as a shell command's
-arguments do (``rm *.nfo``), and match the same way everywhere (``matching``):
-a glob without a ``/`` matches a file's name, at any depth; one with a ``/``
-matches its path; case is ignored.
+arguments do (``rm *.nfo``), and match as globs do everywhere in hopper
+(``hopper.globs``): ``*.nfo`` is a name at any depth, ``Sample/**`` everything
+in a Sample folder, a leading ``/`` anchors at the top; case is ignored.
 
 ``delete [glob ...]`` removes the **originals** of this job's inputs from the
 input folder: by default (``*``) all of them. Each is removed only if it is
@@ -31,19 +31,19 @@ gone but never unaccounted for.
 """
 from __future__ import annotations
 
-import fnmatch
 import os
 from pathlib import Path
 from typing import Callable, Mapping, Optional, Sequence
 
 from . import fsops
+from .globs import matching
 from .config import Config
 from .db import Database
 from .model import Job, Outcome
 from .publisher import count_outcomes
 
 DEFAULT_PATTERNS = ("*.nfo", "*.sfv", "*.srr", "*.url", "*.lnk", "*.exe", "*.md5", "*.par2",
-                    "Thumbs.db", ".DS_Store", "*sample.*", "*sample/*")
+                    "Thumbs.db", ".DS_Store", "*sample.*", "*sample/**")
 
 # Inputs whose originals delete leaves alone whatever the globs: a lost input
 # has no original, and a retried one is waiting to be processed again.
@@ -136,17 +136,6 @@ class Builtins:
             self.db.jobs.update(job.id, counts=count_outcomes(self.db, job.id))
             self.db.history.add("trashed", job.name, f"cleanup deleted {trashed} leftovers")
         return f"deleted {trashed} leftovers"
-
-
-def matching(rel: str, patterns: Sequence[str]) -> Optional[str]:
-    """The first glob a file's path (relative, with /) matches, ignoring case; None if none
-    does. A glob without a / matches the name, at any depth; one with a / the whole path."""
-    name = rel.rsplit("/", 1)[-1]
-    for pattern in patterns:
-        subject = rel if "/" in pattern else name
-        if fnmatch.fnmatchcase(subject.lower(), pattern.lower()):
-            return pattern
-    return None
 
 
 def _unlink(path: Path) -> bool:

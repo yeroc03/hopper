@@ -31,18 +31,31 @@ class EnvTests(unittest.TestCase):
         self.assertEqual(load(BASE).output_dir, Path("/volume2/movies/processed"))
 
     def test_steps_are_command_lines(self):
-        cfg = load({**BASE, "HOPPER_PROCESS": 'suffix "_%Y %m"',
+        cfg = load({**BASE, "HOPPER_PROCESS": 'rename "{date:%Y %m} {name}"',
                     "HOPPER_POSTPROCESS": "cleanup '*.nfo' '*.txt'; gotify problems\njellyfin"})
-        self.assertEqual(cfg.process, ("suffix", "_%Y %m"))
+        self.assertEqual(cfg.process, ("rename", "{date:%Y %m} {name}"))
         self.assertEqual(cfg.postprocess,
                          (("cleanup", "*.nfo", "*.txt"), ("gotify", "problems"), ("jellyfin",)))
         cfg = load({**BASE, "HOPPER_POSTPROCESS": 'cleanup "a;b";; gotify'})
         self.assertEqual(cfg.postprocess, (("cleanup", "a;b"), ("gotify",)))
-        self.assertEqual(load({**BASE, "HOPPER_POSTPROCESS": "none"}).postprocess, ())
         with self.assertRaisesRegex(ConfigError, "one script"):
-            load({**BASE, "HOPPER_PROCESS": "copy; null"})
+            load({**BASE, "HOPPER_PROCESS": "copy; none"})
         with self.assertRaisesRegex(ConfigError, "quotation"):
-            load({**BASE, "HOPPER_PROCESS": 'suffix "unclosed'})
+            load({**BASE, "HOPPER_PROCESS": 'rename "unclosed'})
+
+    def test_process_is_one_command_on_any_number_of_lines(self):
+        cfg = load({**BASE, "HOPPER_PROCESS": "move\n  pic/{name} *.jpg\n  text/{name} *.txt\n"})
+        self.assertEqual(cfg.process, ("move", "pic/{name}", "*.jpg", "text/{name}", "*.txt"))
+
+    def test_none_is_nothing_and_stands_alone(self):
+        for word in ("none", "null"):
+            self.assertEqual(load({**BASE, "HOPPER_PROCESS": word}).process, ())
+            self.assertEqual(load({**BASE, "HOPPER_POSTPROCESS": word}).postprocess, ())
+        with self.assertRaisesRegex(ConfigError, "takes no arguments"):
+            load({**BASE, "HOPPER_PROCESS": "none *.mkv"})
+        with self.assertRaisesRegex(ConfigError, "stands alone"):
+            load({**BASE, "HOPPER_POSTPROCESS": "cleanup; none"})
+        self.assertIsNone(load(BASE).process)                 # unset: the module's only entry
 
     def test_typos_are_errors_with_a_hint(self):
         with self.assertRaisesRegex(ConfigError, "did you mean HOPPER_OUTPUT"):
@@ -57,7 +70,8 @@ class EnvTests(unittest.TestCase):
 
     def test_variables_hopper_sets_for_scripts_are_not_typos(self):
         load({**BASE, "HOPPER_JOB": "movies-0001", "HOPPER_JOB_DIR": "/x", "HOPPER_LABEL": "l",
-              "HOPPER_CONTAINER": "hopper-movies-0001", "HOPPER_WORKSPACE": "/w"})
+              "HOPPER_CONTAINER": "hopper-movies-0001", "HOPPER_WORKSPACE": "/w",
+              "HOPPER_ENABLED": "1"})
 
     def test_bad_values(self):
         for env, message in (
@@ -70,6 +84,7 @@ class EnvTests(unittest.TestCase):
                 ({"HOPPER_INPUT": "/a"}, "HOPPER_NAME is required"),
                 ({**BASE, "HOPPER_STAGING": "teleport"}, "HOPPER_STAGING must be"),
                 ({**BASE, "HOPPER_FIRST_SCAN": "later"}, "HOPPER_FIRST_SCAN"),
+                ({**BASE, "HOPPER_FIRST_SCAN": "null"}, 'called "all" now'),
                 ({**BASE, "HOPPER_MAX_FILES": "0"}, "at least 1"),
                 ({**BASE, "HOPPER_PROCESS_TIMEOUT_MINUTES": "-1"}, "negative"),
                 ({**BASE, "HOPPER_PROCESS": "../evil"}, "plain file name"),

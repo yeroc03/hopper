@@ -60,7 +60,7 @@ class Status:
     SETTLING = "settling"            # files waiting for the folder to be quiet
     RUNNING = "running"              # a job is under way
     PAUSED = "paused"
-    NO_SCRIPT = "no script"          # files waiting, but no process entry to run
+    NO_SCRIPT = "no script"          # files waiting, but no process script to run
     LOCKED = "locked"                # another hopper holds this workspace
     UNAVAILABLE = "unavailable"      # a folder is missing or can't be read
     ERROR = "error"                  # something went wrong in hopper itself: see the log
@@ -195,7 +195,7 @@ class Manager:
         try:
             script = self.lifecycle.resolve()
         except scripts.ScriptError as exc:
-            self.alerts.raise_("script", f"{self.cfg.name}: no process entry", str(exc))
+            self.alerts.raise_("script", f"{self.cfg.name}: no process script", str(exc))
             return None
         self.alerts.clear("script")
         job = self.lifecycle.dispatch(script)

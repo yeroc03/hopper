@@ -10,6 +10,7 @@ from __future__ import annotations
 import os
 import shlex
 import shutil
+import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List
@@ -18,6 +19,7 @@ from . import docker, fsops, scripts
 from .config import Config
 
 OK, WARN, ERROR = "ok", "warn", "error"
+MOVE = "move.py"          # the library's move (copy, rename): it can check its own rules
 
 
 @dataclass
@@ -125,19 +127,33 @@ def check_process(cfg: Config) -> List[Finding]:
     try:
         entry = scripts.find_process(cfg.process, cfg.process_dir, cfg.library_dir)
     except scripts.ScriptError as exc:
-        level = ERROR if "both dir/ and file/" in str(exc) else WARN
-        return [Finding(level, "process", f"{exc}. Until there is one, jobs wait")]
+        missing = str(exc).startswith("no process script")    # a module still to come
+        return [Finding(WARN if missing else ERROR, "process",
+                        f"{exc}. Until there is one, jobs wait" if missing else str(exc))]
+    if entry.is_none:
+        return [Finding(OK, "process", "none: nothing runs, and every file is kept raw in "
+                        f"{cfg.unprocessed_dir}")]
     where = "hopper's library" if entry.from_library else str(entry.folder)
-    out.append(Finding(OK, "process", f"{entry.label} ({entry.contract}/ in {where})"))
+    out.append(Finding(OK, "process", f"{entry.label} (in {where})"))
     out += check_interpreter("process", entry.path)
-    if entry.contract == scripts.FILE:
-        try:
-            scripts.each_script(cfg.library_dir)
-            out.append(Finding(OK, "process", "a file/ entry: hopper runs it once per file, "
-                               "through each"))
-        except scripts.ScriptError as exc:
-            out.append(Finding(ERROR, "process", str(exc)))
+    if entry.from_library and entry.path.resolve().name == MOVE:
+        out += check_rules(entry)
+    if entry.from_library and scripts._matches(cfg.process_dir, scripts.PROCESS):
+        out.append(Finding(WARN, "process", f"a module is mounted at {cfg.process_dir}, but "
+                           f"HOPPER_PROCESS runs the library's {entry.name}, so the module isn't "
+                           "used: to run it, start HOPPER_PROCESS with ."))
     return out
+
+
+def check_rules(entry: scripts.Script) -> List[Finding]:
+    """move (copy, rename) checks its own rules: hopper doesn't need to know them."""
+    try:
+        done = subprocess.run(scripts.argv(entry.path, ["--check", *entry.args]),
+                              capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return [Finding(WARN, "process", f"couldn't check {entry.name}'s rules: {exc}")]
+    words = (done.stdout or done.stderr).strip()
+    return [Finding(OK if done.returncode == 0 else ERROR, "process", words)]
 
 
 def check_postprocess(cfg: Config) -> List[Finding]:

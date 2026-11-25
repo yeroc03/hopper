@@ -1,5 +1,5 @@
 #!/bin/bash
-# wrtag: the beets module's job done with wrtag instead. wrtag is stricter:
+# hopper-wrtag: the beets module's job done with wrtag instead. wrtag is stricter:
 # one MusicBrainz candidate per release, the same number of tracks, 95% alike.
 # To use it, mount this module at /process instead of hopper-beets.
 #
@@ -17,10 +17,15 @@
 #
 #   WRTAG_IMAGE  default sentriz/wrtag:latest. Pin a version you've tested.
 #
-# hopper dir/ entry: $1 = input folder, $2 = output folder.
+# hopper's process.sh: $1 = input folder, $2 = output folder.
+# By hand: sudo ./process.sh /volume1/tmp/t/input /volume1/tmp/t/output
 set -euo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)     # the module's folder: helpers live beside it
+# shellcheck source-path=SCRIPTDIR source=_hopper.sh
+source "$here/_hopper.sh" "$1" "$2"         # job, user, label, container, workspace, in_job
 input=$1
 output=$2
+inside=$(in_job "$1")                       # input/, as the wrtag container sees it
 image=${WRTAG_IMAGE:-sentriz/wrtag:latest}
 track='{{ artistsEn .Release.Artists | sort | join ", " | safepath }} - {{ releaseOrGroupEn .Release | safepath }} - {{ .Media.Position }}-{{ pad0 2 .Track.Position }} - {{ .Track.Title | safepath }}{{ .Ext }}'
 
@@ -30,20 +35,20 @@ for release in "$input"/*/; do
     n=$((n + 1))
     name=${release#"$input"/}
     name=${name%/}
-    echo "wrtag: $name" | tee "$HOPPER_JOB_DIR/.progress"
+    echo "wrtag: $name" | tee "$job/.progress"
     # The image starts wrtagweb by default: run the wrtag tool itself.
-    if ! docker run --rm --label "$HOPPER_LABEL" --user "$HOPPER_USER" \
+    if ! docker run --rm --label "$label" --name "$container-wrtag" --user "$user" \
             --entrypoint wrtag -e HOME=/tmp \
             -e WRTAG_PATH_FORMAT="/scratch/job/tagged/$n/release/$track" \
-            -v "$HOPPER_JOB_DIR:/scratch/job" \
-            "$image" move "/scratch/job/input/$name"; then
+            -v "$job:/scratch/job" \
+            "$image" move "$inside/$name"; then
         echo "wrtag: refused $name (the err= line above says why); it goes to unprocessed"
     fi
 done
 
-[[ -d $HOPPER_JOB_DIR/tagged ]] || exit 0
+[[ -d $job/tagged ]] || exit 0
 # The audio types wrtag reads; anything else it carried along stays behind.
-find "$HOPPER_JOB_DIR/tagged" -type f -regextype posix-extended -iregex \
+find "$job/tagged" -type f -regextype posix-extended -iregex \
         '.*\.(aac|aif|aifc|aiff|ape|dff|dsf|flac|m4a|m4b|mp2|mp3|mpc|oga|ogg|opus|spx|tta|wav|wma|wv)' \
         -print0 | sort -z |
 while IFS= read -r -d '' file; do

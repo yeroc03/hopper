@@ -39,6 +39,9 @@ DEFAULT_PROCESS_DIR = "/process"
 DEFAULT_POSTPROCESS_DIR = "/postprocess"
 DEFAULT_LIBRARY_DIR = "/usr/share/hopper/scripts"
 
+NOTHING = ("none", "null")      # HOPPER_PROCESS or HOPPER_POSTPROCESS: nothing at all
+FIRST_SCANS = ("now", "all")    # what's already there the first time: seen, or new
+
 
 class ConfigError(Exception):
     """The config can't be used. The message says what to fix."""
@@ -59,13 +62,13 @@ class Config:
     process_dir: Path = Path(DEFAULT_PROCESS_DIR)
     postprocess_dir: Path = Path(DEFAULT_POSTPROCESS_DIR)
     library_dir: Path = Path(DEFAULT_LIBRARY_DIR)
-    process: Optional[Command] = None                     # None: the only entry in /process
-    postprocess: Optional[Tuple[Command, ...]] = None     # None: every script in /postprocess
+    process: Optional[Command] = None                     # None: . (the module); (): none
+    postprocess: Optional[Tuple[Command, ...]] = None     # None: every script; (): none
     quiet_seconds: int = 120
     max_files: int = 500
     process_timeout_minutes: int = 120                    # 0: no limit
     postprocess_timeout_seconds: int = 300                # 0: no limit
-    first_scan: str = "now"     # what's already there the first time: "now" = seen, "null" = new
+    first_scan: str = "now"     # what's already there the first time: "now" = seen, "all" = new
     scan_seconds: int = 30
     stalled_minutes: int = 30
     max_attempts: int = 2
@@ -108,28 +111,45 @@ def _text(raw: str, var: str) -> str:
     return raw
 
 
-def _number(raw: str, var: str) -> int:
-    try:
-        return int(raw)
-    except ValueError:
-        raise ConfigError(f"{var} must be a whole number, not {raw!r}") from None
+def _number(minimum: int) -> Callable[[str, str], int]:
+    """A whole number, at least minimum (0 means no limit, where 0 is allowed)."""
+    def read(raw: str, var: str) -> int:
+        try:
+            value = int(raw)
+        except ValueError:
+            raise ConfigError(f"{var} must be a whole number, not {raw!r}") from None
+        if value < minimum:
+            raise ConfigError(f"{var} must be at least 1" if minimum else
+                              f"{var} can't be negative (0 means no limit)")
+        return value
+    return read
 
 
 def _command(raw: str, var: str) -> Command:
-    commands = split_commands(raw, var)
+    # One command: new lines are only spaces, so a long rule list can be laid
+    # out on lines in YAML. "none" (or "null"): nothing runs, and every file of
+    # a job is set aside, raw.
+    commands = split_commands(raw.replace("\n", " "), var)
     if len(commands) != 1:
         raise ConfigError(f"{var} is one script (and its arguments), not {raw!r}")
+    if commands[0][0] in NOTHING:
+        if len(commands[0]) > 1:
+            raise ConfigError(f"{var}: {commands[0][0]!r} takes no arguments")
+        return ()
     _check_script_name(commands[0][0], var)
     return tuple(commands[0])
 
 
 def _commands(raw: str, var: str) -> Tuple[Command, ...]:
-    # "none" (or "-") means no postprocess steps at all; a blank variable is
+    # "none" (or "null") means no postprocess steps at all; a blank variable is
     # treated as unset, which means "every script in /postprocess", as does a
     # step written "*" among the others: cleanup; *; delete.
-    if raw.strip() in ("none", "-"):
-        return ()
     commands = split_commands(raw, var)
+    nothing = [c[0] for c in commands if c[0] in NOTHING]
+    if nothing:
+        if len(commands) > 1 or len(commands[0]) > 1:
+            raise ConfigError(f"{var}: {nothing[0]!r} means no steps, so it stands alone")
+        return ()
     for c in commands:
         if c[0] == "*":
             if len(c) > 1:
@@ -154,14 +174,14 @@ SETTINGS: Dict[str, Tuple[str, Callable]] = {
     "HOPPER_PROCESS": ("process", _command),
     "HOPPER_POSTPROCESS": ("postprocess", _commands),
     # when and how much
-    "HOPPER_QUIET_SECONDS": ("quiet_seconds", _number),
-    "HOPPER_MAX_FILES": ("max_files", _number),
-    "HOPPER_PROCESS_TIMEOUT_MINUTES": ("process_timeout_minutes", _number),
-    "HOPPER_POSTPROCESS_TIMEOUT_SECONDS": ("postprocess_timeout_seconds", _number),
+    "HOPPER_QUIET_SECONDS": ("quiet_seconds", _number(1)),
+    "HOPPER_MAX_FILES": ("max_files", _number(1)),
+    "HOPPER_PROCESS_TIMEOUT_MINUTES": ("process_timeout_minutes", _number(0)),
+    "HOPPER_POSTPROCESS_TIMEOUT_SECONDS": ("postprocess_timeout_seconds", _number(0)),
     "HOPPER_FIRST_SCAN": ("first_scan", _text),
-    "HOPPER_SCAN_SECONDS": ("scan_seconds", _number),
-    "HOPPER_STALLED_MINUTES": ("stalled_minutes", _number),
-    "HOPPER_MAX_ATTEMPTS": ("max_attempts", _number),
+    "HOPPER_SCAN_SECONDS": ("scan_seconds", _number(1)),
+    "HOPPER_STALLED_MINUTES": ("stalled_minutes", _number(1)),
+    "HOPPER_MAX_ATTEMPTS": ("max_attempts", _number(1)),
     "HOPPER_STAGING": ("staging", _text),
     "HOPPER_TEMP_PATTERNS": ("temp_patterns", _words),
     # where its own things are inside the container (rarely changed)
@@ -172,11 +192,11 @@ SETTINGS: Dict[str, Tuple[str, Callable]] = {
 }
 
 # Set by hopper for the scripts it runs, so a script that calls `hopper`
-# itself doesn't trip over them. (HOPPER_WORKSPACE is a setting too: scripts
-# get it as an absolute path.)
-SCRIPT_VARIABLES = {"HOPPER_JOB", "HOPPER_JOB_DIR", "HOPPER_LABEL", "HOPPER_USER",
-                    "HOPPER_CONTAINER", "HOPPER_DRY_RUN", "HOPPER_RESULT", "HOPPER_REASON",
-                    "HOPPER_SCRIPT_DIR"}
+# itself doesn't trip over them. (HOPPER_NAME, HOPPER_WORKSPACE and
+# HOPPER_LIBRARY_DIR are settings too: scripts get them as well.)
+SCRIPT_VARIABLES = {"HOPPER_ENABLED", "HOPPER_JOB", "HOPPER_JOB_DIR", "HOPPER_LABEL",
+                    "HOPPER_USER", "HOPPER_CONTAINER", "HOPPER_DRY_RUN", "HOPPER_RESULT",
+                    "HOPPER_REASON", "HOPPER_SCRIPT_DIR"}
 
 DEFAULTS = {"output_dir": "processed", "unprocessed_dir": "_unprocessed"}
 
@@ -214,19 +234,10 @@ def load(env: Optional[Mapping[str, str]] = None) -> Config:
         path = Path(raw.get(key, default))
         return path if path.is_absolute() else source.parent / path
 
-    for key, var in (("quiet_seconds", "HOPPER_QUIET_SECONDS"), ("max_files", "HOPPER_MAX_FILES"),
-                     ("scan_seconds", "HOPPER_SCAN_SECONDS"),
-                     ("stalled_minutes", "HOPPER_STALLED_MINUTES"),
-                     ("max_attempts", "HOPPER_MAX_ATTEMPTS")):
-        if key in raw and raw[key] < 1:
-            raise ConfigError(f"{var} must be at least 1")
-    for key, var in (("process_timeout_minutes", "HOPPER_PROCESS_TIMEOUT_MINUTES"),
-                     ("postprocess_timeout_seconds", "HOPPER_POSTPROCESS_TIMEOUT_SECONDS")):
-        if key in raw and raw[key] < 0:
-            raise ConfigError(f"{var} can't be negative (0 means no limit)")
-    if raw.get("first_scan", "now") not in ("now", "null"):
+    if raw.get("first_scan", "now") not in FIRST_SCANS:
+        hint = " (it's called \"all\" now)" if raw["first_scan"] == "null" else ""
         raise ConfigError("HOPPER_FIRST_SCAN must be \"now\" (what's there counts as seen) "
-                          f"or \"null\" (what's there is new), not {raw['first_scan']!r}")
+                          f"or \"all\" (what's there is new), not {raw['first_scan']!r}{hint}")
     if raw.get("staging", "reflink-or-copy") not in STAGING_MODES:
         raise ConfigError(f"HOPPER_STAGING must be one of {', '.join(STAGING_MODES)}, "
                           f"not {raw['staging']!r}")
@@ -272,6 +283,8 @@ def split_commands(raw: str, var: str = "scripts") -> List[List[str]]:
 
 
 def _check_script_name(name: str, var: str) -> None:
+    if name == ".":                     # HOPPER_PROCESS: the module mounted at /process
+        return
     if not name or "/" in name or name.startswith("."):
         raise ConfigError(f"{var}: script name {name!r} must be a plain file name, "
                           "found in /process (or /postprocess) or hopper's own library")

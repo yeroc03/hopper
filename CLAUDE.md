@@ -2,8 +2,9 @@
 
 Notes for an AI agent picking up this repository. Read this first, then
 `docs/design.md` for the reasoning, `docs/scripts.md` for the module and
-postprocess contracts, `docs/parameters.md` for every setting, and
-`docs/edge-cases.md` for what's been decided and what's open.
+postprocess contracts, `docs/builtins.md` for what ships (move/copy/rename,
+none, delete, cleanup ...), `docs/parameters.md` for every setting and
+mount, and `docs/edge-cases.md` for what's been decided and what's open.
 
 ## What hopper is
 
@@ -17,6 +18,14 @@ Hoppers combine through folders (one's output is another's input); a
 compose stack of related hoppers is a group. General purpose; the owner's
 media modules (FileBot, beets, ebook-tools, ffmpeg) are in
 `examples/modules`.
+
+The process contract is one line: hopper runs the module's `process.sh`
+(any `process.*`) as `process.sh INPUT OUTPUT [arguments]`. The first word
+of `HOPPER_PROCESS` names what runs: `.` the module at `/process` (the
+default when unset), `copy`/`move`/`rename` the library's `move.py`,
+`none` nothing; the rest are arguments. Everything else a module does (one
+file at a time, tool containers, running by hand) is the module's own
+business, through the adapter `_hopper.sh` copied from `template/`.
 
 0.2 made it one folder per container (0.1 ran several pipelines from a
 TOML file); the design session's record is the Claude Doc "hopper: proposed
@@ -38,7 +47,7 @@ code at `/volume1/docker/hopper/repo`, modules at
 2. The output folder is never overwritten. A taken name is a duplicate (same
    bytes) or a clash (goes to unprocessed); nothing is ever replaced.
 3. Nothing is lost that wasn't asked to be. Every input ends up processed,
-   duplicate, unprocessed (raw), consumed (the entry deleted it on purpose),
+   duplicate, unprocessed (raw), consumed (the module deleted it on purpose),
    trashed (`cleanup` or a postprocess script deleted the leftover) or,
    only when there's no copy anywhere, lost (always a bug). `delete` alone
    or `cleanup` alone loses nothing; `delete` with `cleanup` is the one
@@ -72,7 +81,8 @@ hopper/
   model.py      row dataclasses and state words
   db.py         every SQL statement; one object per table; migrations
   schema.sql    the schema, commented for SQL beginners
-  scripts.py    the module's entry (dir/ or file/), the library, steps, #!, checksum
+  scripts.py    what runs: the module's process.*, the library's, none; steps, #!, checksum
+  globs.py      the one glob rule (pathlib's), for delete, cleanup and move
   inventory.py  input folder vs database: arrivals, quiet, temp files, batches
   stager.py     fills a job folder (and .control/, the module's copy); restage
   runner.py     a script as a child process: poll, timeout, stop its group
@@ -90,14 +100,26 @@ hopper/
   checks.py     hopper check
   cli.py        the hopper command
 scripts/        the library, in the image at /usr/share/hopper/scripts:
-                dir/ (copy, flatten, by-date, archive, null, each.py),
-                file/ (prefix, suffix), postprocess/ (gotify, jellyfin, webhook, null)
+                process/ (move.py, with copy and rename as links to it: files
+                by template and rules, with its own copy of globs.match,
+                tested equal), postprocess/ (gotify, jellyfin, webhook)
+template/       a module that works as it is (places everything): process.sh,
+                test.sh, and the adapter _hopper.sh (hopper's variables, or
+                test.sh's stand-ins by hand; in_job; each_file) with _each.py
+                (runs a script once per file). Every module carries identical
+                copies of _hopper.sh (and _each.py if it uses it), tested.
+                Not in the image.
 examples/modules  the owner's modules, each a folder that could be a repo:
                 hopper-filebot, hopper-beets, hopper-wrtag, hopper-ebooks,
-                hopper-ffmpeg (not in the image: mounted at /process)
+                hopper-ffmpeg (each_file over ffmpeg.sh), hopper-archive (the
+                smallest tool container) (not in the image: mounted at
+                /process), each with process.sh, README.md and test.sh
                 (tool images are other projects': ebook-tools' is the owner's
                 fork, github.com/yeroc03/ebook-tools, published to ghcr.io)
-tools/          hopper.bash (host-side helper)
+tools/          hopper.bash (host-side helper); module-repo (a module's own
+                repository from examples/modules, with LICENSE added and the
+                adapter refreshed from template/: examples/modules is the
+                source)
 tests/          unittest; tests/bin has stand-ins for docker, FileBot, wrtag,
                 beets, ffmpeg; tests/fixtures/schema_v1.sql for the upgrade test
 ```
@@ -105,14 +127,16 @@ tests/          unittest; tests/bin has stand-ins for docker, FileBot, wrtag,
 ## Working on it
 
 ```
-cd tests && python3 -m unittest              # ~150 tests, about ten seconds
+cd tests && python3 -m unittest              # ~170 tests, about fifteen seconds
 TEST_ROOT=/mnt/btr python3 -m unittest # on btrfs: real reflinks
-python3 -m pyflakes hopper tests scripts/dir/each.py
-shellcheck -x scripts/*/*.sh examples/modules/*/*/*.sh tools/hopper.bash tests/bin/docker
+python3 -m pyflakes hopper tests scripts/process/move.py template/_each.py examples/modules/hopper-beets/_beets_report.py
+shellcheck -x scripts/postprocess/*.sh template/*.sh examples/modules/*/*.sh examples/modules/*/*/*.sh tools/* tests/bin/docker
 ```
 
-- `tests/helpers.py` `Env` builds a share, a module (`env.module`, with
-  `dir/` or `file/` made by `env.script("process"|"file"|"postprocess", ...)`),
+- `tests/helpers.py` `Env` builds a share, a module (`env.module`;
+  `env.script("process", "x.sh", body)` writes its `process.sh`,
+  `env.script("file", "x.sh", body)` a per-file script plus a `process.sh`
+  calling `each_file` and the template's adapter, `"postprocess"` a step),
   a postprocess folder and data in a temp folder, and drives the real
   `Manager` with a fake clock: `drop`, `settle`, `process`, `finish`,
   `run_until`, `tick`, `advance`. Scripts are real processes; `run_until`
@@ -134,6 +158,21 @@ shellcheck -x scripts/*/*.sh examples/modules/*/*/*.sh tools/hopper.bash tests/b
 - New request actions: `inbox.ACTIONS`, a handler in `controls.py`, a CLI
   command, `docs/interface.md`.
 - `view` results only ever gain keys: the web UI depends on them.
+- Modules must run by hand as well as under hopper: take paths from the two
+  arguments (`in_job`), hopper's variables through `_hopper.sh` (which
+  sources the module's `test.sh` when `HOPPER_ENABLED` isn't 1), helpers
+  from the script's own folder. Every module has `process.sh` and
+  `test.sh`, and its `_hopper.sh` (and `_each.py`) are the template's
+  (`test_every_module_has_process_sh_test_sh_and_the_template_s_adapter`).
+  `tools/module-repo` refreshes them in a module's own repository.
+- `HOPPER_PROCESS`'s first word: `scripts.is_module_name` (`.`, `process`,
+  `process.<ext>`), else the library, else an error with a hint (old
+  `filebot ...` settings are told to write `.`).
+- One glob rule: `hopper/globs.py` and `move.py`'s copy must agree, and
+  with `PurePath.full_match` on 3.13 (`tests/test_globs.py`). The image is
+  3.12, so neither may use `full_match` itself.
+- `none` is `Config.process == ()` and `scripts.NOTHING` (a Script with no
+  path): no module, no snapshot, exit 0, every file set aside.
 
 ## Things learned the hard way
 
@@ -224,7 +263,19 @@ shellcheck -x scripts/*/*.sh examples/modules/*/*/*.sh tools/hopper.bash tests/b
   Syncthing refusal), `retry` putting leftovers back, glob filters on
   `copy`/`flatten`/`by-date` naming what to place, `*` in
   `HOPPER_POSTPROCESS`, the beets module layering your `_beets.yaml` (the
-  owner's, shipped) between its defaults and hopper's needs. Before that:
+  owner's, shipped) between its defaults and hopper's needs. Then: one
+  `move` script (also `copy`, `rename`) with pathlib fields, strftime
+  formats and first-match rules replacing copy/flatten/by-date/prefix/
+  suffix; `none` built in (process and postprocess, `null` a synonym);
+  `HOPPER_FIRST_SCAN` and `reset` take `now`/`all`; path-aware globs
+  (`hopper/globs.py`); `HOPPER_ENABLED` and `HOPPER_LIBRARY_DIR` for
+  scripts; modules tested by hand through `test.sh` (hopper-try removed);
+  `docs/builtins.md`. Then one process contract: a module is one
+  `process.sh` at its top (`dir/`, `file/`, entries and the library's
+  `each` gone); `HOPPER_PROCESS` starts with `.` for it (the default);
+  `template/` with the adapter `_hopper.sh` (`each_file`, `in_job`,
+  `test.sh` by hand); `archive` became the module `hopper-archive`; the
+  job's copy of the module is `.control/module`. Before that:
   one folder per hopper; settings from the
   environment alone (`HOPPER_INPUT` ...); starting as root with PUID/PGID
   (`hopper/user.py`, no entrypoint script); modules at `/process` with

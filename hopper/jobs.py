@@ -6,8 +6,8 @@ A job folder looks like this while its script runs::
         input/        copies of the job's files, laid out as in the input folder
         output/       empty at first: the script moves what it finished here
         tmp/          the script's scratch space (its TMPDIR); thrown away with the job
-        .control/     hopper's: a copy of the module folder the entry came from,
-                      as .control/dir/ or .control/file/
+        .control/     hopper's: .control/module/, a copy of the module (or of the
+                      library's process/ folder) the script came from
         .progress     the script's, if it likes: its last line shows as progress
         .reasons      the script's, if it likes: why it left a file (path, a tab, why)
 
@@ -68,17 +68,10 @@ class Folder:
     def control(self) -> Path:
         return self.root / CONTROL
 
-    def module(self, contract: str) -> Path:
-        """The job's own copy of the module folder its entry came from: .control/dir or
-        .control/file, so the copy also says which contract the entry follows."""
-        return self.control / contract
-
-    def copied_module(self) -> Optional[Tuple[str, Path]]:
-        """(contract, folder) of the module copy this job holds, if any."""
-        for contract in ("dir", "file"):
-            if (self.control / contract).is_dir():
-                return contract, self.control / contract
-        return None
+    @property
+    def module(self) -> Path:
+        """The job's own copy of the module its script came from."""
+        return self.control / "module"
 
     @property
     def reasons(self) -> Path:
@@ -124,6 +117,12 @@ class Folder:
             if tab and path.strip() and why.strip():
                 found[unescape(path.strip())] = unescape(why.strip())[:300]
         return found
+
+
+def escape(text: str) -> str:
+    """A name fit for one tab-separated field: backslash, tab and newline written as \\\\, \\t, \\n
+    (CHANGES files, dry-run reports, .reasons)."""
+    return text.replace("\\", "\\\\").replace("\t", "\\t").replace("\n", "\\n")
 
 
 def unescape(text: str) -> str:
@@ -363,11 +362,11 @@ def take(src: Path, how: str, dst: Path, staging: str) -> bool:
     return False
 
 
-def snapshot(module: Path, contract: str, folder: Folder) -> Path:
-    """The job's own copy of the module folder its entry came from (helpers included):
-    a `git pull` or an edit mid-job changes nothing for a job already running."""
+def snapshot(module: Path, folder: Folder) -> Path:
+    """The job's own copy of the module its script came from (helpers included): a
+    `git pull` or an edit mid-job changes nothing for a job already running."""
     folder.control.mkdir(parents=True, exist_ok=True)
-    dst = folder.module(contract)
+    dst = folder.module
     if dst.exists():
         shutil.rmtree(dst)
     shutil.copytree(module, dst, symlinks=True, ignore=shutil.ignore_patterns(".git"))

@@ -41,7 +41,8 @@ from . import fsops
 from .config import Config
 from .db import Database
 from .model import Job, Outcome
-from .publisher import count_outcomes, escape, write_why
+from .jobs import escape
+from .publisher import count_outcomes, write_why
 
 NOTHING = "-"          # an empty field, written so `read` doesn't merge it away
 EXTRA_STATUS = {Outcome.PROCESSED: "extra", Outcome.DUPLICATE: "extra-duplicate",

@@ -21,7 +21,7 @@ can do, the other can.
 data/
   hopper.db                    SQLite, rollback journal (no WAL), so it opens read-only
   heartbeat                    {"at": 1795429563.0, "pid": 7, "version": "0.2.0", "name": "movies", "id": "3f9c0a1e"}
-  logs/movies-0017.log         everything the job's entry and steps printed
+  logs/movies-0017.log         everything the job's module and steps printed
   changes/movies-0017.tsv      the job's CHANGES file
   dry-runs/movies-dry-0003.tsv a dry run's report
   requests/                    requests waiting; requests/answers/<id>.json answers (kept a day)
@@ -88,8 +88,8 @@ A job summary: `{name, id, kind, number, state, finished, ok, attempt,
 created_at, started_at, finished_at, exit_code, reason, progress,
 process_script, process_args, counts, source, limit, report}`. `counts` is
 like `{"processed": 3, "unprocessed": 1, "extra processed": 1}`. `ok` is
-None until the job finishes. `progress` is the last line the entry (or
-`each`) wrote to `.progress`.
+None until the job finishes. `progress` is the last line the module (or
+its `each_file`) wrote to `.progress`.
 
 `status` gives `process` and `postprocess` as set (`["filebot",
 "TheMovieDB", "{ny} {vf}"]`), or None when they're left to the defaults;
@@ -102,7 +102,7 @@ it starts with the job's name); `location` is the absolute path on the NAS.
 `removed` is when `delete` removed the original, or None.
 
 **Words a UI will show.** Status: `idle`, `settling` (files waiting for a
-quiet folder), `running`, `paused`, `no script` (no process entry to run),
+quiet folder), `running`, `paused`, `no script` (no process script to run),
 `locked`, `unavailable`, `error`. Job states: `queued` (dry runs),
 `staging`, `running`, `publishing`, `reporting` (dry runs), `post`, `done`,
 `failed`. File outcomes: `processed`, `duplicate`, `unprocessed`,
@@ -122,9 +122,9 @@ answer = inbox.wait(Path("/hoppers/movies/data/requests"), rid, seconds=10)
 | `pause`, `resume` | | stop starting jobs, or start again (a running one finishes) |
 | `stop` | `job`? | stop the running job (it fails, inputs go raw to unprocessed), or cancel a queued dry run |
 | `retry` | `job` | that job's leftovers go through again: queued from their originals if those are still in the input folder (the copies in unprocessed are removed), else put back where they arrived; never over a file that has since taken the name. The answer's `queued`, `put_back` and `stuck` list them |
-| `reset` | `mode` (`now`/`null`) | `now`: everything in the input folder counts as seen; `null`: everything there is new |
+| `reset` | `mode` (`now`/`all`) | `now`: everything in the input folder counts as seen; `all`: everything there is new |
 | `post` | `job` | run the job's postprocess steps again |
-| `dry_run` | `source`?, `process`?, `limit`? | queue a dry run; `process` is an entry and its arguments, as in a shell (`"suffix _%Y%m%d"`); the answer's `job` is its name (`movies-dry-0003`) |
+| `dry_run` | `source`?, `process`?, `limit`? | queue a dry run; `process` is what runs and its arguments, as in `HOPPER_PROCESS` (`". TheTVDB {n}"`, `"rename {parent}/{date} {name}"`); the answer's `job` is its name (`movies-dry-0003`) |
 
 `by` is a free word saying who asked (`cli`, `web`); it lands in the
 history. A request the manager can't carry out is answered `ok: false` with

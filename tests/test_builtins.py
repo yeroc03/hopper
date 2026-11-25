@@ -4,7 +4,6 @@ import unittest
 
 from helpers import Env
 
-from hopper import builtins
 from hopper.model import FileState, Outcome
 
 MOVE_ALL = 'cd "$1" && find . -type f -print0 | while IFS= read -r -d "" f; do ' \
@@ -42,13 +41,20 @@ class DeleteTests(unittest.TestCase):
         self.assertEqual(env.db.files.count(FileState.WAITING), 0)
 
     def test_globs_name_what_it_removes(self):
-        env = Env(self, process="null", postprocess="delete *.MKV Extras/*")
+        env = Env(self, process="null", postprocess="delete *.MKV /Extras/*")   # null is none
         env.start()
         env.tick()
         for name in ("Rel/a.mkv", "Rel/a.nfo", "Extras/x.jpg", "Rel/Extras/y.jpg"):
             env.drop(name, name)
         env.process()
         self.assertEqual(sorted(env.files(env.watch)), ["Rel/Extras/y.jpg", "Rel/a.nfo"])
+        env = Env(self, process="none", postprocess="delete Extras/*")      # at any depth
+        env.start()
+        env.tick()
+        for name in ("Extras/x.jpg", "Rel/Extras/y.jpg", "Rel/a.nfo"):
+            env.drop(name, name)
+        env.process()
+        self.assertEqual(sorted(env.files(env.watch)), ["Rel/a.nfo"])
 
     def test_a_file_changed_since_the_job_took_it_stays(self):
         env = Env(self)
@@ -127,15 +133,10 @@ class CleanupTests(unittest.TestCase):
         self.assertEqual(env.files(env.processed), {"a.mkv": "a"})
         self.assertEqual(env.files(env.watch), {"a.mkv": "a"})
 
-    def test_matching(self):
-        self.assertEqual(builtins.matching("Rel/x.NFO", ["*.nfo"]), "*.nfo")
-        self.assertEqual(builtins.matching("Rel/Sample/x.mkv", ["*sample/*"]), "*sample/*")
-        self.assertIsNone(builtins.matching("Rel/Sample/x.mkv", ["sample"]))
-        self.assertIsNone(builtins.matching("Rel/sample.txt/x", ["*.txt"]))   # names, not folders
-
 
 class FileModuleTests(unittest.TestCase):
-    """A file/ entry: hopper runs it once per file, through the library's each."""
+    """A module that works a file at a time: its process.sh hands each file to a script
+    through the template's each_file."""
 
     def test_each_runs_the_entry_once_per_file(self):
         env = Env(self)
@@ -157,10 +158,10 @@ tr a-z A-Z < "$1" > "$2/$(basename "$1").up"
         self.assertEqual(out["Rel/b.bad"][0], Outcome.UNPROCESSED)
         self.assertEqual(out["c.skip"][0], Outcome.UNPROCESSED)
         why = (env.unprocessed / job.name / "why.txt").read_text()
-        self.assertIn("upper.sh: upper.sh exited with 3: can't read b.bad", why)
+        self.assertIn("process.sh: upper.sh exited with 3: can't read b.bad", why)
         self.assertIn("upper.sh made nothing from it: not mine", why)
-        self.assertEqual(env.db.jobs.get(job.id).process_script, "upper.sh")
-        self.assertIn("each: 1 of 3 files done with upper.sh", env.log(job))
+        self.assertEqual(env.db.jobs.get(job.id).process_script, "process.sh")
+        self.assertIn("each_file: 1 of 3 files done with upper.sh", env.log(job))
 
     def test_an_entry_that_renames_its_file_places_it(self):
         env = Env(self)
@@ -185,7 +186,7 @@ tr a-z A-Z < "$1" > "$2/$(basename "$1").up"
         self.assertIn("already taken in output/", (env.unprocessed / job.name / "why.txt").read_text())
 
     def test_arguments_and_a_job_wide_time(self):
-        env = Env(self, process='stamp.sh "%Y %%"')
+        env = Env(self, process='. "%Y %%"')
         env.script("file", "stamp.sh", 'echo "$3|$EACH_STARTED" > "$2/$(basename "$1")"')
         env.start()
         env.tick()
@@ -207,7 +208,7 @@ tr a-z A-Z < "$1" > "$2/$(basename "$1").up"
         env.finish()
         self.assertEqual(env.files(env.processed), {"a": "first\n"})
         job = env.db.jobs.recent()[0]
-        snapshot = env.scratch / job.name / ".control" / "file"
+        snapshot = env.scratch / job.name / ".control" / "module"
         self.assertFalse(snapshot.exists())                      # tidied with the job
 
     def test_after_a_crash_the_job_runs_again_from_its_copy(self):
@@ -226,12 +227,11 @@ tr a-z A-Z < "$1" > "$2/$(basename "$1").up"
         env.manager.db.close()
         os.close(env.manager.lock_fd)
         env.manager = None
-        # The module changes meanwhile, even to the other contract.
+        # The module changes meanwhile: the job keeps its own copy.
         entry.unlink()
-        entry.parent.rmdir()
-        env.script("process", "other.sh", "exit 1")
+        env.script("process", "process.sh", "exit 1")
         job_dir = next(env.scratch.glob("movies-*"))
-        copy = job_dir / ".control" / "file" / "slow.sh"
+        copy = job_dir / ".control" / "module" / "slow.sh"
         copy.write_text('#!/bin/bash\necho again > "$2/$(basename "$1")"\n')   # quick, this time
         env.start()
         env.finish()
@@ -241,7 +241,7 @@ tr a-z A-Z < "$1" > "$2/$(basename "$1").up"
 
 
 class ReasonsTests(unittest.TestCase):
-    def test_a_dir_entry_says_why_it_left_files(self):
+    def test_a_module_says_why_it_left_files(self):
         env = Env(self)
         env.script("process", "picky.sh", r'''
 cd "$1"
@@ -256,7 +256,7 @@ done
         job = env.process()
         out = {f.path: (f.outcome, f.reason) for f in env.db.job_files.for_job(job.id)}
         self.assertEqual(out["keep.txt"][0], Outcome.PROCESSED)
-        self.assertEqual(out["other.txt"], (Outcome.UNPROCESSED, "picky.sh: not a keeper"))
+        self.assertEqual(out["other.txt"], (Outcome.UNPROCESSED, "process.sh: not a keeper"))
 
 
 if __name__ == "__main__":

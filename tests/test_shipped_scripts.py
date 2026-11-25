@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 import threading
+import time
 import unittest
 from pathlib import Path
 
@@ -49,13 +50,10 @@ class ShippedScriptTests(unittest.TestCase):
         self.processed.mkdir()
 
     def run_script(self, kind, name, args, **env):
-        """A library script, run as hopper runs it: a file/ entry through each."""
+        """A library script, run as hopper runs it."""
         if kind == "process":
-            script = scripts.find_process((name,), Path("/nonexistent"), LIBRARY)
-            argv = scripts.argv(script.path, args)
-            if script.contract == scripts.FILE:
-                argv = scripts.argv(scripts.each_script(LIBRARY), [*args[:2], str(script.path),
-                                                                   *args[2:]])
+            argv = scripts.argv(scripts.find_process((name,), Path("/nonexistent"), LIBRARY).path,
+                                args)
         else:
             argv = scripts.argv(scripts.find_postprocess(name, Path("/nonexistent"), LIBRARY).path,
                                 args)
@@ -143,56 +141,23 @@ class ShippedScriptTests(unittest.TestCase):
         listing = lambda d: sorted(p.relative_to(d).as_posix() for p in d.rglob("*") if p.is_file())
         return listing(inp), listing(out)
 
-    def test_flatten(self):
-        t = 1_700_000_000
-        left, out = self.process("flatten", {"A/CD1/01.flac": ("a", t), "A/CD2/01.flac": ("b", t),
-                                             "A/CD2/02.flac": ("c", t)})
-        self.assertEqual(out, ["01.flac", "02.flac"])
-        self.assertEqual(left, ["A/CD2/01.flac"])
+    def reasons(self):
+        path = self.root / "job" / ".reasons"
+        return path.read_text() if path.exists() else ""
 
-    def test_by_date(self):
-        march = 1_709_294_400      # 2024-03-01 12:00 UTC
-        left, out = self.process("by-date", {"scan.pdf": ("a", march), "x/scan.pdf": ("b", march)},
-                                 TZ="UTC")
-        self.assertEqual(out, ["2024/03/scan.pdf"])
-        self.assertEqual(left, ["x/scan.pdf"])
+    def again(self):
         fsops.remove_tree(self.root / "job")
-        _left, out = self.process("by-date", {"scan.pdf": ("a", march)}, "%Y/%Y-%m-%d", TZ="UTC")
-        self.assertEqual(out, ["2024/2024-03-01/scan.pdf"])
 
-    def test_suffix_and_prefix(self):
-        t = 1_700_000_000
-        files = {"A/photo.jpg": ("p", t), "archive.tar.gz": ("a", t), ".hidden": ("h", t),
-                 "README": ("r", t)}
-        _left, out = self.process("suffix", files, " (copy)")
-        self.assertEqual(out, [".hidden (copy)", "A/photo (copy).jpg", "README (copy)",
-                               "archive.tar (copy).gz"])
-        fsops.remove_tree(self.root / "job")
-        _left, out = self.process("prefix", files, "Scan - ")
-        self.assertEqual(out, ["A/Scan - photo.jpg", "Scan - .hidden", "Scan - README",
-                               "Scan - archive.tar.gz"])
+    def test_copy_move_and_rename_are_one_script(self):
+        for name in ("copy", "rename"):
+            link = LIBRARY / "process" / name
+            self.assertTrue(link.is_symlink())
+            self.assertEqual(os.readlink(link), "move.py")
 
-    def test_suffix_dates(self):
-        year = subprocess.run(["date", "+%Y"], capture_output=True, text=True).stdout.strip()
-        _left, out = self.process("suffix", {"a.txt": ("a", 1_700_000_000)}, "_%Y_100%%")
-        self.assertEqual(out, [f"a_{year}_100%.txt"])
-        fsops.remove_tree(self.root / "job")
-        _left, out = self.process("suffix", {"a.txt": ("a", 1_700_000_000)})     # the default
-        self.assertRegex(out[0], r"^a_\d{8}-\d{6}\.txt$")
-
-    def test_file_dates(self):
-        july = 1_720_094_400       # 2024-07-04 12:00 UTC
-        files = {"holiday.jpg": ("h", july), "b/scan.pdf": ("s", july)}
-        _left, out = self.process("prefix", files, "--file-date", "%Y-%m-%d ", TZ="UTC")
-        self.assertEqual(out, ["2024-07-04 holiday.jpg", "b/2024-07-04 scan.pdf"])
-        fsops.remove_tree(self.root / "job")
-        _left, out = self.process("suffix", files, "--file-date", "_%Y%m%d", TZ="UTC")
-        self.assertEqual(out, ["b/scan_20240704.pdf", "holiday_20240704.jpg"])
-
-    def test_a_job_gets_one_time(self):
-        files = {f"{n}.txt": ("x", 1_700_000_000) for n in range(5)}
-        _left, out = self.process("prefix", files, "%H%M%S%N_")
-        self.assertEqual(len({name.split("_")[0] for name in out}), 1)
+    def test_copy_places_everything_as_it_arrived(self):
+        files = {"A/b c/d.txt": ("d", 1_700_000_000), "e.txt": ("e", 1_700_000_000)}
+        self.assertEqual(self.process("copy", files), ([], ["A/b c/d.txt", "e.txt"]))
+        self.assertIn("copy: 2 moved, 0 left", self.last.stdout)
 
     def test_globs_name_what_to_place(self):
         t = 1_709_294_400          # 2024-03-01 12:00 UTC
@@ -201,26 +166,97 @@ class ShippedScriptTests(unittest.TestCase):
         left, out = self.process("copy", files, "*.mkv", "*.srt")
         self.assertEqual(out, ["Rel/Sample/s.mkv", "Rel/a.MKV", "Rel/a.srt"])   # case ignored
         self.assertEqual(left, ["Rel/a.nfo"])
-        reasons = (self.root / "job" / ".reasons").read_text()
-        self.assertEqual(reasons, "Rel/a.nfo\tnot one of: *.mkv *.srt\n")
-        fsops.remove_tree(self.root / "job")
-        left, out = self.process("copy", files, "*.mkv", "!*/Sample/*")      # no ! in plain globs
-        self.assertEqual(out, ["Rel/Sample/s.mkv", "Rel/a.MKV"])
-        fsops.remove_tree(self.root / "job")
-        left, out = self.process("flatten", files, "Rel/*.srt")              # a / matches the path
-        self.assertEqual(out, ["a.srt"])
-        fsops.remove_tree(self.root / "job")
-        left, out = self.process("by-date", files, "*.mkv", TZ="UTC")       # the default format
-        self.assertEqual(out, ["2024/03/a.MKV", "2024/03/s.mkv"])
-        fsops.remove_tree(self.root / "job")
-        left, out = self.process("by-date", files, "%Y", "*.srt", TZ="UTC")
-        self.assertEqual(out, ["2024/a.srt"])
+        self.assertEqual(self.reasons(), "Rel/a.nfo\tnot named by copy's globs (*.mkv *.srt)\n")
+        self.again()
+        left, out = self.process("copy", files, "Rel/*.srt", "Sample/**")      # folders, any depth
+        self.assertEqual(out, ["Rel/Sample/s.mkv", "Rel/a.srt"])
+        self.again()
+        left, out = self.process("copy", files, "/a.srt", "/Rel/*.nfo")        # / is the top
+        self.assertEqual(out, ["Rel/a.nfo"])
 
-    def test_copy_and_null(self):
-        files = {"A/b c/d.txt": ("d", 1_700_000_000)}
-        self.assertEqual(self.process("copy", files), ([], ["A/b c/d.txt"]))
-        fsops.remove_tree(self.root / "job")
-        self.assertEqual(self.process("null", files), (["A/b c/d.txt"], []))
+    def test_names_without_folders(self):
+        t = 1_700_000_000
+        left, out = self.process("move", {"A/CD1/01.flac": ("a", t), "A/CD2/01.flac": ("b", t),
+                                           "A/CD2/02.flac": ("c", t)}, "{name}")
+        self.assertEqual(out, ["01.flac", "02.flac"])
+        self.assertEqual(left, ["A/CD2/01.flac"])                  # the first one wins the name
+        self.assertIn("01.flac is taken by A/CD1/01.flac", self.reasons())
+
+    def test_dates(self):
+        march = 1_709_294_400      # 2024-03-01 12:00 UTC
+        files = {"scan.pdf": ("a", march), "x/scan.pdf": ("b", march)}
+        left, out = self.process("move", files, "{mtime:%Y/%m}/{name}", TZ="UTC")
+        self.assertEqual(out, ["2024/03/scan.pdf"])
+        self.assertEqual(left, ["x/scan.pdf"])
+        self.again()
+        year = time.strftime("%Y")
+        _left, out = self.process("rename", {"a.txt": ("a", march)}, "{parent}/{date:%Y} {name}")
+        self.assertEqual(out, [f"{year} a.txt"])
+        self.again()
+        _left, out = self.process("rename", {"a.txt": ("a", march)}, "{mtime} {stem}{suffix}",
+                                  TZ="UTC")
+        self.assertEqual(out, ["2024-03-01 a.txt"])                # alone: %Y-%m-%d
+
+    def test_a_job_gets_one_time(self):
+        files = {f"{n}.txt": ("x", 1_700_000_000) for n in range(5)}
+        _left, out = self.process("rename", files, "{date:%H%M%S%f}_{name}")
+        self.assertEqual(len({name.split("_")[0] for name in out}), 1)
+
+    def test_the_parts_of_a_name_are_pathlibs(self):
+        t = 1_720_094_400          # 2024-07-04 12:00 UTC
+        files = {"A/photo.jpg": ("p", t), "archive.tar.gz": ("a", t), ".hidden": ("h", t),
+                 "README": ("r", t)}
+        _left, out = self.process("rename", files, "{parent}/{stem} (copy){suffix}")
+        self.assertEqual(out, [".hidden (copy)", "A/photo (copy).jpg", "README (copy)",
+                               "archive.tar (copy).gz"])
+        self.again()
+        _left, out = self.process("rename", files, "{parent}/Scan - {name}")
+        self.assertEqual(out, ["A/Scan - photo.jpg", "Scan - .hidden", "Scan - README",
+                               "Scan - archive.tar.gz"])
+        self.again()
+        _left, out = self.process("rename", {"a 50%.txt": ("x", t)}, "{stem:.3} 100%{suffix}")
+        self.assertEqual(out, ["a 5 100%.txt"])                    # % outside braces is a %
+
+    def test_rules_route_files_and_the_first_match_wins(self):
+        t = 1_700_000_000
+        files = {"Vacation/IMG.JPG": ("p", t), "notes/todo.md": ("t", t), "readme.txt": ("r", t),
+                 "clip.mov": ("c", t), "x.jpg.txt": ("j", t)}
+        rules = ["pic/{parent}/{name}", "*.jpeg", "*.jpg", "text/{parent}/{name}", "*.txt", "*.md"]
+        left, out = self.process("move", files, *rules)
+        self.assertEqual(out, ["pic/Vacation/IMG.JPG", "text/notes/todo.md", "text/readme.txt",
+                               "text/x.jpg.txt"])
+        self.assertEqual(left, ["clip.mov"])
+        self.again()
+        left, out = self.process("move", files, "*.jpg", "other/{name}")      # then a catch-all
+        self.assertEqual(out, ["Vacation/IMG.JPG", "other/clip.mov", "other/readme.txt",
+                               "other/todo.md", "other/x.jpg.txt"])
+
+    def test_a_path_that_would_leave_the_output_stays(self):
+        _left, out = self.process("move", {"...x": ("a", 1_700_000_000)}, "{stem}/{name}")
+        self.assertEqual(out, [])
+        self.assertIn("gives it no path", self.reasons())
+
+    def test_bad_rules_move_nothing(self):
+        for rules in (["{nmae}"], ["{name"], ["x/{name}", "y/{name}", "*.jpg"], ["/x/{name}"],
+                      ["../{name}"], ["{stem:%Y}"], ["{{x}}"], ["{stem[0]}"]):
+            job = self.root / "job"
+            (job / "input").mkdir(parents=True)
+            (job / "input" / "a.txt").write_text("a")
+            result = self.run_script("process", "move", [str(job / "input"), str(job / "output"),
+                                                         *rules])
+            self.assertEqual(result.returncode, 2, rules)
+            self.assertTrue((job / "input" / "a.txt").exists(), rules)
+            self.again()
+
+    def test_check_says_what_the_rules_are(self):
+        move = LIBRARY / "process" / "move.py"
+        ok = subprocess.run([str(move), "--check", "pic/{name}", "*.jpg", "other/{name}"],
+                            capture_output=True, text=True)
+        self.assertEqual(ok.returncode, 0)
+        self.assertEqual(ok.stdout.strip(), "move: pic/{name} *.jpg; other/{name} (every file left)")
+        bad = subprocess.run([str(move), "--check", "{nmae}"], capture_output=True, text=True)
+        self.assertEqual(bad.returncode, 2)
+        self.assertIn("no field {nmae}", bad.stderr)
 
 
 if __name__ == "__main__":

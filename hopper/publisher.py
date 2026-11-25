@@ -44,6 +44,7 @@ from . import fsops, jobs
 from .config import Config
 from .db import Database
 from .model import FileState, Job, JobFile, Outcome, DryStatus
+from .scripts import NONE
 
 WHY = "why.txt"
 WHY_SPARE = "why.hopper.txt"     # if an input is itself called why.txt
@@ -81,10 +82,7 @@ class Publisher:
             if kind == jobs.PROCESSED:
                 self._place(job, jf, folder, where, compared)
             elif kind == jobs.LEFTOVER:
-                place = "" if where.startswith(jobs.INPUT + "/") else f" (as {where})"
-                why = reasons.get(jf.path)
-                self._unprocessed(job, jf, f"{script}: {why}" if why
-                                  else f"left in the job folder by {script}{place}")
+                self._unprocessed(job, jf, leftover_reason(job, jf.path, where, reasons))
             else:
                 self.db.job_files.decide(job.id, jf.path, Outcome.CONSUMED,
                                          reason=f"removed by {script}")
@@ -224,9 +222,8 @@ class Publisher:
                               jobs.UNCHANGED: DryStatus.UNCHANGED, jobs.CLASH: DryStatus.CLASH}[result]
                     note = why or ""
                 elif kind == jobs.LEFTOVER:
+                    note = leftover_reason(job, jf.path, where, reasons)
                     status, where = DryStatus.UNPROCESSED, jf.path
-                    why = reasons.get(jf.path)
-                    note = f"{script}: {why}" if why else f"left in the job folder by {script}"
                 else:
                     status, where, note = DryStatus.CONSUMED, "", f"removed by {script}"
             self.db.job_files.decide(job.id, jf.path, status, where or None, note or None)
@@ -248,13 +245,25 @@ class Publisher:
             out = csv.writer(fh, delimiter="\t", lineterminator="\n")
             out.writerow(["status", "from", "to", "note"])
             for row in rows:
-                out.writerow([escape(v) for v in row])
+                out.writerow([jobs.escape(v) for v in row])
         os.replace(tmp, path)
         with self.db.transaction():
             counts = dict(Counter(r[0] for r in rows))
             self.db.jobs.update(job.id, counts=counts, report=str(path), folder=None)
         folder.remove()
         return path
+
+
+def leftover_reason(job: Job, path: str, where: str, reasons: Dict[str, str]) -> str:
+    """Why an input is a leftover: what the script said in .reasons, else where it was left."""
+    script = job.process_script or "the process script"
+    if script == NONE:
+        return "not processed: HOPPER_PROCESS is none"
+    why = reasons.get(path)
+    if why:
+        return f"{script}: {why}"
+    place = "" if where.startswith(jobs.INPUT + "/") else f" (as {where})"
+    return f"left in the job folder by {script}{place}"
 
 
 def count_outcomes(db: Database, job_id: int) -> Dict[str, int]:
@@ -265,15 +274,14 @@ def count_outcomes(db: Database, job_id: int) -> Dict[str, int]:
     return dict(c)
 
 
-def escape(text: str) -> str:
-    """A name fit for one tab-separated field: backslash, tab and newline written as \\\\, \\t, \\n."""
-    return text.replace("\\", "\\\\").replace("\t", "\\t").replace("\n", "\\n")
-
-
 def why_lines(job: Job, files: List[Tuple[str, str]]) -> List[str]:
-    lines = [f"hopper {job.name}",
-             (f"{job.script_label} exited with {job.exit_code}" if job.exit_code is not None
-              else (job.reason or "the process script didn't run")),
+    if job.process_script == NONE:
+        ran = "HOPPER_PROCESS is none: nothing was processed"
+    elif job.exit_code is not None:
+        ran = f"{job.script_label} exited with {job.exit_code}"
+    else:
+        ran = job.reason or "the process script didn't run"
+    lines = [f"hopper {job.name}", ran,
              "", "Why each file is here:"]
     width = min(60, max((len(path) for path, _ in files), default=0))
     for path, reason in files:

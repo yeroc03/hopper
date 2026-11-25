@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from .db import Database
+from .jobs import unescape
 from .model import KIND_DRY, Event, FileState, Job, JobState, Outcome, job_ref
 
 STALE_SECONDS = 120
@@ -116,11 +117,16 @@ def status(h: Hopper, now: Optional[float] = None) -> Data:
         "waiting": h.db.files.count(FileState.WAITING),
         "reset": {"at": row.reset_at, "mode": row.reset_mode} if row.reset_at else None,
         "folders": {name: cfg.get(key) for name, key in FOLDERS.items()},
-        "process": cfg.get("process"),
-        "postprocess": cfg.get("postprocess"),
+        "process": _as_written(cfg.get("process")),
+        "postprocess": _as_written(cfg.get("postprocess")),
         "active_job": job_summary(active) if active else None,
         "last_job": job_summary(last) if last else None,
     }
+
+
+def _as_written(setting):
+    """A process or postprocess setting as it's written: none is ["none"], not []."""
+    return ["none"] if setting == [] else setting
 
 
 # -- jobs ---------------------------------------------------------------------------------------
@@ -225,7 +231,7 @@ def report(h: Hopper, name: str) -> Optional[Data]:
     if path.is_file():
         with open(path, newline="") as fh:
             for row in csv.DictReader(fh, delimiter="\t"):
-                rows.append({k: _unescape(v or "") for k, v in row.items()})
+                rows.append({k: unescape(v or "") for k, v in row.items()})
     return {**job_summary(j), "rows": rows}
 
 
@@ -239,16 +245,3 @@ def log(h: Hopper, name: str, tail: int = 200) -> Optional[Data]:
     except OSError:
         lines = []
     return {"name": j.name, "path": str(path), "lines": lines[-tail:] if tail else lines}
-
-
-def _unescape(text: str) -> str:
-    out, i = [], 0
-    while i < len(text):
-        c = text[i]
-        if c == "\\" and i + 1 < len(text):
-            out.append({"t": "\t", "n": "\n", "\\": "\\"}.get(text[i + 1], text[i:i + 2]))
-            i += 2
-        else:
-            out.append(c)
-            i += 1
-    return "".join(out)
