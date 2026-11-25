@@ -1,4 +1,4 @@
-"""Finding scripts: the module's dir/ or file/, then the library; postprocess steps."""
+"""Finding scripts: the module's process script, the library, none; postprocess steps."""
 import unittest
 from pathlib import Path
 
@@ -14,8 +14,7 @@ class ScriptTests(unittest.TestCase):
         self.module = self.root / "process"          # /process
         self.post = self.root / "postprocess"        # /postprocess
         self.library = self.root / "library"
-        for d in (self.module, self.post, self.library / "dir", self.library / "file",
-                  self.library / "postprocess"):
+        for d in (self.module, self.post, self.library / "process", self.library / "postprocess"):
             d.mkdir(parents=True)
 
     def make(self, folder: Path, rel: str, first_line: str = "#!/bin/bash") -> Path:
@@ -27,63 +26,48 @@ class ScriptTests(unittest.TestCase):
     def find(self, named=None):
         return scripts.find_process(named, self.module, self.library)
 
-    def test_the_folder_names_the_contract(self):
-        self.make(self.module, "dir/filebot.sh")
-        found = self.find()
-        self.assertEqual((found.name, found.contract, found.from_library), ("filebot.sh", "dir", False))
-        self.assertEqual(found.folder, self.module / "dir")
-        fsops.remove_tree(self.module / "dir")
-        self.make(self.module, "file/av1.sh")
-        self.assertEqual(self.find().contract, "file")
+    def test_the_module_is_its_process_script(self):
+        self.make(self.module, "process.sh")
+        self.make(self.module, "_hopper.sh")               # a helper: never run by hopper
+        self.make(self.module, "other.sh")                 # the module's own business
+        for named in (None, (".",), ("process",), ("process.sh",)):
+            found = self.find(named)
+            self.assertEqual((found.name, found.from_library, found.folder),
+                             ("process.sh", False, self.module), named)
+        found = self.find((".", "TheMovieDB", "{ny}"))
+        self.assertEqual((found.name, found.args), ("process.sh", ("TheMovieDB", "{ny}")))
+        with self.assertRaisesRegex(scripts.ScriptError, "is process.sh"):
+            self.find(("process.py",))                     # named, but it isn't that one
 
-    def test_a_module_is_one_or_the_other(self):
-        self.make(self.module, "dir/a.sh")
-        self.make(self.module, "file/b.sh")
-        with self.assertRaisesRegex(scripts.ScriptError, "both dir/ and file/"):
+    def test_any_language(self):
+        self.make(self.module, "process.py", "#!/usr/bin/env python3")
+        self.assertEqual(self.find().name, "process.py")
+        self.make(self.module, "process.sh")
+        with self.assertRaisesRegex(scripts.ScriptError, "2 process scripts"):
             self.find()
 
     def test_no_module(self):
-        with self.assertRaisesRegex(scripts.ScriptError, "no dir/ or file/"):
+        with self.assertRaisesRegex(scripts.ScriptError, "no process script"):
             self.find()
-        self.make(self.module, "loose.sh")                  # scripts must be in dir/ or file/
-        with self.assertRaisesRegex(scripts.ScriptError, "no dir/ or file/"):
+        self.make(self.module, "dir/filebot.sh")           # the 0.2 drafts' layout
+        with self.assertRaisesRegex(scripts.ScriptError, "one process.sh at its top"):
             self.find()
 
-    def test_the_only_entry_or_a_named_one(self):
-        self.make(self.module, "dir/filebot.sh")
-        self.make(self.module, "dir/_helper.sh")            # never picked by itself
-        self.make(self.module, "dir/README.md")             # not a script
-        self.assertEqual(self.find().name, "filebot.sh")
-        self.make(self.module, "dir/other.sh")
-        with self.assertRaisesRegex(scripts.ScriptError, "name one with HOPPER_PROCESS"):
-            self.find()
-        found = self.find(("filebot", "TheMovieDB", "{ny}"))
-        self.assertEqual((found.name, found.args), ("filebot.sh", ("TheMovieDB", "{ny}")))
+    def test_the_library_by_name_with_or_without_extension(self):
+        self.make(self.library, "process/move.py", "#!/usr/bin/env python3")
+        (self.library / "process" / "copy").symlink_to("move.py")
+        self.make(self.module, "process.sh")
+        found = self.find(("move", "{name}"))
+        self.assertEqual((found.name, found.from_library, found.args), ("move.py", True, ("{name}",)))
+        self.assertEqual(self.find(("copy",)).name, "copy")         # a link: the same script
+        self.assertEqual(self.find(("move.py",)).name, "move.py")
+        with self.assertRaisesRegex(scripts.ScriptError, "write . as the first word"):
+            self.find(("filebot", "TheMovieDB"))                     # the old way of naming
 
-    def test_yours_first_then_the_library_with_or_without_extension(self):
-        self.make(self.library, "file/prefix.sh")
-        self.make(self.library, "dir/flatten.sh")
-        found = self.find(("prefix", "%Y_"))
-        self.assertEqual((found.from_library, found.contract), (True, "file"))
-        self.assertEqual(self.find(("flatten",)).contract, "dir")
-        self.make(self.module, "dir/prefix.py")
-        found = self.find(("prefix",))
-        self.assertEqual((found.name, found.from_library, found.contract), ("prefix.py", False, "dir"))
-        self.assertEqual(self.find(("prefix.py",)).name, "prefix.py")
-
-    def test_two_matches_and_not_found(self):
-        self.make(self.module, "dir/movies.sh")
-        self.make(self.module, "dir/movies.py")
-        with self.assertRaisesRegex(scripts.ScriptError, "more than one"):
-            self.find(("movies",))
-        with self.assertRaisesRegex(scripts.ScriptError, "no process entry named 'x'"):
-            self.find(("x",))
-
-    def test_each_is_in_the_library(self):
-        with self.assertRaisesRegex(scripts.ScriptError, "no each"):
-            scripts.each_script(self.library)
-        self.make(self.library, "dir/each.py", "#!/usr/bin/env python3")
-        self.assertEqual(scripts.each_script(self.library).name, "each.py")
+    def test_none_runs_nothing(self):
+        for named in ((), ("none",), ("null",)):
+            self.assertTrue(self.find(named).is_none, named)
+        self.assertIsNone(scripts.checksum(self.find(()).folder))
 
     def test_postprocess_runs_like_run_parts(self):
         for name in ("90-gotify.sh", "10-notify.sh", "_manual.sh", ".hidden.sh", "old.sh~",
@@ -113,22 +97,22 @@ class ScriptTests(unittest.TestCase):
         self.assertIsInstance(found[4], scripts.Missing)
 
     def test_checksum_follows_the_whole_module(self):
-        a = self.make(self.module, "dir/a.sh")
-        first = scripts.checksum(self.module / "dir")
-        self.make(self.module, "dir/_helper.sh", "#!/bin/sh")
-        second = scripts.checksum(self.module / "dir")
+        a = self.make(self.module, "a.sh")
+        first = scripts.checksum(self.module)
+        self.make(self.module, "_helper.sh", "#!/bin/sh")
+        second = scripts.checksum(self.module)
         self.assertNotEqual(first, second)
-        (self.module / "dir" / ".git").mkdir()
-        (self.module / "dir" / ".git" / "HEAD").write_text("ref")
-        self.assertEqual(second, scripts.checksum(self.module / "dir"))   # git's own files don't count
+        (self.module / ".git").mkdir()
+        (self.module / ".git" / "HEAD").write_text("ref")
+        self.assertEqual(second, scripts.checksum(self.module))   # git's own files don't count
         a.write_text("changed")
-        self.assertNotEqual(second, scripts.checksum(self.module / "dir"))
+        self.assertNotEqual(second, scripts.checksum(self.module))
 
     def test_argv_reads_the_shebang(self):
-        py = self.make(self.module, "dir/a.py", "#!/usr/bin/env python3")
+        py = self.make(self.module, "a.py", "#!/usr/bin/env python3")
         self.assertEqual(scripts.argv(py, ["in", "out"]),
                          ["/usr/bin/env", "python3", str(py), "in", "out"])
-        bare = self.module / "dir" / "b"
+        bare = self.module / "b"
         bare.write_text("echo hi\n")
         self.assertEqual(scripts.argv(bare), ["/bin/bash", str(bare)])
 

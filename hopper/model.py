@@ -43,8 +43,6 @@ class Outcome:
     LOST = "lost"                  # had to be restored, but the original had left the input folder
     RETRIED = "retried"            # sent back to the queue by `hopper retry`; its leftover removed
 
-    FINAL = (PROCESSED, DUPLICATE, UNPROCESSED, TRASHED, CONSUMED, LOST, RETRIED)
-
 
 class DryStatus:
     """What a dry run would do with a file."""
@@ -137,7 +135,7 @@ class Job(Row):
 
     @property
     def command(self) -> Optional[List[str]]:
-        """The process script and its arguments, as named: ["suffix.sh", "_%Y%m%d"]."""
+        """The process script and its arguments, as named: ["copy", "*.mkv"]."""
         return [self.process_script, *self.args] if self.process_script else None
 
     @property

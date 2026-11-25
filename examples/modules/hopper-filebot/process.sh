@@ -1,9 +1,9 @@
 #!/bin/bash
-# filebot: FileBot names what it can match, in FileBot's own container.
+# hopper-filebot: FileBot names what it can match, in FileBot's own container.
 #
-#   HOPPER_PROCESS: 'filebot TheMovieDB "{ny} {vf}"'
+#   HOPPER_PROCESS: '. TheMovieDB "{ny} {vf}"'
 #       Some.Movie.2020.1080p.BluRay.x264/some.movie.mkv  ->  Some Movie (2020) 1080p.mkv
-#   HOPPER_PROCESS: 'filebot TheTVDB "{ny}/{n} - {s00e00} - {t}"'
+#   HOPPER_PROCESS: '. TheTVDB "{ny}/{n} - {s00e00} - {t}"'
 #       Bigshow.S01E01.1080p.WEB/bigshow.s01e01.mkv  ->  Bigshow (2020)/Bigshow - S01E01 - The Pilot.mkv
 #
 # One module serves every FileBot hopper: movies and tv differ only in the
@@ -24,12 +24,19 @@
 # FileBot keeps its state (cache, logs, the license) in filebot/ in the
 # hopper's workspace, so it lasts between jobs.
 #
-# hopper dir/ entry: $1 = input folder, $2 = output folder, then DATABASE FORMAT.
+# hopper's process.sh: $1 = input folder, $2 = output folder, then DATABASE FORMAT.
+# By hand: sudo ./process.sh /volume1/tmp/t/input /volume1/tmp/t/output TheMovieDB "{ny}"
+# (test.sh stands in for hopper).
 set -euo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)     # the module's folder: helpers live beside it
+# shellcheck source-path=SCRIPTDIR source=_hopper.sh
+source "$here/_hopper.sh" "$1" "$2"         # job, user, label, container, workspace, in_job
+input=$(in_job "$1")
+output=$(in_job "$2")
 db=${3:?filebot: give the database (TheMovieDB, TheTVDB ...) as the first argument}
 format=${4:?filebot: give the naming format as the second argument}
 image=${FILEBOT_IMAGE:-rednoah/filebot:latest}
-data=$HOPPER_WORKSPACE/filebot
+data=$workspace/filebot
 mkdir -p "$data"
 
 # The license: a path is used as it is; anything else is base64, written into
@@ -48,20 +55,21 @@ fi
 limits=()
 [[ -n ${FILEBOT_CPUS:-} ]] && limits+=(--cpus "$FILEBOT_CPUS")
 
-# The job folder is mounted once, so FileBot's move from input/ to output/ is
+# The job folder is mounted once, so FileBot's move from input to output is
 # a rename and each file keeps its inode: that's how hopper knows which output
-# came from which input. Never mount input/ and output/ separately.
+# came from which input. Never mount the two separately. (Run by hand, the
+# folder holding INPUT and OUTPUT side by side is the job folder: see _job.sh.)
 # The FileBot image switches to PUID:PGID itself, so no --user here.
 code=0
-docker run --rm --label "$HOPPER_LABEL" --name "$HOPPER_CONTAINER-filebot" "${limits[@]}" \
-    -e PUID="${HOPPER_USER%%:*}" -e PGID="${HOPPER_USER##*:}" \
+docker run --rm --label "$label" --name "$container-filebot" "${limits[@]}" \
+    -e PUID="${user%%:*}" -e PGID="${user##*:}" \
     -v "$data:/data" \
     -v "$license:/data/filebot/license.txt:ro" \
-    -v "$HOPPER_JOB_DIR:/scratch/job" \
+    -v "$job:/scratch/job" \
     "$image" \
-    -rename -r /scratch/job/input \
+    -rename -r "$input" \
     --db "$db" --action move --conflict skip \
-    --output /scratch/job/output --format "$format" \
+    --output "$output" --format "$format" \
     --log info \
     || code=$?
 

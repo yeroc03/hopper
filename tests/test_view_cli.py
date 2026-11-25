@@ -19,7 +19,7 @@ def run_cli(*argv):
 
 class ViewTests(unittest.TestCase):
     def setUp(self):
-        self.env = Env(self, process="null")
+        self.env = Env(self, process="none")
         self.env.start()
         self.env.tick()
         self.env.drop("Rel/a.mkv", "a")
@@ -35,7 +35,7 @@ class ViewTests(unittest.TestCase):
         self.assertEqual(data["status"], "idle")
         self.assertEqual(data["folders"]["input"], str(self.env.watch))
         self.assertEqual(data["folders"]["workspace"], str(self.env.scratch))
-        self.assertEqual(data["process"], ["null"])
+        self.assertEqual(data["process"], ["none"])
         self.assertEqual(data["last_job"]["name"], "movies-0001")
         self.assertEqual(data["last_job"]["counts"], {"unprocessed": 1})
         self.assertTrue(data["heartbeat"]["up"])
@@ -76,7 +76,7 @@ class ViewTests(unittest.TestCase):
         code, out, _ = run_cli("--data", data, "jobs")
         self.assertIn("movies-0001", out)
         code, out, _ = run_cli("--data", data, "log", "movies-0001")
-        self.assertIn("null.sh", out)
+        self.assertIn("none: nothing runs", out)
         code, out, _ = run_cli("--data", data, "history")
         self.assertIn("job started", out)
         self.assertEqual(run_cli("--data", data, "job", "nope")[0], 1)
@@ -91,7 +91,7 @@ class ViewTests(unittest.TestCase):
         self.assertTrue(self.env.db.state.get().paused)
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             run_cli("--data", data, "reset", "sometime")             # argparse refuses it
-        code, _, _ = run_cli("--data", data, "reset", "null", "--no-wait")
+        code, _, _ = run_cli("--data", data, "reset", "all", "--no-wait")
         self.assertEqual(code, 0)
         self.env.tick()
         answers = list((self.env.data / "requests" / "answers").glob("*.json"))
@@ -117,7 +117,7 @@ class MoreCliTests(unittest.TestCase):
         self.assertIn("process  Rel/a.mkv  Rel/a.mkv", out)
         code, out, _ = run_cli("--data", data, "report", "movies-dry-0001", "--json")
         self.assertEqual(json.loads(out)["rows"][0]["status"], "process")
-        code, out, _ = run_cli("--data", data, "dry-runs")
+        code, out, _ = run_cli("--data", data, "jobs", "--dry")
         self.assertIn("movies-dry-0001", out)
         saved = dict(os.environ)
         try:
@@ -127,10 +127,9 @@ class MoreCliTests(unittest.TestCase):
             os.environ.clear()
             os.environ.update(saved)
         got = json.loads(out)
-        self.assertEqual(got["process"]["name"], "copy.sh")
-        self.assertEqual(got["process"]["contract"], "dir")
-        self.assertIn("by-date.sh", got["library"]["dir"])
-        self.assertIn("prefix.sh", got["library"]["file"])
+        self.assertEqual(got["process"]["name"], "copy")
+        self.assertNotIn("contract", got["process"])
+        self.assertEqual(sorted(got["library"]["process"]), ["copy", "move.py", "rename"])
         self.assertNotIn("cleanup.sh", got["library"]["postprocess"])     # built in now
 
     def test_stopping_a_queued_dry_run_cancels_it(self):

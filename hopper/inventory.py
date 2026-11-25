@@ -14,8 +14,8 @@ while one is still growing, the folder isn't quiet. One that hasn't changed
 for ``stalled_minutes`` is a stalled download and stops counting.
 
 The very first scan records what's already there as handled, so a new hopper
-doesn't process an existing pile until you ask (``hopper reset null``),
-unless it's set up with ``HOPPER_FIRST_SCAN=null``: then everything already
+doesn't process an existing pile until you ask (``hopper reset all``),
+unless it's set up with ``HOPPER_FIRST_SCAN=all``: then everything already
 there is new.
 
 A scan that couldn't read part of the folder never concludes that files there
@@ -107,9 +107,9 @@ class Inventory:
                 self.db.state.set_seeded()
                 if cfg.first_scan == "now":
                     detail = (f"{len(files)} files already here recorded as seen; "
-                              "`hopper reset null` would process them")
+                              "`hopper reset all` would process them")
                 else:
-                    detail = f"{len(files)} files already here are new (HOPPER_FIRST_SCAN=null)"
+                    detail = f"{len(files)} files already here are new (HOPPER_FIRST_SCAN=all)"
                 self.db.history.add("first scan", detail=detail)
 
         # Temp files: growing ones hold the folder; stalled ones stop counting.

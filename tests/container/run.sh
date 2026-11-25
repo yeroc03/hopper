@@ -17,7 +17,8 @@
 #
 #   0. it made its links and runs as PUID, with the socket's group;
 #   1. `hopper check` passes, including the same-path mount check;
-#   2. a job runs archive.sh, whose tool container is a real `docker run`;
+#   2. a job runs the hopper-archive module, whose tool container is a real
+#      `docker run`;
 #   3. a container a script leaves running is removed by its job's label;
 #   4. `docker stop` mid-job, then start: the job runs again from the start,
 #      and the clean stop doesn't count as an attempt.
@@ -74,12 +75,20 @@ else
 fi
 docker image inspect "$base" > /dev/null 2>&1 || docker pull -q "$base"
 
+say "the library: copy and rename are move"
+checked=$(docker run --rm --entrypoint /usr/share/hopper/scripts/process/copy "$image" --check '*.mkv')
+[[ $checked == "copy: {parent}/{name} *.mkv" ]] || fail "copy in the image says: $checked"
+
 say "folders in $work"
 rm -rf "$work"
-mkdir -p "$work/share/_download" "$work/module/dir"
-cat > "$work/module/dir/test.sh" <<'SCRIPT'
+mkdir -p "$work/share/_download" "$work/module"
+# The module: hopper-archive, its process.sh renamed archive.sh behind one
+# that can misbehave first.
+cp -r "$repo/examples/modules/hopper-archive/." "$work/module/"
+mv "$work/module/process.sh" "$work/module/archive.sh"
+cat > "$work/module/process.sh" <<'SCRIPT'
 #!/bin/bash
-# leak: leave a container running; slow: take a while; then archive.sh
+# leak: leave a container running; slow: take a while; then archive
 set -euo pipefail
 if [[ -e $1/leak ]]; then
     docker run -d --label "$HOPPER_LABEL" "$ARCHIVE_IMAGE" sleep 300 > /dev/null
@@ -87,8 +96,9 @@ fi
 if [[ -e $1/slow ]]; then
     sleep 20
 fi
-exec bash /usr/share/hopper/scripts/dir/archive.sh "$@"
+exec "$(dirname "$0")/archive.sh" "$@"
 SCRIPT
+chmod +x "$work/module/process.sh"
 chown -R "$uid:$uid" "$work/share"
 # The data folder isn't there: hopper makes it, and it's the user's.
 

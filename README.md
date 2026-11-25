@@ -38,16 +38,17 @@ image files phone photos by date, stamps scans, or does anything a script
 can do to a folder. Hoppers combine through folders: one hopper's output is
 the next one's input, and a compose file of hoppers is a pipeline.
 
-- [Examples](docs/examples.md): hoppers to copy, from the smallest to a three-stage chain
-- [Parameters](docs/parameters.md): every setting, and where it's set
-- [Writing modules](docs/scripts.md): the `dir/` and `file/` contracts, postprocess steps, tool containers
+- [Examples](docs/examples.md): hoppers to copy, from the smallest to pipelines of several
+- [Parameters](docs/parameters.md): every setting and mount, and where it's set
+- [What ships with hopper](docs/builtins.md): `copy`/`move`/`rename`, `none`, `delete`, `cleanup`, `gotify` ...
+- [Writing modules](docs/scripts.md): `process.sh INPUT OUTPUT [arguments]`, the template, postprocess steps, tool containers, testing by hand
 - [Design](docs/design.md): how it works and why
 - [Interface](docs/interface.md): reading and controlling a hopper (the web UI's side)
 - [Edge cases](docs/edge-cases.md): the odd situations, and how they're handled
 
 ## The smallest hopper
 
-One folder, one library entry, a compose service and nothing else:
+One folder, one library script, a compose service and nothing else:
 
 ```yaml
 services:
@@ -60,18 +61,25 @@ services:
       PGID: "100"
       HOPPER_NAME: photos
       HOPPER_INPUT: /volume1/photos/incoming
-      HOPPER_PROCESS: by-date          # ships with hopper: YYYY/MM/name
-      HOPPER_POSTPROCESS: delete       # incoming empties as photos are filed
+      HOPPER_PROCESS: move "{mtime:%Y/%m}/{name}"    # ships with hopper: YYYY/MM/name
+      HOPPER_POSTPROCESS: delete                     # incoming empties as photos are filed
     volumes:
       - /volume1/photos:/volume1/photos
       - /volume1/docker/hopper/home/photos/data:/data
 ```
 
-Photos dropped in `incoming/` end up in `/volume1/photos/processed/2026/11/`;
-anything already filed under the same name with different content goes to
-`/volume1/photos/_unprocessed/photos-NNNN/`. For your own module, mount its
-folder at `/process` (a `dir/` or `file/` folder of scripts, often a clone
-of its repo): with one entry, hopper runs it.
+Photos dropped in `incoming/` end up in `/volume1/photos/processed/2024/07/`,
+by the month each was taken (its modification time); anything already
+filed under the same name with different content goes to
+`/volume1/photos/_unprocessed/photos-NNNN/`. The same script, under the
+names `copy`, `move` and `rename`, files by any template of a file's
+folder, name, extension and dates, and routes files by kind with several
+rules.
+
+For your own work, write a module: a folder with a `process.sh` that
+hopper runs as `process.sh INPUT OUTPUT [arguments]`. Copy `template/`
+(it works as it is) and mount the folder at `/process`; `HOPPER_PROCESS`
+is then `.` and the module's arguments, or nothing at all.
 
 ## Installing on the NAS (the media group)
 
@@ -119,7 +127,7 @@ mounted from this repo's `examples/modules`.
 
 5. **Watch the first jobs.** A new hopper counts what's already in
    `_download` as seen, and processes only what arrives from now on. To
-   process what's there too: `hopper movies reset null`.
+   process what's there too: `hopper movies reset all`.
 
 **Two rules for the mounts**, which `compose.yaml` already follows: mount
 each share **once, whole** (input, output, unprocessed and `.hopper` in one
@@ -152,17 +160,17 @@ in `~/.profile`), then `hopper NAME COMMAND`:
 | `hopper movies status` | what the hopper is doing, the running job, the last job |
 | `hopper movies jobs` | recent jobs |
 | `hopper movies job 17` | every file of movies-0017: where it went, and why |
-| `hopper movies log 17` | what the job's entry and steps printed |
+| `hopper movies log 17` | what the job's module and steps printed |
 | `hopper movies unprocessed` | what's waiting for you in `_unsorted`, and why |
 | `hopper movies waiting` | files waiting for the next job |
 | `hopper movies history` | the timeline |
-| `hopper movies scripts` | which entry and steps run, and what's in the library |
+| `hopper movies scripts` | what runs (the process and steps), and what's in the library |
 | `hopper movies pause` / `resume` | stop starting jobs, start again |
 | `hopper movies stop` | stop the running job (its files go to unprocessed) |
 | `hopper movies retry 17` | put that job's leftovers through again (back where they arrived, if their originals have gone) |
 | `hopper movies post 17` | run its postprocess steps again |
-| `hopper movies reset now` / `null` | what's in the input folder counts as seen / as new |
-| `hopper movies dry-run --wait` | run the entry over the input folder, place nothing, show what would happen |
+| `hopper movies reset now` / `all` | what's in the input folder counts as seen / as new |
+| `hopper movies dry-run --wait` | run the process over the input folder, place nothing, show what would happen |
 | `hopper movies dry-run --source /volume2/movies/sorted --wait` | ... or over the library itself |
 | `hopper movies check` | check everything again |
 
@@ -174,7 +182,7 @@ job folders: `.hopper/movies/` (hidden; empty between jobs, apart from what
 a module keeps, like FileBot's cache). Its database, logs and dry-run
 reports: `/volume1/docker/hopper/media/movies/data/`.
 
-**When a job fails** (the entry exits non-zero), nothing is placed and
+**When a job fails** (the module exits non-zero), nothing is placed and
 everything goes to `_unsorted/movies-NNNN/` raw; `hopper movies job NNNN`
 and `hopper movies log NNNN` say why. Fix the cause (the module, the
 license, the network), then `hopper movies retry NNNN`.
@@ -184,6 +192,13 @@ license, the network), then `hopper movies retry NNNN`.
 running is stopped cleanly and runs again when the container is back.
 Modules can be edited, or their repos pulled, any time: each job uses the
 copy it started with.
+
+**Trying a module first**: run its `process.sh` by hand on two folders side by
+side, with samples in the first. What it moves to the second is what
+hopper would place; what it leaves, what hopper would set aside. The
+module's `test.sh` stands in for hopper's variables
+([details](docs/scripts.md#testing-a-module-by-hand)):
+`sudo ./process.sh /volume1/tmp/t/input /volume1/tmp/t/output`, in the module's folder.
 
 **Upgrading**: `git pull`, `sudo docker compose --profile build build`,
 `sudo docker compose up -d`. The database upgrades itself.
@@ -226,8 +241,8 @@ Any tool container still running (there shouldn't be one) carries a
 
 ```bash
 cd tests && python3 -m unittest          # everything; no Docker, no NAS needed
-python3 -m pyflakes hopper tests scripts/dir/each.py   # lint (pip install pyflakes)
-shellcheck -x scripts/*/*.sh examples/modules/*/*/*.sh tools/hopper.bash
+python3 -m pyflakes hopper tests scripts/process/move.py template/_each.py   # lint (pip install pyflakes)
+shellcheck -x scripts/postprocess/*.sh template/*.sh examples/modules/*/*.sh examples/modules/*/*/*.sh tools/*
 ```
 
 The tests drive the real manager loop with a fake clock, real scripts and

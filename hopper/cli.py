@@ -17,7 +17,7 @@ Inside a hopper container (``docker exec hopper-movies hopper status``):
     hopper pause|resume                stop starting jobs, or start again
     hopper stop [JOB]                  stop the running job
     hopper retry JOB                   queue a job's leftovers again
-    hopper reset now|null              now: what's there counts as seen; null: it's all new
+    hopper reset now|all               now: what's there counts as seen; all: it's all new
     hopper post JOB                    run a job's postprocess steps again
     hopper dry-run [--source DIR] [--process ENTRY] [--limit N]
     hopper report DRY                  a dry run's report
@@ -88,8 +88,6 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--dry", action="store_true", help="dry runs instead")
     p.add_argument("--limit", type=int, default=20)
     p.add_argument("--before", type=int, help="page: the 'next' value from the last page")
-    p = cmd("dry-runs", cmd_dry_runs, "recent dry runs", True)
-    p.add_argument("--limit", type=int, default=20)
     p = cmd("job", cmd_job, "one job in full", True)
     p.add_argument("job")
     p = cmd("log", cmd_log, "a job's log")
@@ -113,14 +111,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("job", nargs="?", help="the job (default: whichever is running)")
     p = cmd("retry", cmd_request("retry"), "queue a job's leftovers again")
     p.add_argument("job")
-    p = cmd("reset", cmd_reset, "what's in the input folder now: seen (now) or new (null)")
-    p.add_argument("mode", choices=("now", "null"))
+    p = cmd("reset", cmd_reset, "what's in the input folder now: seen (now) or new (all)")
+    p.add_argument("mode", choices=("now", "all"))
     p = cmd("post", cmd_request("post"), "run a job's postprocess steps again")
     p.add_argument("job")
-    p = cmd("dry-run", cmd_dry_run, "run the process entry over a folder, placing nothing")
+    p = cmd("dry-run", cmd_dry_run, "run the process over a folder, placing nothing")
     p.add_argument("--source", help="the folder to read (default: the input folder)")
-    p.add_argument("--process", help='a different process entry to try, with any arguments: '
-                   '"suffix _%%Y%%m%%d"')
+    p.add_argument("--process", help='what to run instead, as in HOPPER_PROCESS: '
+                   '". TheTVDB {n}", "rename {parent}/{date} {name}"')
     p.add_argument("--limit", type=int, help="at most this many files (whole releases)")
     p.add_argument("--wait", action="store_true", help="wait for it to finish and show the report")
     for p in sub.choices.values():
@@ -214,7 +212,7 @@ def cmd_links(args) -> int:
     /workspace, each a link to the real folder in the share. hopper run makes them itself
     when it starts as root (see hopper.user); hopper always works with the real paths."""
     cfg = config.load()
-    for line in fsops.make_links({k: v for k, v in cfg.spaces().items()}, args.root):
+    for line in fsops.make_links(cfg.spaces(), args.root):
         print(line)
     return 0
 
@@ -282,12 +280,6 @@ def cmd_jobs(args) -> int:
     with open_hopper(args) as h:
         data = view.jobs(h, kind=KIND_DRY if args.dry else "job", limit=args.limit,
                          before=args.before)
-    return emit(args, data, _jobs_text)
-
-
-def cmd_dry_runs(args) -> int:
-    with open_hopper(args) as h:
-        data = view.jobs(h, kind=KIND_DRY, limit=args.limit)
     return emit(args, data, _jobs_text)
 
 
@@ -375,8 +367,9 @@ def cmd_scripts(args) -> int:
             "library_dir": str(cfg.library_dir), "library": scripts.library(cfg.library_dir)}
     try:
         entry = scripts.find_process(cfg.process, cfg.process_dir, cfg.library_dir)
-        data["process"] = {"name": entry.name, "args": list(entry.args), "path": str(entry.path),
-                           "contract": entry.contract, "library": entry.from_library}
+        data["process"] = {"name": entry.name, "args": list(entry.args),
+                           "path": str(entry.path) if entry.path else None,
+                           "library": entry.from_library}
     except scripts.ScriptError as exc:
         data["process"] = {"error": str(exc)}
     post = []
@@ -391,8 +384,12 @@ def cmd_scripts(args) -> int:
 
     def text(d):
         proc = d["process"]
-        yield "process      " + (f"{proc['contract']}/ " + " ".join([proc["path"], *proc["args"]])
-                                 if "path" in proc else f"NONE: {proc['error']}")
+        if "error" in proc:
+            yield f"process      MISSING: {proc['error']}"
+        elif proc["path"] is None:
+            yield "process      none: nothing runs, every file is kept raw"
+        else:
+            yield "process      " + " ".join([proc["path"], *proc["args"]])
         for e in d["postprocess"] or [{"name": "(none)"}]:
             if e.get("builtin"):
                 yield f"postprocess  {e['name']}  (built in)"

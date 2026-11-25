@@ -263,11 +263,6 @@ class Files(Table):
                            (FileState.WAITING,))
         return [FileRow.from_row(r) for r in rows]
 
-    def in_job(self, job_id: int) -> List[FileRow]:
-        rows = self.db.all("SELECT * FROM files WHERE job_id = ? AND state = ?",
-                           (job_id, FileState.IN_JOB))
-        return [FileRow.from_row(r) for r in rows]
-
     def count(self, state: str) -> int:
         return self.db.one("SELECT COUNT(*) AS n FROM files WHERE state = ?", (state,))["n"]
 
@@ -279,7 +274,7 @@ class Files(Table):
         return n
 
     def forget(self) -> None:
-        """`reset null`: remember nothing, so the next scan finds everything new."""
+        """`reset all`: remember nothing, so the next scan finds everything new."""
         self.db.execute("DELETE FROM files WHERE state != ?", (FileState.IN_JOB,))
 
 

@@ -5,9 +5,11 @@
 # Inside: the hopper command, Python's standard library (hopper needs
 # nothing else), bash and curl for scripts, the docker CLI (no daemon) so
 # modules can run tool containers through the NAS's own Docker, and the
-# library at /usr/share/hopper/scripts (dir/, file/, postprocess/). Modules
-# aren't in the image: a hopper's module is mounted at /process (the
-# examples in examples/modules, or a clone of a module's repo).
+# library at /usr/share/hopper/scripts: process/ (move, which is also copy
+# and rename) and postprocess/ (gotify, jellyfin, webhook). Modules aren't in
+# the image: a hopper's module, a folder with a process.sh, is mounted at
+# /process (the examples in examples/modules, a clone of a module's repo, or
+# a copy of template/).
 #
 # The container starts as root: `hopper run` makes /input, /output,
 # /unprocessed and /workspace, takes over its data folder, then runs as

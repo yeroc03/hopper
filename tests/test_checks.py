@@ -17,7 +17,20 @@ class CheckTests(unittest.TestCase):
         errors = [f for f in findings if f.level == checks.ERROR]
         self.assertEqual(errors, [])
         text = " ".join(f.message for f in findings)
-        self.assertIn("copy.sh (dir/ in hopper's library)", text)
+        self.assertIn("copy (in hopper's library)", text)
+        self.assertIn("copy: {parent}/{name} (every file)", text)      # move checks its rules
+
+    def test_move_checks_its_own_rules(self):
+        env = Env(self, process="move {nmae}")
+        findings = checks.run(env.config(), use_docker=False)
+        self.assertIn((checks.ERROR, "move: '{nmae}': no field {nmae}; the fields are {parent} "
+                       "{name} {stem} {suffix} {date} {mtime}"), levels(findings, "process"))
+
+    def test_process_none(self):
+        env = Env(self, process="none")
+        findings = checks.run(env.config(), use_docker=False)
+        self.assertEqual(levels(findings, "process")[0][0], checks.OK)
+        self.assertIn("none: nothing runs", levels(findings, "process")[0][1])
 
     def test_a_missing_input_folder(self):
         env = Env(self)
@@ -33,16 +46,23 @@ class CheckTests(unittest.TestCase):
     def test_no_process_script_is_a_warning(self):
         env = Env(self)
         findings = checks.run(env.config(), use_docker=False)
-        self.assertTrue(any(f.level == checks.WARN and "no process module" in f.message
+        self.assertTrue(any(f.level == checks.WARN and "no process script" in f.message
                             for f in findings))
 
-    def test_a_module_with_both_contracts_is_an_error(self):
+    def test_a_module_with_two_process_scripts_is_an_error(self):
         env = Env(self)
         env.script("process", "a.sh", "true")
-        env.script("file", "b.sh", "true")
+        env.script("process", "a.py", "pass", shebang="#!/usr/bin/env python3")
         findings = checks.run(env.config(), use_docker=False)
-        self.assertTrue(any(f.level == checks.ERROR and "both dir/ and file/" in f.message
+        self.assertTrue(any(f.level == checks.ERROR and "2 process scripts" in f.message
                             for f in findings))
+
+    def test_a_library_entry_with_a_module_mounted(self):
+        env = Env(self, process="copy")
+        env.script("process", "process.sh", "true")
+        findings = checks.run(env.config(), use_docker=False)
+        self.assertTrue(any(f.level == checks.WARN and "HOPPER_PROCESS" in f.message
+                            for f in findings), levels(findings, "process"))
 
     def test_output_inside_the_input_folder(self):
         env = Env(self, process="copy")
@@ -73,7 +93,7 @@ class CheckTests(unittest.TestCase):
                             for f in findings))
 
     def test_missing_postprocess_and_bad_interpreter(self):
-        env = Env(self, process="movies", postprocess="nosuch")
+        env = Env(self, process=".", postprocess="nosuch")
         env.script("process", "movies.sh", "true", shebang="#!/usr/bin/env no-such-language")
         findings = checks.run(env.config(), use_docker=False)
         messages = [m for lvl, m in levels(findings) if lvl == checks.ERROR]

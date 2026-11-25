@@ -7,9 +7,11 @@ stays as it arrived, and goes to the hopper's unprocessed folder; the job's
 log says why (similarity, missing tracks, the MusicBrainz release it tried).
 
 ```
-dir/beets.sh            the entry (the directory contract): no arguments
-dir/_beets_report.py    a beets plugin that reports each album's decision
-dir/_beets.yaml         your beets config: plugins, paths, thresholds, plugin settings
+process.sh              the entry hopper runs: process.sh INPUT OUTPUT (no arguments)
+_beets_report.py        a beets plugin that reports each album's decision
+_beets.yaml             your beets config: plugins, paths, thresholds, plugin settings
+test.sh                 stand-ins for hopper's variables, for running by hand
+_hopper.sh              the adapter (from hopper's template/; never edit it)
 ```
 
 As shipped, `_beets.yaml` is the owner's config: folders per album artist
@@ -43,13 +45,13 @@ music:
     - /volume1/docker/hopper/media/music/data:/data
 ```
 
-The module has one entry, so `HOPPER_PROCESS` isn't needed.
+It takes no arguments, so `HOPPER_PROCESS` isn't needed: unset, it's `.`, the module mounted at `/process`.
 
 ## Your config, and what hopper sets over it
 
 beets reads three layers, each winning over the one before:
 
-1. the entry's defaults: flat names (`BEETS_PATH`), `per_disc_numbering`;
+1. the module's defaults: flat names (`BEETS_PATH`), `per_disc_numbering`;
 2. your `_beets.yaml` (or the file `BEETS_CONFIG` names): anything beets
    reads;
 3. what hopper needs: the output folder, a throwaway library, state file
@@ -73,6 +75,27 @@ Two things learned checking the owner's config against beets 2.14:
 `acoustid.apikey` is only for `beet submit`, never for importing, so it's
 left out; a key doesn't belong in a repo anyway.
 
+## Testing by hand
+
+Run it yourself on a few samples before it goes into a hopper. Put
+two folders side by side, copy samples into the first, and run it,
+once over the whole folder, as hopper does:
+
+```bash
+mkdir -p /volume1/tmp/t/input /volume1/tmp/t/output
+cp ~/samples/* /volume1/tmp/t/input/
+sudo ./process.sh /volume1/tmp/t/input /volume1/tmp/t/output
+```
+
+`output/` then holds what hopper would place; what's still in `input/` is
+what hopper would set aside (with any reasons it gave in
+`/volume1/tmp/t/.reasons`).
+Copy the samples in again for each try: the module moves them.
+
+Outside hopper, `_hopper.sh` reads `test.sh` (beside it),
+which stands in for hopper's variables. Give real values, like a license,
+on the command line after `sudo` rather than in `test.sh`: it's committed.
+
 ## Environment
 
 | Variable | Default | |
@@ -80,4 +103,21 @@ left out; a key doesn't belong in a repo anyway.
 | `BEETS_IMAGE` | `lscr.io/linuxserver/beets:latest` | Run with `--entrypoint beet` (its own start-up is skipped). Pin a version, and check it has what your plugins need (`pylast` for lastgenre, `fpcalc` for chroma). |
 | `BEETS_PLUGINS` | your config's `plugins` line, else `musicbrainz chroma` | Instead of the config's line. |
 | `BEETS_PATH` | `$albumartist - $album - $disc-$track - $title` | The name under the output folder, when your config has no `paths`. |
-| `BEETS_CONFIG` | `_beets.yaml` beside the entry | Another beets config of yours, as hopper sees it. |
+| `BEETS_CONFIG` | `_beets.yaml` in the module | Another beets config of yours, as hopper sees it. |
+
+## Installing
+
+Clone it on the NAS, check out the version you've tried, and mount the
+clone at `/process` (see above):
+
+```bash
+cd /volume1/docker/hopper/modules
+git clone <this repository's URL> hopper-beets
+git -C hopper-beets checkout <tag or commit>
+```
+
+To upgrade, check out a newer version: the next job uses it, and a job
+already running keeps the copy it started with. Needs hopper 0.2 or later.
+
+This repository is made from hopper's `examples/modules/hopper-beets` by hopper's
+`tools/module-repo`, and tested there, against a stand-in for the tool.

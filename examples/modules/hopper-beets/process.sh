@@ -1,5 +1,5 @@
 #!/bin/bash
-# beets: beets tags each album from MusicBrainz, and files it the way your config says.
+# hopper-beets: beets tags each album from MusicBrainz, and files it the way your config says.
 #
 #   Artist - Album (2001) [FLAC]/03 track.flac  ->  Artist/Album/Artist - Album - 03 - Title.flac
 #
@@ -36,19 +36,26 @@
 #   BEETS_CONFIG   a beets config file of yours, as hopper sees it, instead of
 #                  _beets.yaml
 #
-# Needs _beets_report.py beside it. beets reads input/ and writes output/ of
-# the job folder, which is where hopper's two arguments point.
-# hopper dir/ entry: $1 = input folder, $2 = output folder.
+# Needs _beets_report.py and _hopper.sh beside it. beets reads INPUT and
+# writes OUTPUT, with the folder they're both in mounted once (hopper's job
+# folder, or by hand any folder holding the two side by side):
+#   sudo ./process.sh /volume1/tmp/t/input /volume1/tmp/t/output
+# hopper's process.sh: $1 = input folder, $2 = output folder.
 set -euo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)     # the module's folder: helpers live beside it
+# shellcheck source-path=SCRIPTDIR source=_hopper.sh
+source "$here/_hopper.sh" "$1" "$2"         # job, user, label, container, workspace, in_job
+input=$(in_job "$1")                        # as the beets container sees them
+output=$(in_job "$2")
 image=${BEETS_IMAGE:-lscr.io/linuxserver/beets:latest}
 # shellcheck disable=SC2016 # beets' $fields, not the shell's
 path=${BEETS_PATH:-'$albumartist - $album - $disc-$track - $title'}
 yours=${BEETS_CONFIG:-}
-if [[ -z $yours && -f $HOPPER_SCRIPT_DIR/_beets.yaml ]]; then
-    yours=$HOPPER_SCRIPT_DIR/_beets.yaml
+if [[ -z $yours && -f $here/_beets.yaml ]]; then
+    yours=$here/_beets.yaml
 fi
-job=/scratch/job                    # the job folder, as the beets container sees it
-here=$HOPPER_JOB_DIR/beets          # beets' own files: config, library, log
+inside=/scratch/job                 # the job folder, as the beets container sees it
+beetsdir=$job/beets                 # beets' own files: config, library, log
 
 if [[ -n $yours && ! -f $yours ]]; then
     echo "beets: BEETS_CONFIG: there's no file $yours" >&2
@@ -92,12 +99,12 @@ if [[ " ${plugins[*]} " != *" musicbrainz "* ]]; then
     list="musicbrainz, $list"
 fi
 
-mkdir -p "$here/plugins"
-cp -- "$HOPPER_SCRIPT_DIR/_beets_report.py" "$here/plugins/hopperreport.py"
+mkdir -p "$beetsdir/plugins"
+cp -- "$here/_beets_report.py" "$beetsdir/plugins/hopperreport.py"
 
 # The three layers: config.yaml (the defaults, and an include of yours, which
 # beats them), then hopper.yaml (beet -c; beets 2.14 takes only one -c).
-cat > "$here/config.yaml" <<EOF
+cat > "$beetsdir/config.yaml" <<EOF
 # This entry's defaults; your config wins over them.
 per_disc_numbering: yes             # track numbers start again on each disc
 paths:
@@ -105,16 +112,16 @@ paths:
     comp: '${path//\'/\'\'}'
 EOF
 if [[ -n $yours ]]; then
-    cp -- "$yours" "$here/yours.yaml"
-    echo "include: [$job/beets/yours.yaml]" >> "$here/config.yaml"
+    cp -- "$yours" "$beetsdir/yours.yaml"
+    echo "include: [$inside/beets/yours.yaml]" >> "$beetsdir/config.yaml"
 fi
-cat > "$here/hopper.yaml" <<EOF
+cat > "$beetsdir/hopper.yaml" <<EOF
 # Set by this entry for hopper: these win over every other setting.
-directory: $job/output
-library: $job/beets/library.db
-statefile: $job/beets/state.pickle
+directory: $output
+library: $inside/beets/library.db
+statefile: $inside/beets/state.pickle
 create_backup_before_migrations: no # a throwaway library needs no backups
-pluginpath: [$job/beets/plugins]
+pluginpath: [$inside/beets/plugins]
 plugins: [${list}hopperreport]
 clutter: []                         # with move, beets deletes "clutter" files: not here
 ui:
@@ -131,15 +138,15 @@ import:
     resume: no
     incremental: no
     singletons: no
-    log: $job/beets/import.log
+    log: $inside/beets/import.log
 hopperreport:
-    input: $job/input
-    progress: $job/.progress
+    input: $input
+    progress: $inside/.progress
 EOF
 
 # The image starts its own service by default: run the beet command itself.
-docker run --rm --label "$HOPPER_LABEL" --name "$HOPPER_CONTAINER-beets" \
-    --user "$HOPPER_USER" \
-    --entrypoint beet -e HOME=/tmp -e BEETSDIR="$job/beets" \
-    -v "$HOPPER_JOB_DIR:$job" \
-    "$image" -c "$job/beets/hopper.yaml" import "$job/input"
+docker run --rm --label "$label" --name "$container-beets" \
+    --user "$user" \
+    --entrypoint beet -e HOME=/tmp -e BEETSDIR="$inside/beets" \
+    -v "$job:$inside" \
+    "$image" -c "$inside/beets/hopper.yaml" import "$input"

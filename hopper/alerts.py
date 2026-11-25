@@ -49,9 +49,6 @@ class Alerts:
     def clear(self, key: str) -> None:
         self.active.discard(key)
 
-    def clear_prefix(self, prefix: str) -> None:
-        self.active = {k for k in self.active if not k.startswith(prefix)}
-
     def _gotify(self, title: str, message: str, priority: int) -> bool:
         if not (self.url and self.token):
             return False

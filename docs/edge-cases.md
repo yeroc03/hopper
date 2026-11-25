@@ -38,7 +38,7 @@ that can be revisited.
 
 5. **Hoppers in a circle.** A's output is B's input and B's output is A's
    input: with `delete` on both, a file goes round for ever (each pass of a
-   `prefix` hopper makes a new name). One hopper can't see this: it knows
+   `rename` hopper makes a new name). One hopper can't see this: it knows
    only its own folders. Options: (a) as now, take care; (b) the group's
    web UI, which reads every hopper's settings, refuses or warns.
    *Suggested: (b).*
@@ -65,38 +65,41 @@ that can be revisited.
   default) makes real copies and alerts once; `reflink` refuses.
 - *A file changes or leaves between a scan and its job starting.* It's
   taken out of the job and left for the next scan.
-- *Symlinks* in the input folder are skipped. Symlinks and empty folders an
-  entry makes in `output/` aren't placed.
+- *Symlinks* in the input folder are skipped. Symlinks and empty folders a
+  module makes in `output/` aren't placed.
 
 **Running**
 
 - *The module is edited, or its repo pulled, mid-job.* The job runs from a
-  copy taken when it started (`.control/dir` or `.control/file` in the job
-  folder), and reruns from it after a restart, even if the module has
-  since switched from `dir/` to `file/`. Its helpers are found through
-  `HOPPER_SCRIPT_DIR`.
-- *A module with both `dir/` and `file/`* is an error (`hopper check`, and
-  the hopper waits with "no script"): which contract an entry speaks is
-  never a guess.
-- *One bad file in a `file/` module* goes to unprocessed with its reason;
-  the rest of the job carries on.
-- *Two inputs, one output name* (FileBot's `--conflict skip`, `flatten`,
-  two files of a `file/` job made into one name): the second stays in input
+  copy taken when it started (`.control/module` in the job folder), and
+  reruns from it after a restart, whatever the module has become since.
+  Its helpers are found beside `process.sh` (`HOPPER_SCRIPT_DIR`).
+- *A module with two `process` files* (`process.sh` and `process.py`) is an
+  error (`hopper check`, and the hopper waits with "no script"): which one
+  runs is never a guess. So is a module still laid out as 0.2's drafts had
+  it (`dir/`, `file/`): the error says to put one `process.sh` at the top.
+- *`HOPPER_PROCESS` names a library script while a module is mounted*:
+  the library script runs, and `hopper check` warns that the module isn't
+  used (write `.` to use it).
+- *One bad file in a module that works a file at a time* (`each_file`)
+  goes to unprocessed with its reason; the rest of the job carries on.
+- *Two inputs, one output name* (FileBot's `--conflict skip`, `move {name}`,
+  two files of an `each_file` job made into one name): the second stays in input
   and goes to unprocessed.
 - *A tool container started with `-d` and not waited for* is removed when
-  the entry ends: the label finds it.
+  the module ends: the label finds it.
 - *A tool container writing as root* can leave files hopper can't move; the
   job then fails to publish and retries. Always `--user "$HOPPER_USER"`.
-- *An entry copying instead of moving*, or mounting input and output
+- *A module copying instead of moving*, or mounting input and output
   separately: hopper sees new files. Documented in the module guide.
-- *An entry exits non-zero after doing good work.* All of it is discarded
-  and the inputs go back raw: the exit code is the entry's verdict.
+- *A module exits non-zero after doing good work.* All of it is discarded
+  and the inputs go back raw: the exit code is the module's verdict.
 
 **Placing**
 
 - *A name differing only in case* from one in the output folder is a clash.
 - *A file standing where a folder is needed* (or the reverse) is a clash.
-- *A clashing extra* (a file the entry made) goes to `_extras/` in the
+- *A clashing extra* (a file the module made) goes to `_extras/` in the
   job's unprocessed folder, never dropped.
 - *Identical bytes already in the output folder*: a duplicate, nothing
   placed. Comparing reads both files when their sizes match, which takes a

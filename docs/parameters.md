@@ -7,10 +7,10 @@ by writing one compose service; nearly everything below is set there.
 |---|---|---|
 | the service's `environment:` | hopper's own settings (`HOPPER_...`) | [1](#1-hoppers-settings) |
 | the service's `environment:` | `PUID`, `PGID`: the user hopper runs as | [2](#2-starting-as-root-puid-and-pgid) |
-| the service's `volumes:` | the share, the module at `/process`, `/postprocess`, `/data`, Docker's socket | [3](#3-mounts) |
+| the service's `volumes:` | the share, `/data`, the module at `/process`, `/postprocess`, Docker's socket | [3](#3-mounts) |
 | arguments in `HOPPER_PROCESS` and `HOPPER_POSTPROCESS` | a module's options for this hopper | [4](#4-arguments) |
 | set by hopper, read by scripts | the job a script is working on | [5](#5-what-hopper-sets-for-scripts) |
-| the service's `environment:` | settings of the library's scripts (`GOTIFY_URL` ...) | [6](#6-the-librarys-scripts) |
+| the service's `environment:` | settings of what ships with hopper (`GOTIFY_URL` ...) | [6](#6-what-ships-with-hopper) |
 | the service's `environment:` | settings of the example modules (`FILEBOT_LICENSE` ...) | [7](#7-the-example-modules) |
 | other compose keys | restart, stopping, CPU and memory limits | [8](#8-compose-keys) |
 | requests, from the CLI (later the web UI) | pause, stop, retry, reset, dry runs | [9](#9-at-run-time-requests) |
@@ -23,7 +23,9 @@ file names them, so a variable used only by compose (a folder on the NAS,
 say) never needs a `HOPPER_` prefix, and must not have one: see the note
 under [section 1](#unknown-and-old-settings).
 
-[examples.md](examples.md) shows all of this put together.
+[builtins.md](builtins.md) describes what ships with hopper (`move`,
+`delete`, `cleanup`, `gotify` ...), and [examples.md](examples.md) puts it
+all together.
 
 ---
 
@@ -66,8 +68,8 @@ Docker reads them on the NAS.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `HOPPER_PROCESS` | the module's only entry | The process entry, and its arguments: `filebot TheMovieDB "{ny} {vf}"`. Looked for in the module at `/process` (its `dir/` or `file/` folder), then in hopper's library. A name may leave off its extension (`filebot` finds `filebot.sh`). Needed when the module has more than one entry, or to use a library entry. |
-| `HOPPER_POSTPROCESS` | every script in `/postprocess` | The steps after each job, in order, separated by `;` or new lines, each with its arguments: `cleanup *.nfo; *; delete`. Each name is a built-in (`delete`, `cleanup`), a script in `/postprocess`, or one in hopper's library; `*` is every script in `/postprocess`, in name order, so a folder you drop scripts into still works beside the built-ins. `none` (or `-`) means no steps. Unset, it's every script in `/postprocess` (no built-ins), so a hopper without that mount and without this setting runs nothing after a job. |
+| `HOPPER_PROCESS` | `.` | What runs, then its arguments: `. TheMovieDB "{ny} {vf}"`, `copy *.mkv`. The first word is `.` for the module at `/process` (its `process.sh`; `process` or the file's own name mean the same), or a script in hopper's library (`move`, also called `copy` and `rename`), or `none` (or `null`): nothing runs, and every file of a job is kept raw in the unprocessed folder. Unset, it's `.`, so a module that takes no arguments needs no setting. One command: new lines in it are only spaces, so a long one can be laid out on lines. |
+| `HOPPER_POSTPROCESS` | every script in `/postprocess` | The steps after each job, in order, separated by `;` or new lines, each with its arguments: `cleanup *.nfo; *; delete`. Each name is a built-in (`delete`, `cleanup`), a script in `/postprocess`, or one in hopper's library (`gotify`, `jellyfin`, `webhook`); `*` is every script in `/postprocess`, in name order. `none` (or `null`), alone: no steps. Unset, it's every script in `/postprocess` (no built-ins), so a hopper without that mount and without this setting runs nothing after a job. |
 
 Both are written as in a shell: spaces separate a script's arguments,
 quotes keep spaces inside one, `;` separates steps. `gotify jellyfin` is
@@ -76,52 +78,46 @@ steps (`hopper check` warns about the first). In compose, a YAML block
 reads well:
 
 ```yaml
+HOPPER_PROCESS: >-
+  move
+  pic/{parent}/{name}   *.jpg *.jpeg
+  text/{parent}/{name}  *.txt *.md
 HOPPER_POSTPROCESS: |
-  cleanup *.nfo *sample*
+  cleanup *.nfo Sample/**
   gotify problems
   delete
 ```
 
-(`*` alone as a YAML value must be quoted: `HOPPER_POSTPROCESS: "*"`.)
+Three YAML traps: a lone `*` must be quoted (`HOPPER_POSTPROCESS: "*"`); a
+bare `null` is YAML's null, which compose turns into "unset" (write
+`none`); and compose reads `$` as its own variable (write `$$` for a `$`).
 
-The built-ins are one operation on two folders, done by hopper itself
-because only hopper knows each file's identity: remove this job's files
-that match some globs. A step's globs name what it acts on, as a shell
-command's arguments do (`rm *.nfo`): a glob without a `/` matches a file's
-name, in any folder; one with a `/` matches its path; case is ignored.
-Nothing to quote: no shell expands them first.
+What each built-in and library script does, with its arguments and
+settings, is in [builtins.md](builtins.md). In short:
 
-| Step | Globs | What it does |
+| Name | In | Does |
 |---|---|---|
-| `delete` | default `*` | Removes the **originals** of this job's inputs from the input folder. Each only if it's still the file the job took (inode, size, modification time): a new download under the same name hasn't been processed, so it stays. Every original still has its counterpart afterwards: placed, a duplicate of something placed, left raw in the unprocessed folder, or consumed by the module. In a Syncthing folder, a deletion travels to the other devices in Send & Receive, and stays a local change in Receive Only. |
-| `cleanup` | default `CLEANUP_PATTERNS`, else the list below | Deletes this job's **leftovers** in the unprocessed folder that match, and nothing else: never a placed file, never an original. Each one is recorded as `trashed`. Default: `*.nfo *.sfv *.srr *.url *.lnk *.exe *.md5 *.par2 Thumbs.db .DS_Store *sample.* *sample/*`. |
+| `move`, `copy`, `rename` | process | each file where a template says, chosen by globs: `copy *.mkv`, `move "{mtime:%Y/%m}/{name}" *.jpg` |
+| `none` | either | nothing: every file kept raw / no steps |
+| `delete [globs]` | postprocess | removes this job's originals from the input folder (default: all) |
+| `cleanup [globs]` | postprocess | throws away this job's matching leftovers (default: the junk list) |
+| `gotify`, `jellyfin`, `webhook` | postprocess | a message, a library scan, a JSON POST |
+| `*` | postprocess | every script in `/postprocess` |
 
-Neither depends on the other, so their order doesn't matter. Each alone
-loses nothing. **Together they're the one combination that removes files
-for good**: a junk leftover's original and its only copy both go. That's
-what you asked for, and it's recorded (the name, the glob it matched,
-when), so the file is gone but never unaccounted for. `hopper check` says
-so when both are set.
-
-| Steps | The original | The job's copy |
-|---|---|---|
-| neither | in the input folder | placed, or in the unprocessed folder |
-| `delete` | gone | placed, or in the unprocessed folder |
-| `cleanup` | in the input folder | junk copies gone |
-| `delete` and `cleanup` | gone | junk copies gone: **for good** |
-
-The names `delete` and `cleanup` are reserved: a script by either name in
-`/postprocess` is an error (`hopper check` says so).
+`delete` and `cleanup` together are the one combination that removes
+files for good (a junk leftover's original and its only copy): asked for,
+recorded, and mentioned by `hopper check`. Their names are reserved: a
+script by either name in `/postprocess` is an error.
 
 ### When, and how much
 
 | Variable | Default | Meaning |
 |---|---|---|
 | `HOPPER_QUIET_SECONDS` | `120` | How long the input folder must be unchanged before a job starts. A hopper fed by another hopper can use less (`30`): its input arrives all at once. |
-| `HOPPER_MAX_FILES` | `500` | Files per job, at most. A release folder is never split, so a job may hold more when one folder does. With a `file/` module this is also how much a restart redoes: `1` for long encodes. |
-| `HOPPER_PROCESS_TIMEOUT_MINUTES` | `120` | How long a process entry may run before it's stopped (and its tool containers removed). `0` means no limit. |
+| `HOPPER_MAX_FILES` | `500` | Files per job, at most. A release folder is never split, so a job may hold more when one folder does. With a module that works a file at a time (`each_file`) this is also how much a restart redoes: `1` for long encodes. |
+| `HOPPER_PROCESS_TIMEOUT_MINUTES` | `120` | How long the process script may run before it's stopped (and its tool containers removed). `0` means no limit. |
 | `HOPPER_POSTPROCESS_TIMEOUT_SECONDS` | `300` | The same for each postprocess step. `0` means no limit. |
-| `HOPPER_FIRST_SCAN` | `now` | What's already in the input folder the very first time the hopper starts: `now` counts it as seen (only what arrives after is processed), `null` counts it as new. Later starts carry on from the database; `hopper reset` changes it afterwards. |
+| `HOPPER_FIRST_SCAN` | `now` | What's already in the input folder the very first time the hopper starts: `now` counts it as seen (only what arrives after is processed), `all` counts it as new. Later starts carry on from the database; `hopper reset now\|all` changes it afterwards. |
 | `HOPPER_SCAN_SECONDS` | `30` | How often the input folder is walked. |
 | `HOPPER_STALLED_MINUTES` | `30` | A file that's still being written (see below) and hasn't changed in this long stops holding the folder up. |
 | `HOPPER_MAX_ATTEMPTS` | `2` | How many times a job may be started in all when restarts keep cutting it off. A clean stop (`docker stop`) doesn't count. After the last, its files go to unprocessed. |
@@ -135,9 +131,9 @@ Rarely changed: these are the mount points of section 3.
 | Variable | Default | Meaning |
 |---|---|---|
 | `HOPPER_DATA_DIR` | `/data` | The database, job logs, CHANGES files, dry-run reports, requests and the heartbeat. |
-| `HOPPER_PROCESS_DIR` | `/process` | The process module: a folder holding `dir/` or `file/` (never both). |
+| `HOPPER_PROCESS_DIR` | `/process` | The process module: a folder with one `process.sh` (or `process.py` ...) at its top. |
 | `HOPPER_POSTPROCESS_DIR` | `/postprocess` | Your postprocess scripts. |
-| `HOPPER_LIBRARY_DIR` | `/usr/share/hopper/scripts` | hopper's own library, in the image: `dir/`, `file/`, `postprocess/`. |
+| `HOPPER_LIBRARY_DIR` | `/usr/share/hopper/scripts` | hopper's own library, in the image: `process/` and `postprocess/`. Scripts get it too, to use `move` themselves. |
 
 ### Unknown and old settings
 
@@ -164,7 +160,14 @@ new one in the message:
 | `HOPPER_INSTANCE` | gone: `HOPPER_NAME` |
 | `HOPPER_SCRIPTS_DIR` | gone: `HOPPER_PROCESS_DIR` and `HOPPER_POSTPROCESS_DIR` |
 | `cleanup` (a library script) | the `cleanup` built-in, same arguments |
-| `delete` with outcome words (0.2 drafts) | `delete [globs]`, default `*` |
+| `HOPPER_FIRST_SCAN=null`, `hopper reset null` | `all` |
+| `HOPPER_POSTPROCESS: -` | `none` |
+| `copy`, `flatten`, `by-date`, `prefix`, `suffix`, `null` (library scripts) | `copy`, `move`, `rename` with a template, and `none`: [builtins.md](builtins.md#what-the-old-library-scripts-became) |
+| `archive` (a library script) | the module `hopper-archive` in `examples/modules` |
+| a module's `dir/` or `file/` entry; `HOPPER_PROCESS: filebot ...` | one `process.sh` at the module's top; `HOPPER_PROCESS: . ...` ([scripts.md](scripts.md)) |
+| `each`, for `file/` modules | `each_file` in the template's `_hopper.sh`, called from `process.sh` |
+| a module's `_job.sh` | `_hopper.sh`, from hopper's `template/` |
+| `BY_DATE_FORMAT` | gone: `move "{mtime:%Y/%m}/{name}"` |
 
 ---
 
@@ -178,7 +181,7 @@ first, and compose needs no `user:` or `group_add:`.
 |---|---|---|
 | `PUID` | (none: hopper runs as root, and warns) | The user hopper runs as, and so the owner of everything it makes. On the NAS: `id <user>`. |
 | `PGID` | `PUID`'s value | That user's group. |
-| `TZ` | UTC | The time zone, for log times and for date-stamping entries (`prefix %Y-%m-%d`). |
+| `TZ` | UTC | The time zone, for log times and for dates in names (`{date:%Y-%m-%d}`, `{mtime}`). |
 
 What `hopper run` does as root, in order:
 
@@ -191,7 +194,7 @@ What `hopper run` does as root, in order:
 3. becomes `PUID:PGID` for good, with the Docker socket's group added if
    the socket is mounted, so modules can run tool containers (on DSM that
    group is root's, 0); `HOME` becomes `/tmp`;
-4. runs the hopper. Everything it starts (entries, steps) runs as that user.
+4. runs the hopper. Everything it starts (the module, steps) runs as that user.
 
 Every other `hopper` command run as root (`docker exec hopper-movies hopper
 pause`, the healthcheck) does only step 3 first, so nothing in the data
@@ -207,10 +210,38 @@ all of this and runs as that user directly, the way 0.1 did; then
 | Inside the container | From the NAS | Needed | Notes |
 |---|---|---|---|
 | the share's own path (`/volume2/movies`) | the whole share | always | Once, whole, read-write, **at the same path**: the input, output, unprocessed and workspace folders are all inside it. |
-| `/process` | a module: a folder with `dir/` or `file/` (a clone of its repo) | unless `HOPPER_PROCESS` names a library entry | Read-only (`:ro`). |
-| `/postprocess` | your postprocess scripts | only for your own | Read-only. Library scripts and built-ins need no mount. |
-| `/data` | `.../hopper/<group>/<name>/data` | always | hopper's own: lose it and the hopper starts over. One per hopper. |
-| `/var/run/docker.sock` | `/var/run/docker.sock` | only for modules that run tool containers | FileBot, beets, ffmpeg do; `prefix` and `copy` don't. |
+| `/data` | `.../hopper/<group>/<name>/data` | always | hopper's own: the database, logs, requests. Lose it and the hopper starts over. One per hopper. |
+| `/process` | a module: a folder with a `process.sh` (a clone of its repo, or a copy of `template/`) | unless `HOPPER_PROCESS` is a library script (`copy`, `move`, `rename`) or `none` | Read-only (`:ro`). |
+| `/postprocess` | your postprocess scripts | only for your own (`*`, or steps named after them) | Read-only. Built-ins and library scripts need no mount. |
+| `/var/run/docker.sock` | `/var/run/docker.sock` | only for modules that run tool containers | FileBot, beets, wrtag, ebook-tools, ffmpeg and archive do; `copy`, `move`, `rename` and `none` don't. |
+
+The smallest working hopper needs two mounts, the share and `/data`:
+
+```yaml
+  inbox:
+    image: hopper:latest
+    environment:
+      PUID: "1026"
+      PGID: "100"
+      HOPPER_NAME: inbox
+      HOPPER_INPUT: /volume1/shared/_inbox
+      HOPPER_PROCESS: copy
+    volumes:
+      - /volume1/shared:/volume1/shared                       # the share, once, at its own path
+      - /volume1/docker/hopper/home/inbox/data:/data          # this hopper's own
+```
+
+A module adds `/process`, a module with tool containers adds the socket,
+your own steps add `/postprocess`:
+
+```yaml
+    volumes:
+      - /volume2/movies:/volume2/movies
+      - /volume1/docker/hopper/media/movies/data:/data
+      - /volume1/docker/hopper/modules/hopper-filebot:/process:ro
+      - /volume1/docker/hopper/postprocess:/postprocess:ro
+      - /var/run/docker.sock:/var/run/docker.sock
+```
 
 Two hoppers can share a share (that's how one feeds another), a module
 folder, and `/postprocess`; never a data folder.
@@ -255,15 +286,16 @@ arguments first:
 
 | Kind | Runs as | |
 |---|---|---|
-| a `dir/` entry | `ENTRY INPUT OUTPUT [arguments]` | once per job, over the job's whole `input/` |
-| a `file/` entry | `ENTRY FILE OUTDIR [arguments]` | once per file, through the library's `each` |
+| the process script | `process.sh INPUT OUTPUT [arguments]` | once per job, over the job's whole `input/` (the library's `move` the same) |
+| a script given to `each_file` | `SCRIPT FILE OUTDIR [arguments]` | once per file, by the module's `process.sh` |
 | a postprocess script | `SCRIPT UNPROCESSED OUTPUT CHANGES [arguments]` | once per job, after it's placed |
+| a built-in step | (hopper itself) | `delete`, `cleanup`: globs |
 
 So one module can serve several hoppers that differ only in arguments:
 
 ```yaml
-HOPPER_PROCESS: 'filebot TheMovieDB "{ny} {vf}"'                  # movies
-HOPPER_PROCESS: 'filebot TheTVDB "{ny}/{n} - {s00e00} - {t}"'     # tv
+HOPPER_PROCESS: '. TheMovieDB "{ny} {vf}"'                  # movies
+HOPPER_PROCESS: '. TheTVDB "{ny}/{n} - {s00e00} - {t}"'     # tv
 ```
 
 Arguments are written to the job's log, so a secret never goes in one: it
@@ -280,8 +312,9 @@ licenses, CPU limits). Its README lists both.
 A script gets the container's environment, minus hopper's own `HOPPER_`
 settings, plus:
 
-| Variable | Process entries | Postprocess | Meaning |
+| Variable | Process | Postprocess | Meaning |
 |---|---|---|---|
+| `HOPPER_ENABLED` | ✓ | ✓ | `1`: the script is running under hopper (by hand it isn't set, and a module's `_hopper.sh` reads its `test.sh` instead) |
 | `HOPPER_NAME` | ✓ | ✓ | the hopper's name |
 | `HOPPER_JOB` | ✓ | ✓ | the job: `movies-0017` (a dry run: `movies-dry-0003`) |
 | `HOPPER_JOB_DIR` | ✓ | | the job folder, as a NAS path: give this to `docker run -v` |
@@ -289,64 +322,70 @@ settings, plus:
 | `HOPPER_CONTAINER` | ✓ | ✓ | a name for a tool container: `hopper-movies-0017` (add a suffix if there are several: `"$HOPPER_CONTAINER-filebot"`) |
 | `HOPPER_USER` | ✓ | ✓ | `uid:gid` hopper runs as: give it to `docker run --user`, so what a tool makes is yours |
 | `HOPPER_WORKSPACE` | ✓ | ✓ | the workspace, as a NAS path: for what a module keeps between jobs |
+| `HOPPER_LIBRARY_DIR` | ✓ | ✓ | hopper's library, so a module can use `move` itself: `"$HOPPER_LIBRARY_DIR/process/move.py" "$input" "$output" "{parent}/{name}"` |
 | `HOPPER_DRY_RUN` | ✓ | ✓ | `1` in a dry run (nothing will be placed), else `0` |
-| `HOPPER_SCRIPT_DIR` | ✓ | ✓ | the folder the script runs from: for an entry, the job's own copy of the module (`.control/dir` in the job folder), so helpers beside it are found even if the module changes mid-job |
+| `HOPPER_SCRIPT_DIR` | ✓ | ✓ | the folder the script runs from: for a module, the job's own copy of it (`.control/module` in the job folder), so helpers beside it are found even if the module changes mid-job |
 | `TMPDIR` | ✓ | | the job's `tmp/`, emptied with the job |
 | `HOPPER_RESULT` | | ✓ | `ok` or `failed` |
 | `HOPPER_REASON` | | ✓ | why the job failed (empty if it didn't) |
-| `EACH_STARTED` | `file/` entries | | when the job's run began, in seconds since the epoch, set by `each`: entries that stamp a time give every file of a job the same one |
+| `EACH_STARTED` | scripts run by `each_file` | | when the job's run began, in seconds since the epoch: scripts that stamp a time give every file of a job the same one (set by `each_file`, not hopper) |
+
+**By hand.** A `process.sh` that sources the template's `_hopper.sh`
+(every module in `examples/modules` does) runs without hopper too: when
+`HOPPER_ENABLED` isn't 1, `_hopper.sh` sources the module's `test.sh`
+(beside it), which sets `HOPPER_USER`, `HOPPER_LABEL`, `HOPPER_CONTAINER`,
+`HOPPER_WORKSPACE` and the module's own settings to stand-ins, and takes
+the job folder to be the one both arguments are in. [scripts.md](scripts.md#testing-a-module-by-hand)
+shows how.
 
 The `<id>` in the label is the hopper's own, made once and kept in its
 database, so two hoppers named alike in different groups never remove each
 other's containers.
 
-A process entry runs with the job folder as its working directory, and may
+The process script runs with the job folder as its working directory, and may
 write two files there:
 
 - `.reasons`: `path<TAB>reason` per line (backslash, tab and newline
   escaped as `\\`, `\t`, `\n`), saying why a file was left; the reason goes
-  into `why.txt` and the database. `each` writes it for `file/` entries.
+  into `why.txt` and the database. `each_file` writes it for its scripts.
 - `.progress`: one line saying how far it has got (`3 of 12: name`), shown
   by `hopper status` and `hopper jobs`.
 
 ---
 
-## 6. The library's scripts
+## 6. What ships with hopper
 
 Read from the container's environment, so set them in the service's
-`environment:`.
+`environment:`. [builtins.md](builtins.md) describes each script and step.
 
 | Variable | Read by | Default | Meaning |
 |---|---|---|---|
 | `GOTIFY_URL`, `GOTIFY_TOKEN` | `gotify`, and hopper's own alerts | (none: alerts only logged) | Gotify's address (`http://gotify.home.lan`) and an application token. |
-| `GOTIFY_PRIORITY` | `gotify` | `5` | A failed job is sent at 8. |
+| `GOTIFY_PRIORITY` | `gotify` | `5` | A failed job is sent 3 higher (8). |
 | `JELLYFIN_URL`, `JELLYFIN_TOKEN` | `jellyfin` | (required by it) | Jellyfin's address and an API key (Dashboard > API Keys). |
 | `WEBHOOK_URL` | `webhook` | (its argument) | Where to POST the job's summary, if not given as the argument. |
-| `CLEANUP_PATTERNS` | the `cleanup` built-in | the list in section 1 | Patterns separated by spaces, when the step has no arguments. |
-| `BY_DATE_FORMAT` | `by-date` | `%Y/%m` | The folders' `date` format, when the entry has no argument. |
-| `ARCHIVE_IMAGE` | `archive` | `alpine:3.20` | The image its `tar` runs in. |
+| `CLEANUP_PATTERNS` | the `cleanup` built-in | `*.nfo *.sfv *.srr *.url *.lnk *.exe *.md5 *.par2 Thumbs.db .DS_Store *sample.* *sample/**` | Globs separated by spaces, when the step is given none. |
 
 And their arguments:
 
-| Entry or step | Kind | Arguments |
+| Script or step | Kind | Arguments |
 |---|---|---|
-| `copy`, `flatten` | `dir/` | `[globs]`: only the files they name are placed (default: all); the rest stay, with the reason |
-| `null` | `dir/` | none |
-| `by-date` | `dir/` | `[FORMAT] [globs]`: the folders' `date` format (the first argument, if it has a `%`), then globs as for `copy` |
-| `archive` | `dir/` | none |
-| `prefix`, `suffix` | `file/` | `[--file-date] [TEXT]`: TEXT is a `date` format (default `%Y%m%d-%H%M%S_` / `_%Y%m%d-%H%M%S`); the time is the job's, or with `--file-date` each file's modification time |
-| `each` | `dir/` | `ENTRY [arguments]`: hopper puts it in front of `file/` entries itself; you never name it |
+| `move`, `copy`, `rename` | process | `[TEMPLATE] [GLOB...] [TEMPLATE GLOB...]...`: rules; each file goes to the first whose globs name it ([builtins.md](builtins.md#move-copy-rename)) |
+| `none` (`null`) | either | none, and alone |
+| `delete` | built-in step | `[GLOB...]`, default `*` |
+| `cleanup` | built-in step | `[GLOB...]`, default `CLEANUP_PATTERNS`, else the junk list |
 | `gotify` | postprocess | `[problems]`: only jobs that failed or left files |
 | `jellyfin` | postprocess | none |
 | `webhook` | postprocess | `[URL]` |
-| `null` | postprocess | none |
+| `*` | postprocess | none: every script in `/postprocess` |
 
 ---
 
 ## 7. The example modules
 
 In `examples/modules`, each a folder you could make a repo of. Mount one
-at `/process`; its README has the details.
+at `/process`; its README has the details, and its `test.sh` the stand-ins
+for running it by hand.
 
 | Module | Variable | Default | Meaning |
 |---|---|---|---|
@@ -358,7 +397,7 @@ at `/process`; its README has the details.
 | | `BEETS_IMAGE` | `lscr.io/linuxserver/beets:latest` | |
 | | `BEETS_PLUGINS` | your config's plugins, else `musicbrainz chroma` | Instead of the config's plugins line. `musicbrainz` is added if missing: since beets 2 it's a plugin. |
 | | `BEETS_PATH` | `$albumartist - $album - $disc-$track - $title` | The name under the output folder, when your config has no paths. |
-| | `BEETS_CONFIG` | `_beets.yaml` beside the entry | Another beets config of yours, as hopper sees it. |
+| | `BEETS_CONFIG` | `_beets.yaml` in the module | Another beets config of yours, as hopper sees it. |
 | `hopper-wrtag` | `WRTAG_IMAGE` | `sentriz/wrtag:latest` | |
 | `hopper-ebooks` | `EBOOK_TOOLS_IMAGE` | `ghcr.io/yeroc03/ebook-tools:latest` | Also used by its `calibre-add` postprocess script. |
 | | `ISBN_METADATA_FETCH_ORDER` | `Amazon.com,Google` | |
@@ -368,6 +407,7 @@ at `/process`; its README has the details.
 | | `FFMPEG_CPUS` | no limit | `docker run --cpus` for ffmpeg. |
 | | `FFMPEG_EXTENSIONS` | common video extensions | Which files are videos; others are left (they go to unprocessed). |
 | | arguments | AV1 (SVT-AV1, CRF 32, preset 6), audio and subtitles copied | `[--ext EXT] [ffmpeg output options]`: the result's extension (default `mkv`) and the options for it |
+| `hopper-archive` | `ARCHIVE_IMAGE` | `alpine:3.20` | The image its `tar` runs in. Takes no arguments. |
 
 ---
 
@@ -398,8 +438,8 @@ restarts.
 | `stop [JOB]` | stop the running job (or cancel a queued dry run); its files go to unprocessed |
 | `retry JOB` | put a job's leftovers through again: a leftover whose original is still in the input folder is queued from it; one whose original has gone (`delete`, Syncthing) is put back where it arrived; one whose name a new file has taken since stays put |
 | `post JOB` | run a job's postprocess steps again |
-| `reset now\|null` | count what's in the input folder now as seen (`now`) or as new (`null`) |
-| `dry-run [--source DIR] [--process "ENTRY ARGS"] [--limit N] [--wait]` | run an entry over a folder (default: the input folder) and report what it would do, placing nothing; `--process` tries a different entry or arguments |
+| `reset now\|all` | count what's in the input folder now as seen (`now`) or as new (`all`) |
+| `dry-run [--source DIR] [--process "WHAT ARGS"] [--limit N] [--wait]` | run the process over a folder (default: the input folder) and report what it would do, placing nothing; `--process` tries other arguments (`'. TheTVDB "{n}"'`) or a library script |
 
 Each waits for the hopper's answer unless given `--no-wait`.
 
@@ -413,7 +453,7 @@ Each waits for the hopper's answer unless given `--no-wait`.
 | `--json` | | on reading commands: print JSON (what the web UI reads) |
 
 Reading commands: `status`, `jobs [--dry] [--limit N] [--before ID]`,
-`dry-runs`, `job JOB`, `log JOB [--tail N]`, `waiting`,
+`job JOB`, `log JOB [--tail N]`, `waiting`,
 `unprocessed [--limit N]`, `history [--job JOB] [--limit N] [--before ID]`,
 `scripts`, `report JOB`, `check`, `health [--max-age SECONDS]`, `version`.
 A job is named in full (`movies-0017`) or by number (`17`, `dry-3`).

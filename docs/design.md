@@ -42,7 +42,7 @@ To files, five verbs:
 | Verb | What hopper does | Where |
 |---|---|---|
 | copy/move | stage the batch into the job (reflinks), place results, gather leftovers, put leftovers back on `retry` | `stager`, `jobs`, `publisher`, `fsops` |
-| execute | the module's entry (through `each` for `file/`), postprocess scripts, and stopping them and their tool containers | `runner`, `lifecycle`, `docker` |
+| execute | the module's `process.sh`, postprocess scripts, and stopping them and their tool containers | `runner`, `lifecycle`, `docker` |
 | delete | `delete`, `cleanup`, tidying the job folder | `builtins`, `fsops` |
 | log | the database, history, job logs, CHANGES, `why.txt`, `.reasons`, and what the CLI and web UI read | `db`, `post`, `view` |
 | notify | hopper's own alerts (`gotify`, `jellyfin` and `webhook` are executed steps) | `alerts` |
@@ -67,8 +67,8 @@ input folder (Syncthing's _download, another hopper's output, an SMB inbox)
    │  quiet for 120 s, no temp file still growing
    ▼
 .hopper/movies/movies-0017/input/   reflink copies, same layout
-   │  the module's entry: INPUT OUTPUT [arguments]
-   │  (or, for a file/ module, each runs it per file: FILE OUTDIR [arguments])
+   │  the module: process.sh INPUT OUTPUT [arguments]
+   │  (which may hand each file to a script of its own: FILE OUTDIR [arguments])
    ▼
 .hopper/movies/movies-0017/output/  what it finished, under its new names
    │
@@ -97,7 +97,9 @@ combined without any machinery between them:
   share an output (an encode chain and FileBot both filing into one
   `sorted`, each never overwriting the other).
 - **Never two hoppers on one folder.** To feed two pipelines from one
-  folder, a first hopper splits it into two output folders.
+  folder, a first hopper splits it into two output folders: `move` with a
+  rule per kind (`pic/{parent}/{name} *.jpg text/{parent}/{name} *.txt`)
+  does it without a module.
 
 A **group** is a compose stack of related hoppers (media, documents), their
 data folders under `/volume1/docker/hopper/<group>/<name>/data`, and later
@@ -115,12 +117,13 @@ only through `db.py`.
 | `user` | starting as root: the links, the data folder, then becoming PUID:PGID |
 | `fsops` | walking, reflinks, placing without overwriting, identity (inode + generation), links |
 | `model`, `db`, `schema.sql` | the records, and every SQL statement |
-| `scripts` | finding the module's entry (or the library's), postprocess steps, the `#!` line, checksums |
+| `scripts` | finding what runs (the module's `process.sh`, the library's `move`, or `none`), postprocess steps, the `#!` line, checksums |
+| `globs` | the one glob rule, for `delete`, `cleanup` and `move` (pathlib's) |
 | `inventory` | the input folder against the database: arrivals, changes, gone, quiet, temp files |
 | `stager` | filling a job folder, with its copy of the module; rebuilding one after a restart |
 | `runner` | one script as a child process, polled, stoppable with everything it started |
 | `docker` | the two things hopper asks Docker: remove a job's labelled containers; its own mounts |
-| `jobs` | a job folder: tracing what the entry did, comparing and placing, getting a raw original back |
+| `jobs` | a job folder: tracing what the module did, comparing and placing, getting a raw original back |
 | `publisher` | deciding each file's outcome and carrying it out; dry-run reports |
 | `builtins` | the `delete` and `cleanup` steps |
 | `post` | the CHANGES file, and noting leftovers a postprocess script deleted |
@@ -131,8 +134,9 @@ only through `db.py`.
 | `view` | everything there is to know, as plain data (the web UI's side) |
 | `checks`, `cli` | `hopper check`, and the command |
 
-The library (`scripts/`) and `each` are outside the core: hopper only knows
-to put `each` in front of a `file/` entry.
+The library (`scripts/`: `move`, `gotify` ...) and the module template
+(`template/`) are outside the core: hopper only knows to ask `move
+--check` about its rules in `hopper check`.
 
 ## Decisions, and why
 
@@ -171,17 +175,29 @@ filesystem without reflinks hopper makes real copies (and says so), unless
 told `HOPPER_STAGING=reflink`.
 
 **A module sees only two folders**, and the arguments the hopper gives it.
-No paths to the library, no database, no hopper API. A module can be
-written, tested and reused without hopper, and hopper can't be broken by
-one: it decides what happened by looking. So a module is often ten lines:
-the guarantees (never overwrite, nothing lost, every step can run twice)
-are hopper's.
+No database, no hopper API. A module can be written, tested and reused
+without hopper, and hopper can't be broken by one: it decides what
+happened by looking. So a module is often ten lines: the guarantees (never
+overwrite, nothing lost, every step can run twice) are hopper's. Testing
+one is running it: two folders side by side, samples in the first. Its
+`test.sh` stands in for hopper's variables, read by `_hopper.sh` only when
+`HOPPER_ENABLED` isn't 1, so `process.sh` is the same file under hopper and
+by hand.
 
-**Two granularities, one contract each.** A `dir/` entry gets the whole
-job; a `file/` entry gets one file and an empty folder, and the library's
-`each` runs it per file. A module is one or the other, so which contract an
-entry speaks is never a guess. Writing for one file is simpler, and `each`
-gives one-bad-file-doesn't-fail-the-job for free.
+**One contract: `process.sh INPUT OUTPUT [arguments]`.** A module is a
+folder with one `process` file at its top, and that's all hopper runs.
+0.2's drafts had two contracts (a `dir/` entry for the whole job, a
+`file/` entry run per file by the library's `each`) and named entries
+inside a module; hopper had to find the entry, pick the contract and put
+`each` in front. Now that's the module's business, done by an adapter
+(`_hopper.sh`, from `template/`) that every module carries:
+`each_file SCRIPT` hands each file to a single-file script, and the same
+adapter supplies `test.sh`'s stand-ins when there's no hopper. hopper
+gets simpler, a module reads top to bottom from the one file hopper runs,
+and a single-file tool from elsewhere fits unchanged behind `each_file`.
+`HOPPER_PROCESS`'s first word says which thing runs (`.` the module,
+`copy` the library, `none` nothing), so the setting reads correctly
+without knowing what's mounted; unset, it's `.`.
 
 **A job runs its own copy of the module.** Taken when the job starts, kept
 in the job folder with its checksum recorded: pulling a module's repo
@@ -212,15 +228,15 @@ sees the job arrive together. Each answer is kept with the taken file's
 inode, size and time, and the link still has the final say if the name
 changes hands in between.
 
-**Failure means nothing placed.** An entry that exits non-zero has said
+**Failure means nothing placed.** A module that exits non-zero has said
 "this went wrong", so none of its output is trusted: every input goes back
 raw. A tool that merely matched nothing should exit 0 and leave the files.
-(`each` decides per file, so a `file/` module's one bad file doesn't fail
-the job.)
+(`each_file` decides per file, so a module that works a file at a time
+doesn't fail the job for one bad file.)
 
 **Leftovers are raw, grouped by job, with reasons.** `_unprocessed/movies-0017`
 holds the job's leftovers exactly as they arrived, at their original paths,
-with `why.txt`: the reason the entry wrote to `.reasons`, else "left in the
+with `why.txt`: the reason the module wrote to `.reasons`, else "left in the
 job folder". They gather inside the job folder first and move with one
 rename, so a folder in the unprocessed folder is always complete. Job names
 carry the hopper's name, so hoppers can share an unprocessed folder.
@@ -250,11 +266,21 @@ there is placed. And it must never tidy up: an input it deletes counts as
 consumed (made into something), so `rm -r "$1"/*` at the end would make
 every unused file vanish from the record of what's left over.
 
-**Filters name what you want.** The library's `copy`, `flatten` and
-`by-date` take globs naming what to place, like `cp *.txt`; what they don't
-name is set aside. `cleanup`'s globs name what to throw away. So what
+**Filters name what you want.** The library's `move` (also `copy` and
+`rename`) takes globs naming what to place, like `cp *.txt`; what they
+don't name is set aside. `cleanup`'s globs name what to throw away. So what
 nobody named either way is kept, never placed by accident and never
 deleted.
+
+**Moving by name is one mechanism.** Every way of filing a file by its own
+path and a time (as it arrived, without folders, by date, a date in front,
+a word at the end) is the same thing: work out a new path, then `mv`. So
+it's one script with a template (`{parent}`, `{name}`, `{stem}`,
+`{suffix}` from pathlib, `{date}` and `{mtime}` with strftime formats),
+under three names that say what you mean. Several rules, first match wins,
+route files by kind; that's still one decision per file, so it's still one
+process step. A chain of decisions is a chain of hoppers, where each stage
+stays visible and recoverable.
 
 **Retry puts things back.** `retry` sends a job's leftovers through again:
 from their originals if they're still in the input folder, else by putting
@@ -309,14 +335,14 @@ share a workspace; the second finds the lock held and waits, saying
 "locked".
 
 **Dry runs have their own names.** `movies-dry-0003` runs the hopper's
-entry (or another) over any folder, the output folder included, places
+process (or another) over any folder, the output folder included, places
 nothing, and writes a report: what each file would become (`process`,
 `unchanged`, `duplicate`, `clash`, `unprocessed`, `consumed`, `extra`).
 
 **Starting over.** `reset now` counts everything in the input folder as
-seen; `reset null` makes it all new, which is also how a hopper pointed at
+seen; `reset all` makes it all new, which is also how a hopper pointed at
 a static folder of unsorted files processes it. A new hopper starts as
-`reset now` (or `null`, with `HOPPER_FIRST_SCAN=null`).
+`reset now` (or `all`, with `HOPPER_FIRST_SCAN=all`).
 
 ## What the database keeps
 
@@ -324,9 +350,9 @@ a static folder of unsorted files processes it. A new hopper starts as
 |---|---|---|
 | `state` | (one row) | paused, status in a word, reset time and mode |
 | `files` | file ever seen in the input folder | path, inode, size, mtime, state (`waiting`, `in_job`, `handled`, `gone`) |
-| `jobs` | job or dry run | name, kind and number, state, attempt, entry and its module's checksum, exit code, reason, progress, counts |
+| `jobs` | job or dry run | name, kind and number, state, attempt, the process script and its module's checksum, exit code, reason, progress, counts |
 | `job_files` | input of a job | original inode, the copy's inode and generation, outcome, where it ended up, why, when `delete` removed its original |
-| `job_extras` | file an entry made | outcome, where it ended up, why |
+| `job_extras` | file a module made | outcome, where it ended up, why |
 | `post_runs` | postprocess step run | exit code, reason |
 | `history` | event | the timeline `hopper history` shows |
 | `kv` | small fact | schema version, the hopper's id, the config snapshot for the web UI |
@@ -357,15 +383,12 @@ seen), and watch a few jobs.
 
 ## Open questions
 
-- **`copy`** is the name of the library entry that places files as they
-  arrived. It *moves* inside the job folder (the originals are never
-  touched either way). `file`, `place` or `as-is` might say it better.
 - **Hints.** A web UI action "sort this leftover as *Title (Year)*" needs a
-  way to hand an entry a hint per file. Likely a `hints.tsv` in the job
+  way to hand a module a hint per file. Likely a `hints.tsv` in the job
   folder; to be designed with the UI.
 - **Long jobs.** A restart reruns an interrupted job from the start. An
   encoding hopper gets `HOPPER_MAX_FILES=1` so a rerun costs one file.
-- **Parallel `each`.** Running a `file/` entry on several files at once.
+- **Parallel `each_file`.** Running a single-file script on several files at once.
   Not needed yet: Docker's limits and one job at a time are enough.
 - **Split albums.** A release whose files arrive in two bursts more than
   the quiet time apart becomes two jobs. Raise `HOPPER_QUIET_SECONDS` for

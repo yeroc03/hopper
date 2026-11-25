@@ -1,22 +1,23 @@
-"""Scripts: finding a hopper's process entry and postprocess steps, and how to run one.
+"""Scripts: finding a hopper's process script and postprocess steps, and how to run one.
 
-**Process.** The process side is a module, mounted at ``/process``. A module
-has a ``dir/`` folder or a ``file/`` folder, never both, and the folder names
-its contract:
+**Process.** There is one contract::
 
-- ``dir/``: each entry is run once per job as ``entry INPUT OUTPUT [args]``;
-- ``file/``: each entry is run once per file as ``entry FILE OUTDIR [args]``,
-  by the library's ``each``, which hopper puts in front of it by itself.
+    process.sh INPUT OUTPUT [arguments]
 
-Entries are the scripts in that folder. Names starting with ``_`` are
-helpers: they never run by themselves. ``HOPPER_PROCESS`` names the entry to
-run and its arguments; without it, the folder's only entry runs.
+INPUT holds copies of the job's files, OUTPUT is empty; what the script
+moves to OUTPUT is placed, what it leaves is set aside. The first word of
+``HOPPER_PROCESS`` names what runs, the rest are its arguments:
 
-hopper's own library (``library_dir``, in the image) has the same layout:
-``dir/`` and ``file/`` entries anyone can name, and ``postprocess/``. A name is
-looked up in ``/process`` first, then the library, so an entry of yours
-replaces a library one of the same name. A name may leave out its extension:
-``filebot`` finds ``filebot.sh``.
+- ``.`` (or ``process``, or ``process.sh``, ``process.py`` ...): the module
+  mounted at ``/process``: the one file called ``process``, with any
+  extension, at its top. Unset, ``HOPPER_PROCESS`` means ``.``.
+- a name from hopper's library (``library_dir``/process: ``move``, also
+  called ``copy`` and ``rename``), with or without its extension;
+- ``none`` (or ``null``): nothing runs; every file of the job is set aside.
+
+How a module does its work (all at once, one file at a time through
+``each_file``, in a tool container) is its own business: the adapter in
+hopper's ``template/`` gives it the means.
 
 **Postprocess.** ``HOPPER_POSTPROCESS`` lists the steps, in order, each with
 its arguments: built-ins (``delete``, ``cleanup``), your scripts in
@@ -24,9 +25,10 @@ its arguments: built-ins (``delete``, ``cleanup``), your scripts in
 ``/postprocess`` runs, in name order, like run-parts.
 
 Dotfiles, editor backups (``*~``) and ``*.disabled``, ``*.md``, ``*.txt`` files
-are never scripts. A script runs through the interpreter on its ``#!`` line,
-read here rather than by the kernel, so a script copied over SMB without its
-execute bit still runs. A script without one runs with bash.
+are never scripts, nor are names starting with ``_`` (helpers). A script runs
+through the interpreter on its ``#!`` line, read here rather than by the
+kernel, so a script copied over SMB without its execute bit still runs. A
+script without one runs with bash.
 """
 from __future__ import annotations
 
@@ -34,17 +36,15 @@ import hashlib
 import shlex
 from dataclasses import dataclass
 from pathlib import Path
-from typing import List, Optional, Sequence, Tuple, Union
+from typing import List, Optional, Sequence, Union
 
-PROCESS = "process"
+PROCESS = "process"               # the module's process script: process.sh, process.py ...
 POSTPROCESS = "postprocess"
-DIR = "dir"                  # the directory contract: entry INPUT OUTPUT [args]
-FILE = "file"                # the file contract: entry FILE OUTDIR [args], run by `each`
-CONTRACTS = (DIR, FILE)
-EACH = "each"                # the library entry that runs a file/ entry once per file
+MODULE = "."                      # in HOPPER_PROCESS: the module mounted at /process
 
 # Built-in postprocess steps: hopper does these itself (see ``hopper.builtins``).
 BUILTINS = ("delete", "cleanup")
+NONE = "none"                     # HOPPER_PROCESS none (or null): nothing runs
 ALL_STEPS = "*"                   # in HOPPER_POSTPROCESS: every script in /postprocess
 
 NOT_SCRIPTS = (".disabled", ".md", ".txt", ".bak", ".orig")
@@ -57,27 +57,34 @@ class ScriptError(Exception):
 
 @dataclass(frozen=True)
 class Script:
-    name: str                  # as found: filebot.sh
-    path: Path
-    args: Tuple[str, ...] = ()
+    name: str                  # as found: process.sh, move.py, copy
+    path: Optional[Path]       # None for process none
+    args: tuple = ()
     from_library: bool = False
-    contract: str = DIR        # process entries: dir or file
 
     @property
     def label(self) -> str:
         return " ".join((self.name, *self.args))
 
     @property
-    def folder(self) -> Path:
-        """The folder it came from: the module's dir/ or file/, copied into each job."""
-        return self.path.parent
+    def folder(self) -> Optional[Path]:
+        """The folder it came from (the module, or the library's process/): each job
+        runs from its own copy of it."""
+        return self.path.parent if self.path else None
+
+    @property
+    def is_none(self) -> bool:
+        return self.path is None
+
+
+NOTHING = Script(NONE, None, from_library=True)
 
 
 @dataclass(frozen=True)
 class Builtin:
     """A postprocess step hopper does itself."""
     name: str
-    args: Tuple[str, ...] = ()
+    args: tuple = ()
 
     @property
     def label(self) -> str:
@@ -122,61 +129,50 @@ def entries(folder: Path) -> List[Path]:
                   key=lambda p: p.name)
 
 
-def contract(module: Path) -> Optional[str]:
-    """dir or file: which folder a module has. None if it has neither (or isn't there).
-    Raises ScriptError if it has both: a module has one granularity."""
-    found = [c for c in CONTRACTS if (module / c).is_dir()]
+def is_module_name(word: str) -> bool:
+    """Whether a HOPPER_PROCESS first word means the mounted module: ".", "process",
+    "process.sh", "process.py" ..."""
+    return word == MODULE or word.split(".", 1)[0] == PROCESS
+
+
+def module_script(process_dir: Path) -> Path:
+    """The module's process script: the file at its top called process, with any extension."""
+    found = _matches(process_dir, PROCESS)
     if len(found) > 1:
-        raise ScriptError(f"{module} has both dir/ and file/: a module is one or the other "
-                          "(split it into two modules)")
-    return found[0] if found else None
+        raise ScriptError(f"{process_dir} has {len(found)} process scripts ("
+                          + ", ".join(p.name for p in found) + "): a module has one")
+    if found:
+        return found[0]
+    hint = ""
+    if (process_dir / "dir").is_dir() or (process_dir / "file").is_dir():
+        hint = (": a module now has one process.sh at its top, in place of dir/ or file/ "
+                "(see docs/scripts.md)")
+    elif not process_dir.is_dir():
+        hint = " (nothing is mounted there)"
+    raise ScriptError(f"no process script in {process_dir}{hint}")
 
 
 def find_process(named: Optional[Sequence[str]], process_dir: Path, library_dir: Path) -> Script:
-    """The process entry to run: named (with its arguments), else the module's only entry.
-    Raises ScriptError when there's none."""
-    mine = contract(process_dir)
-    if named:
-        name, args = named[0], tuple(named[1:])
-        places = ([(process_dir / mine, mine, False)] if mine else []) + \
-            [(library_dir / c, c, True) for c in CONTRACTS]
-        library_hits: List[Tuple[Path, str]] = []
-        for folder, kind, library in places:
-            found = _matches(folder, name)
-            if len(found) > 1:
-                raise ScriptError(f"process entry {name!r} matches more than one file in "
-                                  f"{folder}: " + ", ".join(p.name for p in found))
-            if found and not library:
-                return Script(found[0].name, found[0], args, False, kind)
-            if found:
-                library_hits.append((found[0], kind))
-        if len(library_hits) > 1:
-            raise ScriptError(f"hopper's library has {name!r} in both dir/ and file/")
-        if library_hits:
-            path, kind = library_hits[0]
-            return Script(path.name, path, args, True, kind)
-        where = f"{process_dir / mine}" if mine else f"{process_dir} (which has no dir/ or file/)"
-        raise ScriptError(f"no process entry named {name!r} in {where} or in hopper's library "
-                          f"({library_dir}/dir, {library_dir}/file)")
-    if mine is None:
-        raise ScriptError(f"no process module: {process_dir} has no dir/ or file/ folder, "
-                          "and HOPPER_PROCESS names no library entry")
-    found = entries(process_dir / mine)
-    if len(found) == 1:
-        return Script(found[0].name, found[0], (), False, mine)
-    if not found:
-        raise ScriptError(f"{process_dir / mine} has no entry (helpers starting with _ "
-                          "don't count)")
-    raise ScriptError(f"{process_dir / mine} has {len(found)} entries ("
-                      + ", ".join(p.name for p in found) + "): name one with HOPPER_PROCESS")
-
-
-def each_script(library_dir: Path) -> Path:
-    """The library's `each`, which runs a file/ entry once per file."""
-    found = _matches(library_dir / DIR, EACH)
-    if not found:
-        raise ScriptError(f"hopper's library has no {EACH} in {library_dir / DIR}")
-    return found[0]
+    """What runs: the module's process script, a library script, or nothing (none).
+    named is HOPPER_PROCESS as words; None means unset, which is the module."""
+    if named is not None and (not named or (named[0] in ("none", "null") and len(named) == 1)):
+        return NOTHING
+    words = list(named) if named else [MODULE]
+    name, args = words[0], tuple(words[1:])
+    if is_module_name(name):
+        entry = module_script(process_dir)
+        if name not in (MODULE, PROCESS) and name != entry.name:
+            raise ScriptError(f"HOPPER_PROCESS names {name}, but the module's process script "
+                              f"is {entry.name}")
+        return Script(entry.name, entry, args, False)
+    found = _matches(library_dir / PROCESS, name)
+    if len(found) > 1:
+        raise ScriptError(f"{name!r} matches more than one file in hopper's library: "
+                          + ", ".join(p.name for p in found))
+    if found:
+        return Script(found[0].name, found[0], args, True)
+    raise ScriptError(f"{name!r} isn't in hopper's library ({library_dir / PROCESS}); for "
+                      f"the module at {process_dir}, write . as the first word")
 
 
 def find_postprocess(name: str, postprocess_dir: Path, library_dir: Path,
@@ -200,7 +196,7 @@ def postprocess_steps(named: Optional[Sequence[Sequence[str]]], postprocess_dir:
     found: List[Step] = []
     for entry in named:
         if entry[0] == ALL_STEPS:
-            found += [Script(p.name, p, tuple(entry[1:])) for p in entries(postprocess_dir)]
+            found += [Script(p.name, p) for p in entries(postprocess_dir)]
             continue
         if entry[0] in BUILTINS:
             found.append(Builtin(entry[0], tuple(entry[1:])))
@@ -213,9 +209,9 @@ def postprocess_steps(named: Optional[Sequence[Sequence[str]]], postprocess_dir:
 
 
 def library(library_dir: Path) -> dict:
-    """What ships in the image: {"dir": [...], "file": [...], "postprocess": [...]}."""
+    """What ships in the image: {"process": [...], "postprocess": [...]}."""
     return {kind: [p.name for p in entries(library_dir / kind)]
-            for kind in (DIR, FILE, POSTPROCESS)}
+            for kind in (PROCESS, POSTPROCESS)}
 
 
 # -- running ---------------------------------------------------------------------------------
@@ -235,9 +231,11 @@ def argv(path: Path, args: Sequence[str] = ()) -> List[str]:
     return [*interpreter, str(path), *args]
 
 
-def checksum(folder: Path) -> str:
+def checksum(folder: Optional[Path]) -> Optional[str]:
     """A checksum of every file in a folder, names and contents: tells two versions of a
     module apart without knowing anything about git."""
+    if folder is None:
+        return None
     h = hashlib.sha256()
     for path in sorted(p for p in folder.rglob("*") if p.is_file() and ".git" not in p.parts):
         h.update(str(path.relative_to(folder)).encode() + b"\0")

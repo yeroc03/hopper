@@ -6,7 +6,7 @@
     share/processed            the output folder
     share/_unprocessed         the unprocessed folder
     share/.hopper/<name>       the workspace
-    process/dir                "your" module (process/file for a file/ module)
+    process/                   "your" module: its process.sh (and helpers)
     postprocess/               "your" postprocess scripts
     data/                      hopper's database, logs, requests
 
@@ -43,6 +43,7 @@ from hopper.manager import Manager  # noqa: E402
 from hopper.model import JobState  # noqa: E402
 
 LIBRARY = REPO / "scripts"
+TEMPLATE = REPO / "template"
 FAKE_BIN = HERE / "bin"
 
 # hopper logs warnings and errors as it works; tests provoke plenty on purpose.
@@ -141,12 +142,25 @@ class Env:
         return self.manager.db
 
     def script(self, kind: str, name: str, body: str, shebang: str = "#!/bin/bash") -> Path:
-        """A script of "yours": kind "process" (a dir/ entry), "file" (a file/ entry) or
-        "postprocess"."""
-        folder = {"process": self.module / "dir", "file": self.module / "file",
-                  "postprocess": self.post_dir}[kind]
-        folder.mkdir(parents=True, exist_ok=True)
-        path = folder / name
+        """A script of "yours". kind "process": the module's process script (process.sh,
+        or process.py for name x.py: the name is only for its extension); "file": a script
+        run once per file, which the module's process.sh hands each file to through the
+        template's each_file (the template's _hopper.sh and _each.py are copied in);
+        "postprocess": a script in /postprocess."""
+        if kind == "process":
+            path = self.module / ("process" + Path(name).suffix)
+        elif kind == "file":
+            path = self.module / name
+            for helper in ("_hopper.sh", "_each.py"):
+                shutil.copy(TEMPLATE / helper, self.module / helper)
+            (self.module / "process.sh").write_text(
+                "#!/bin/bash\nset -euo pipefail\n"
+                'here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)\n'
+                'source "$here/_hopper.sh" "$1" "$2"\nshift 2\n'
+                f'each_file "$here/{name}" "$@"\n')
+        else:
+            path = self.post_dir / name
+        path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(f"{shebang}\n{body.strip()}\n")
         return path
 

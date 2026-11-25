@@ -26,6 +26,7 @@ if (( ${#books[@]} == 0 )); then
 fi
 
 # The share is mounted at the same path it has on the NAS, as in hopper.
-docker run --rm --label "$HOPPER_LABEL" --user "$HOPPER_USER" \
+docker run --rm --label "${HOPPER_LABEL:-hopper.job=test}" \
+    --user "${HOPPER_USER:-${SUDO_UID:-$(id -u)}:${SUDO_GID:-$(id -g)}}" \
     -v "$share:$share" -e HOME=/tmp \
     "$image" calibredb add --with-library="$library" "${books[@]}"

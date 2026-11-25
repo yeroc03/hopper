@@ -1,0 +1,63 @@
+#!/bin/bash
+# module-repo: make a module's own repository from hopper's copy, or refresh one.
+#
+#   tools/module-repo MODULE DEST
+#
+#   MODULE  a module in examples/modules (hopper-filebot ...), or the path to one
+#   DEST    the repository's folder:
+#             - not there yet: it's made, with git init and a first commit;
+#             - a clone of the module's repository: its files are replaced by
+#               the module's (everything but .git), and nothing is committed,
+#               so you can look at git diff and commit yourself.
+#
+# A module's repository is the module as hopper's repository keeps it
+# (process.sh, test.sh, README.md and its own files), plus hopper's LICENSE,
+# with the adapter files (_hopper.sh, and _each.py if it uses it) refreshed
+# from hopper's template/.
+#
+# To start a new module, copy template/ instead: it works as it is.
+#
+# A clone is only refreshed if its README.md starts with "# MODULE", so a
+# wrong DEST is refused rather than emptied.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+repo=$(cd "$here/.." && pwd)
+die() { echo "module-repo: $*" >&2; exit 2; }
+(( $# == 2 )) || die "usage: module-repo MODULE DEST"
+module=$1
+dest=$2
+if [[ ! -d $module && -d $repo/examples/modules/$module ]]; then
+    module=$repo/examples/modules/$module
+fi
+compgen -G "$module/process*" > /dev/null || die "$module isn't a module (no process.sh)"
+module=$(cd "$module" && pwd)
+name=$(basename "$module")
+
+if [[ -e $dest ]]; then
+    [[ -d $dest/.git ]] || die "$dest is there and isn't a git repository"
+    first=$(head -n 1 "$dest/README.md" 2>/dev/null || true)
+    [[ $first == "# $name" ]] || die "$dest/README.md doesn't start with \"# $name\": not refreshing it"
+    find "$dest" -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
+    fresh=
+else
+    mkdir -p "$dest"
+    fresh=1
+fi
+cp -a "$module/." "$dest/"
+cp "$repo/LICENSE" "$dest/LICENSE"
+for helper in _hopper.sh _each.py; do
+    if [[ -e $dest/$helper ]]; then
+        cp "$repo/template/$helper" "$dest/$helper"
+    fi
+done
+
+if [[ -n $fresh ]]; then
+    git -C "$dest" init -q -b main
+    git -C "$dest" add -A
+    git -C "$dest" commit -q -m "$name: a hopper module, from hopper's examples/modules"
+    echo "module-repo: made $dest ($(git -C "$dest" log --oneline | head -n 1))"
+    echo "  push it: git -C $dest remote add origin URL && git -C $dest push -u origin main"
+else
+    echo "module-repo: refreshed $dest from $module; nothing committed:"
+    git -C "$dest" status --short
+fi

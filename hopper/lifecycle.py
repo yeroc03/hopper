@@ -23,8 +23,10 @@ after a restart ``recover`` knows where every job was and carries on:
 "Failed" means the process script didn't finish with exit code 0: nothing
 was published, and the job's files are in its unprocessed folder, raw.
 
-A ``file/`` entry runs through the library's ``each``, which hopper puts in
-front of it: ``each INPUT OUTPUT ENTRY [args]``.
+The process script runs as ``SCRIPT INPUT OUTPUT [args]``, from the job's
+own copy of its module. With ``HOPPER_PROCESS: none`` nothing runs: the job
+is staged as usual and goes straight on to publishing, which sets every
+file aside, raw.
 """
 from __future__ import annotations
 
@@ -81,17 +83,26 @@ class Lifecycle:
     def label(self, job: Job) -> str:
         return docker.label(self.hopper_id, job.name)
 
+    def note(self, job: Job, text: str) -> None:
+        """A line in the job's log, for what hopper does itself (no script writes it)."""
+        path = self.log_path(job)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path, "a") as fh:
+            fh.write(f"== {self.db.now()} {job.name} {text}\n")
+
     def env(self, job: Job, folder: Optional[jobs.Folder], **extra) -> Dict[str, str]:
         """The environment a script runs with: the container's, without hopper's own
         settings, plus what the script may want to know about its job."""
         env = {k: v for k, v in self.base_env.items() if not k.startswith("HOPPER_")}
         env.update({
+            "HOPPER_ENABLED": "1",
             "HOPPER_NAME": self.cfg.name,
             "HOPPER_JOB": job.name,
             "HOPPER_LABEL": self.label(job),
             "HOPPER_CONTAINER": f"hopper-{job.name}",
             "HOPPER_USER": f"{os.getuid()}:{os.getgid()}",
             "HOPPER_WORKSPACE": str(self.cfg.workspace_dir),
+            "HOPPER_LIBRARY_DIR": str(self.cfg.library_dir),
             "HOPPER_DRY_RUN": "1" if job.kind == KIND_DRY else "0",
         })
         if folder is not None:
@@ -101,7 +112,7 @@ class Lifecycle:
         return env
 
     def resolve(self, named=None) -> scripts.Script:
-        """The process entry to run: named (a dry run's choice), else the hopper's."""
+        """What to run: named (a dry run's choice), else the hopper's."""
         return scripts.find_process(named or self.cfg.process, self.cfg.process_dir,
                                     self.cfg.library_dir)
 
@@ -121,7 +132,8 @@ class Lifecycle:
             for f in chosen:
                 self.db.job_files.add(job.id, f.path, f.inode, f.size, f.mtime_ns)
             self.db.files.set_state([f.id for f in chosen], FileState.IN_JOB, job.id)
-            self.db.history.add("job started", job.name, f"{len(chosen)} files, {script.label}")
+            files = "1 file" if len(chosen) == 1 else f"{len(chosen)} files"
+            self.db.history.add("job started", job.name, f"{files}, {script.label}")
         job = self.reload(job)
         self.launch(job, script, self.cfg.input_dir)
         return self.reload(job)
@@ -180,24 +192,18 @@ class Lifecycle:
             self.db.jobs.update(job.id, reason="nothing left to run the script on", exit_code=None,
                                 state=JobState.PUBLISHING if real else JobState.REPORTING)
             return
-        module = folder.module(script.contract)
-        entry = module / script.name
-        env = self.env(job, folder, HOPPER_SCRIPT_DIR=str(module))
-        args = [str(folder.input), str(folder.output), *script.args]
-        command = scripts.argv(entry, args)
-        if script.contract == scripts.FILE:
-            try:
-                each = scripts.each_script(self.cfg.library_dir)
-            except scripts.ScriptError as exc:
-                self.db.jobs.update(job.id, reason=str(exc), exit_code=None,
-                                    state=JobState.PUBLISHING if real else JobState.REPORTING)
-                return
-            command = scripts.argv(each, [str(folder.input), str(folder.output), str(entry),
-                                          *script.args])
+        if script.is_none:                  # HOPPER_PROCESS none: every file is set aside
+            self.note(job, f"none: nothing runs; {staged} files will be kept raw")
+            self.db.jobs.update(job.id, exit_code=0, started_at=self.db.now(),
+                                state=JobState.PUBLISHING if real else JobState.REPORTING)
+            return
+        entry = folder.module / script.name
+        env = self.env(job, folder, HOPPER_SCRIPT_DIR=str(folder.module))
+        command = scripts.argv(entry, [str(folder.input), str(folder.output), *script.args])
         child = Child(command, folder.root, env, self.log_path(job),
                       self.cfg.process_timeout_minutes * 60, self.clock)
         child.start(header=f"== {self.db.now()} {job.name}: {script.label} "
-                           f"({script.contract}/, attempt {job.attempt})")
+                           f"(attempt {job.attempt})")
         self.children[job.id] = child
         self.db.jobs.update(job.id, state=JobState.RUNNING, started_at=self.db.now(),
                             progress=None)
@@ -320,9 +326,7 @@ class Lifecycle:
         except OSError as exc:
             message, code = f"{exc.strerror}: {exc.filename}", 1
             self.db.history.add("postprocess failed", job.name, f"{step.label}: {message}")
-        with open(self.log_path(job), "a") as fh:
-            fh.write(f"== {self.db.now()} {job.name} postprocess: {step.label} (built in): "
-                     f"{message}\n")
+        self.note(job, f"postprocess: {step.label} (built in): {message}")
         self.db.post_runs.finish(run_id, code, message)
         self.post.after(job, step.name)
         self.db.jobs.update(job.id, post_index=job.post_index + 1)
@@ -385,11 +389,10 @@ class Lifecycle:
         self.db.jobs.update(job.id, attempt=attempt, reason=None, exit_code=None)
         job = self.reload(job)
         folder = jobs.Folder(Path(job.folder)) if job.folder else None
-        copied = folder.copied_module() if folder else None
-        copy = copied[1] / job.process_script if copied and job.process_script else None
+        copy = folder.module / job.process_script if folder and job.process_script else None
         try:
             if copy is not None and copy.is_file():
-                script = scripts.Script(copy.name, copy, tuple(job.args), contract=copied[0])
+                script = scripts.Script(copy.name, copy, tuple(job.args))
             else:
                 script = self.resolve(job.command)
         except scripts.ScriptError as exc:

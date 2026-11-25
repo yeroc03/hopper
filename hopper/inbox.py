@@ -17,11 +17,11 @@ Actions and their fields:
     retry                job                 its leftovers whose originals are still in the
                                              input folder go back into the queue
     reset                mode                mode "now" (what's there counts as seen) or
-                                             "null" (what's there is new)
+                                             "all" (what's there is new)
     post                 job                 run the postprocess steps again
     dry_run              source?, process?, limit?
-                                             process is an entry and its arguments, written
-                                             as in a shell: "suffix _%Y%m%d"
+                                             process is what runs and its arguments, as in
+                                             HOPPER_PROCESS: ". TheTVDB {n}", "copy *.mkv"
 
 A job is named in full (movies-0017), by its number (17), or as dry-3.
 An answer is ``{"id": ..., "ok": true|false, "message": "...", "job": "movies-dry-0003"?}``.
@@ -38,7 +38,7 @@ import secrets
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, Iterator, List, Optional, Tuple
+from typing import Dict, Iterator, Optional, Tuple
 
 ACTIONS: Dict[str, Tuple[Tuple[str, ...], Tuple[str, ...]]] = {
     # action: (required fields, optional fields)
@@ -83,8 +83,8 @@ def validate(data: Dict) -> Request:
     for key in required:
         if data.get(key) in (None, ""):
             raise RequestError(f"{action} needs {key}")
-    if action == "reset" and data["mode"] not in ("now", "null"):
-        raise RequestError('reset mode must be "now" or "null"')
+    if action == "reset" and data["mode"] not in ("now", "all"):
+        raise RequestError('reset mode must be "now" or "all"')
     if "limit" in data and data["limit"] is not None:
         if not isinstance(data["limit"], int) or isinstance(data["limit"], bool) or data["limit"] < 1:
             raise RequestError("limit must be a whole number, at least 1")
@@ -173,6 +173,3 @@ def tidy(requests_dir: Path, now: Optional[float] = None) -> None:
         except OSError:
             pass
 
-
-def actions() -> List[str]:
-    return list(ACTIONS)
