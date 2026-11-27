@@ -46,8 +46,9 @@ DEFAULT_PATTERNS = ("*.nfo", "*.sfv", "*.srr", "*.url", "*.lnk", "*.exe", "*.md5
                     "Thumbs.db", ".DS_Store", "*sample.*", "*sample/**")
 
 # Inputs whose originals delete leaves alone whatever the globs: a lost input
-# has no original, and a retried one is waiting to be processed again.
-NOT_DELETED = (Outcome.LOST, Outcome.RETRIED, None)
+# has no original, a retried one is waiting to be processed again, and one
+# being reverted may be about to be copied from it.
+NOT_DELETED = (Outcome.LOST, Outcome.RETRIED, Outcome.REVERTING, None)
 
 
 class BuiltinError(Exception):

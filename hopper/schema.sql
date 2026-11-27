@@ -77,11 +77,18 @@ CREATE TABLE job_files (
     staged_inode INTEGER,                        -- the copy in the job folder: how it's followed
     staged_gen   INTEGER,                        -- its inode's generation (inode numbers get reused)
     outcome      TEXT,                           -- processed | duplicate | unprocessed | trashed | consumed | lost | retried
+                                                 -- (reverting: while revert moves it)
     final_path   TEXT,                           -- where it is now, relative to the folder its outcome names
     reason       TEXT,
     removed      TEXT,                           -- when the built-in delete removed its original
+    reverted     TEXT,                           -- when revert took it out of the output folder
+    reverted_from TEXT,                          -- where it was there, relative to the output folder
     PRIMARY KEY (job_id, path)
 );
+-- Following a file from one hopper to the next (the web UI's trail): by its path
+-- where it arrived, and by where it was placed.
+CREATE INDEX job_files_path ON job_files (path);
+CREATE INDEX job_files_final ON job_files (final_path);
 
 -- Files a process script made that didn't come from input/ (artwork, an encode).
 CREATE TABLE job_extras (
@@ -90,8 +97,13 @@ CREATE TABLE job_extras (
     outcome    TEXT NOT NULL,                    -- processed | duplicate | unprocessed | trashed
     final_path TEXT,                             -- as in job_files
     reason     TEXT,
+    inode      INTEGER,                          -- its identity, as placed (revert checks it)
+    gen        INTEGER,                          -- its inode's generation
+    reverted   TEXT,                             -- as in job_files
+    reverted_from TEXT,
     PRIMARY KEY (job_id, path)
 );
+CREATE INDEX job_extras_final ON job_extras (final_path);
 
 -- Each postprocess step run, built-in or script. A rerun adds rows.
 CREATE TABLE post_runs (

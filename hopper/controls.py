@@ -3,6 +3,11 @@
 Each request gets an answer, ok or not, with a sentence saying what happened
 (see ``inbox`` for the requests themselves). A request that can't be carried
 out changes nothing.
+
+``start`` and ``revert`` change the shares, so they wait until the manager
+has its lock and has checked its folders: at start-up the first pass over
+the inbox leaves them for the second, after the hopper's turn
+(``handle_all(defer=True)``, then ``handle_all()``).
 """
 from __future__ import annotations
 
@@ -13,7 +18,7 @@ import shlex
 from pathlib import Path
 from typing import Callable, Dict, Optional, Tuple
 
-from . import fsops, inbox, scripts
+from . import fsops, inbox, revert, scripts
 from .config import Config
 from .db import Database
 from .inventory import Inventory
@@ -25,27 +30,46 @@ log = logging.getLogger("hopper")
 
 Answer = Tuple[bool, str, Dict]
 
+NEEDS_READY = ("start", "revert")       # wait for the lock and the folders
+
 
 class Controls:
-    def __init__(self, cfg: Config, db: Database, inventory: Inventory, lifecycle: Lifecycle):
+    def __init__(self, cfg: Config, db: Database, inventory: Inventory, lifecycle: Lifecycle,
+                 ready: Callable[[], bool] = lambda: True):
         self.cfg = cfg
         self.db = db
         self.inventory = inventory
         self.lifecycle = lifecycle
+        self.ready = ready
         self.handlers: Dict[str, Callable[[inbox.Request], Answer]] = {
             "pause": self.pause, "resume": self.resume, "stop": self.stop, "retry": self.retry,
             "reset": self.reset, "post": self.post, "dry_run": self.dry_run,
+            "start": self.start, "revert": self.revert,
         }
 
-    def handle_all(self) -> int:
-        """Carry out every request waiting. Returns how many there were."""
+    def handle_all(self, defer: bool = False) -> int:
+        """Carry out every request waiting. Returns how many there were. defer: leave the
+        ones that need a ready hopper for the next pass, if it isn't ready yet."""
         n = 0
         folder = self.cfg.requests_dir
         for path, req, problem in inbox.pending(folder):
-            n += 1
             if req is None:
+                n += 1
                 inbox.reply(folder, path, None, False, f"can't read the request: {problem}")
                 continue
+            if req.action in NEEDS_READY and not self.ready():
+                if defer:
+                    continue
+                row = self.db.state.get()
+                ok, message, extra = False, (
+                    f"{self.cfg.name} isn't ready: {row.status}"
+                    + (f" ({row.status_detail})" if row.status_detail else "")), {}
+                n += 1
+                self.db.history.add(f"request {req.action}", req.get("job"),
+                                    f"refused: {message} (by {req.get('by', '?')})")
+                inbox.reply(folder, path, req.id, ok, message)
+                continue
+            n += 1
             try:
                 ok, message, extra = self.handlers[req.action](req)
             except Refused as exc:
@@ -53,8 +77,10 @@ class Controls:
             except Exception as exc:            # never let a request stop the manager
                 log.exception("request %s failed", req.id)
                 ok, message, extra = False, f"failed: {exc}", {}
-            self.db.history.add(f"request {req.action}", req.get("job"),
-                                f"{'ok' if ok else 'refused'}: {message} (by {req.get('by', '?')})")
+            if not req.get("check"):                      # a revert's check changes nothing
+                self.db.history.add(f"request {req.action}", req.get("job"),
+                                    f"{'ok' if ok else 'refused'}: {message} "
+                                    f"(by {req.get('by', '?')})")
             inbox.reply(folder, path, req.id, ok, message, **extra)
         return n
 
@@ -162,6 +188,66 @@ class Controls:
                         f"folder now) and stay in {folder}")
         return bool(queued or put_back), message, {"queued": queued, "put_back": put_back,
                                                    "stuck": stuck}
+
+    def start(self, req: inbox.Request) -> Answer:
+        """Start the next job now: the files waiting longest (whole releases, up to
+        HOPPER_MAX_FILES), without waiting for the folder to be quiet. Even when paused:
+        asking is explicit, and the hopper stays paused afterwards."""
+        cfg = self.cfg
+        active = self.db.jobs.active()
+        if active:
+            raise Refused(f"{cfg.name} is busy with {active.name}; the next job starts when "
+                          "it's done")
+        result = self.inventory.scan()
+        if result.errors:
+            raise Refused(f"can't read all of {cfg.input_dir}: {result.errors[0]}")
+        if not self.db.files.count(FileState.WAITING):
+            raise Refused(f"nothing is waiting in {cfg.input_dir}")
+        try:
+            script = self.lifecycle.resolve()
+        except scripts.ScriptError as exc:
+            raise Refused(str(exc)) from None
+        job = self.lifecycle.dispatch(script)
+        if job is None:
+            raise Refused("nothing to start")
+        self.lifecycle.advance(job)
+        n = len(self.db.job_files.for_job(job.id))
+        note = " (the hopper stays paused)" if self.db.state.get().paused else ""
+        return True, f"{job.name} started: {n} file{'s' if n != 1 else ''}, " \
+                     f"{script.label}{note}", {"job": job.name}
+
+    def revert(self, req: inbox.Request) -> Answer:
+        """Take what a job placed out of the output folder, raw, into its unprocessed folder
+        (see ``hopper.revert``). With check, only say what would happen."""
+        job = self.job(req.get("job"))
+        reverter = self.lifecycle.reverter
+        check = bool(req.get("check"))
+        try:
+            if check:
+                steps = reverter.plan(job, req.get("files"), req.get("extras"))
+            else:
+                steps = reverter.revert(job, req.get("files"), req.get("extras"),
+                                        by=req.get("by") or "?")
+        except revert.RevertError as exc:
+            raise Refused(str(exc)) from None
+        if not steps:
+            raise Refused(f"{job.name} has nothing in {self.cfg.output_dir} to revert")
+        done = [s for s in steps if s.action == revert.REVERT]
+        stuck = [s for s in steps if s.action == revert.STUCK]
+        folder = reverter.folder_for(job)
+        parts = []
+        if done:
+            n = len(done)
+            parts.append(f"{'would revert' if check else 'reverted'} {n} file"
+                         f"{'s' if n != 1 else ''} into {folder}")
+        if stuck:
+            parts.append(f"{len(stuck)} can't be: {stuck[0].why}"
+                         + (" (and more: see the plan)" if len(stuck) > 1 else ""))
+        skipped = len(steps) - len(done) - len(stuck)
+        if skipped:
+            parts.append(f"{skipped} had nothing to revert")
+        return bool(done), f"{job.name}: " + "; ".join(parts), \
+            {"job": job.name, "check": check, "plan": [s.as_dict() for s in steps]}
 
     def reset(self, req: inbox.Request) -> Answer:
         cfg = self.cfg

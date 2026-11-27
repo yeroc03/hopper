@@ -41,7 +41,7 @@ To files, five verbs:
 
 | Verb | What hopper does | Where |
 |---|---|---|
-| copy/move | stage the batch into the job (reflinks), place results, gather leftovers, put leftovers back on `retry` | `stager`, `jobs`, `publisher`, `fsops` |
+| copy/move | stage the batch into the job (reflinks), place results, gather leftovers, put leftovers back on `retry`, take placed files back on `revert` | `stager`, `jobs`, `publisher`, `revert`, `fsops` |
 | execute | the module's `process.sh`, postprocess scripts, and stopping them and their tool containers | `runner`, `lifecycle`, `docker` |
 | delete | `delete`, `cleanup`, tidying the job folder | `builtins`, `fsops` |
 | log | the database, history, job logs, CHANGES, `why.txt`, `.reasons`, and what the CLI and web UI read | `db`, `post`, `view` |
@@ -102,9 +102,10 @@ combined without any machinery between them:
   does it without a module.
 
 A **group** is a compose stack of related hoppers (media, documents), their
-data folders under `/volume1/docker/hopper/<group>/<name>/data`, and later
-one web UI that finds them by that folder. There's no registry and no UI
-across groups.
+data folders under `/volume1/docker/hopper/<group>/<name>/data`, and one
+[web UI](web.md) that finds them by that folder and draws the group's
+pipelines from the folders alone: a hopper whose input is another's output
+is the next stage. There's no registry and no UI across groups.
 
 ## Parts
 
@@ -128,10 +129,13 @@ only through `db.py`.
 | `builtins` | the `delete` and `cleanup` steps |
 | `post` | the CHANGES file, and noting leftovers a postprocess script deleted |
 | `lifecycle` | taking a job from start to finish, one step per call; recovery after a restart |
+| `revert` | taking what a finished job placed back out, raw, into its unprocessed folder |
 | `controls`, `inbox` | requests from the CLI and the web UI |
 | `alerts` | hopper's own warnings, to Gotify, once per condition |
 | `manager` | the loop: requests, the hopper's turn, heartbeat, the lock |
 | `view` | everything there is to know, as plain data (the web UI's side) |
+| `group` | a group's hoppers read together: lanes, a file's trail between hoppers, problems |
+| `web` | the group's web UI: a JSON API over `group`, `view` and `inbox`, and its page |
 | `checks`, `cli` | `hopper check`, and the command |
 
 The library (`scripts/`: `move`, `gotify` ...) and the module template
@@ -287,6 +291,46 @@ from their originals if they're still in the input folder, else by putting
 the raw copies back where they arrived (never over a file that has since
 taken the name), so they arrive again like anything new.
 
+<a id="revert"></a>**Revert takes a job's placing back.** A job that put the wrong thing in
+the library (FileBot's *The Thing (2011)* for 1982's) is reverted: each file
+it placed leaves the output folder and waits **raw** in the job's folder in
+the unprocessed folder, at the path it arrived with, `why.txt` saying where
+it had been. It's then a leftover like any other, so `retry` sends it
+through again and revert-then-retry is "do it again". What "raw" means is
+the same as for any leftover: the placed file if the module didn't change it
+(a rename), else a fresh copy of the original if it's still in the input
+folder (beets has written tags into the placed one, which goes), else the
+changed file, the only copy left. An input the module consumed gets a fresh
+copy of its original, and a file the module made goes to `_extras/`, so an
+encode and its source end up side by side. Some things it never does:
+
+- *It takes only what's still the job's.* Each placed file is checked by
+  identity, inode and generation (recorded for extras too, from 0.3): one
+  moved, replaced, or taken by the next hopper since stays where it is, and
+  the plan says why. The library may have changed since; revert never
+  guesses.
+- *It never touches the input folder.* Rule one stands: only `delete`
+  removes from it, only `retry` puts back.
+- *It runs no postprocess steps.* Reverting changes the library, and the
+  steps that delete aren't for that; `post` runs them if wanted.
+- *It's a request, checked first.* `revert --check` (and the web UI, always)
+  shows what would happen, file by file, before anything moves; a part of a
+  job can be reverted (the one wrong episode of twelve).
+- *It's recorded.* `reverted` and `reverted_from` on the file's row, its
+  reason, the history, the CHANGES file rewritten.
+
+Like every other step, it records before it moves: each file is marked
+`reverting`, with where it's going and where it was, then moved, then marked
+unprocessed. Cut off part way, it's finished by the request's replay or by
+the manager when it starts. Folders a reverted file leaves empty in the
+output folder go too, up to the output folder itself.
+
+**Start now.** A `start` request starts the next job at once, without
+waiting for a quiet folder, even when paused (asking is explicit; the hopper
+stays paused). It's what the web UI's button does; `hopper start` the same.
+`start` and `revert` wait for the manager's lock and folders: right after a
+restart they're carried out at the end of its first turn, not before.
+
 **Every step can run twice.** Each job records its state before acting, and
 each step checks what's already done (a file's destination is noted before
 it's moved, so an interrupted move is recognised). After a restart:
@@ -302,6 +346,15 @@ interval. A crash would become a restart loop under Docker.
 CLI and the web UI read through `view` and ask through request files. The
 database uses SQLite's rollback journal, not WAL, so a reader on a
 read-only mount can open it.
+
+**One web UI per group, every pipeline in it side by side.** Pipelines share
+folders (two streams filing into one library, a splitter feeding two), so a
+UI per pipeline would have to be told which hoppers are whose. A group is
+already the unit you run and the folder the UI mounts. Within it the UI draws
+each lane (hoppers joined by folders) from the hoppers' own settings, and
+follows a file from one hopper to the next by path and inode: a placed file
+keeps its inode, and the next hopper records the inode it took. See
+[web](web.md).
 
 **Start as root, run as the user.** Compose alone makes a hopper: it starts
 as root, makes its links (`/input`, `/output`, `/unprocessed`,
@@ -351,8 +404,8 @@ a static folder of unsorted files processes it. A new hopper starts as
 | `state` | (one row) | paused, status in a word, reset time and mode |
 | `files` | file ever seen in the input folder | path, inode, size, mtime, state (`waiting`, `in_job`, `handled`, `gone`) |
 | `jobs` | job or dry run | name, kind and number, state, attempt, the process script and its module's checksum, exit code, reason, progress, counts |
-| `job_files` | input of a job | original inode, the copy's inode and generation, outcome, where it ended up, why, when `delete` removed its original |
-| `job_extras` | file a module made | outcome, where it ended up, why |
+| `job_files` | input of a job | original inode, the copy's inode and generation, outcome, where it ended up, why, when `delete` removed its original, when revert took it back and from where |
+| `job_extras` | file a module made | outcome, where it ended up, why, its identity as placed, when revert took it back and from where |
 | `post_runs` | postprocess step run | exit code, reason |
 | `history` | event | the timeline `hopper history` shows |
 | `kv` | small fact | schema version, the hopper's id, the config snapshot for the web UI |
@@ -362,7 +415,9 @@ Schema changes: bump `SCHEMA_VERSION`, add a function to `MIGRATIONS` in
 shows how). A live database must upgrade in place: 0.1's upgrades to 0.2's,
 keeping its jobs' names (`job-0017`) so they match the folders already in
 the unprocessed folder. A 0.1 database holding several pipelines is refused:
-give each hopper its own data folder.
+give each hopper its own data folder. 0.2's upgrades to 0.3's (schema 3:
+revert's columns, extras' identities, the indexes the web UI's trails use);
+an extra placed before then has no identity, so revert leaves it and says so.
 
 ## Beside swatch
 
@@ -395,5 +450,10 @@ seen), and watch a few jobs.
   music if it happens.
 - **Growth.** `history`, `files` rows for gone files, logs and CHANGES
   files grow forever. Small, but a `hopper prune` may be wanted in a year.
-- **The web UI's scope**: phase 2, one per group. The surface it builds on
-  is in [interface](interface.md).
+- **Reverting along a pipeline.** Revert undoes one hopper's job. A file
+  the next hopper has taken is that hopper's to revert; going further back
+  (to the first hopper's raw original) is a chain of reverts that isn't
+  automated, and with `delete` on the hand-off the middle copy is gone.
+- **Revert and postprocess.** Revert runs no steps. A step that tells a
+  library server about removals (rather than a scan) would need a `HOPPER_RESULT`
+  of its own; Jellyfin notices removals by itself.

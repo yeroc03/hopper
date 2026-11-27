@@ -136,7 +136,10 @@ class Publisher:
                       compared: jobs.Compared) -> None:
         staged = [(jf.staged_inode, jf.staged_gen) for jf in self.db.job_files.for_job(job.id)]
         for rel in jobs.extras(staged, t):
+            # Noted first, with its identity: placing keeps the inode, so revert can tell
+            # later that the file in the output folder is still this one.
             self.db.extras.add(job.id, rel, Outcome.PROCESSED, final_path=rel)
+            self.db.extras.identify(job.id, rel, *jobs.identity(folder.output / rel))
             result, why = jobs.place(folder.output / rel, self.cfg.output_dir, rel, compared)
             if result == jobs.DUPLICATE:
                 self.db.extras.add(job.id, rel, Outcome.DUPLICATE,

@@ -43,6 +43,7 @@ the next one's input, and a compose file of hoppers is a pipeline.
 - [What ships with hopper](docs/builtins.md): `copy`/`move`/`rename`, `none`, `delete`, `cleanup`, `gotify` ...
 - [Writing modules](docs/scripts.md): `process.sh INPUT OUTPUT [arguments]`, the template, postprocess steps, tool containers, testing by hand
 - [Design](docs/design.md): how it works and why
+- [Web UI](docs/web.md): one page per group: its pipelines side by side, every job's changes, revert
 - [Interface](docs/interface.md): reading and controlling a hopper (the web UI's side)
 - [Edge cases](docs/edge-cases.md): the odd situations, and how they're handled
 
@@ -125,9 +126,10 @@ mounted from this repo's `examples/modules`.
    reflinks, and asks Docker whether the shares are mounted at their real
    paths. `FAIL` lines must be fixed; `WARN` lines are worth reading.
 
-5. **Watch the first jobs.** A new hopper counts what's already in
-   `_download` as seen, and processes only what arrives from now on. To
-   process what's there too: `hopper movies reset all`.
+5. **Watch the first jobs** at `http://<nas>:8380`, the group's web UI
+   (the `ui` service), or with `hopper movies status`. A new hopper counts
+   what's already in `_download` as seen, and processes only what arrives
+   from now on. To process what's there too: `hopper movies reset all`.
 
 **Two rules for the mounts**, which `compose.yaml` already follows: mount
 each share **once, whole** (input, output, unprocessed and `.hopper` in one
@@ -168,6 +170,9 @@ in `~/.profile`), then `hopper NAME COMMAND`:
 | `hopper movies pause` / `resume` | stop starting jobs, start again |
 | `hopper movies stop` | stop the running job (its files go to unprocessed) |
 | `hopper movies retry 17` | put that job's leftovers through again (back where they arrived, if their originals have gone) |
+| `hopper movies revert 17 --check` | what reverting would do: each file it placed, and whether it can be taken back |
+| `hopper movies revert 17 [PATH...]` | take what it placed (or the files named) back out of `sorted/`, raw, into `_unsorted/movies-0017/`; then `retry 17` to do it again |
+| `hopper movies start` | start the next job now, without waiting for a quiet folder |
 | `hopper movies post 17` | run its postprocess steps again |
 | `hopper movies reset now` / `all` | what's in the input folder counts as seen / as new |
 | `hopper movies dry-run --wait` | run the process over the input folder, place nothing, show what would happen |
@@ -181,6 +186,15 @@ Add `--json` to any reading command for machine-readable output.
 job folders: `.hopper/movies/` (hidden; empty between jobs, apart from what
 a module keeps, like FileBot's cache). Its database, logs and dry-run
 reports: `/volume1/docker/hopper/media/movies/data/`.
+
+**When a job placed the wrong thing** (FileBot picked the 2011 film, not
+1982's): `hopper movies revert 17` (or only the file: `hopper movies revert
+17 'The.Thing.1982.1080p/The.Thing.1982.1080p.mkv'`). It leaves `sorted/`
+and waits raw in `_unsorted/movies-0017/`, why.txt saying where it was. Sort
+it by hand, or fix the module's arguments and `hopper movies retry 17`.
+
+**The web UI**: `http://<nas>:8380` ([web](docs/web.md)): the group's
+pipelines side by side, every job's changes, revert and retry with a click.
 
 **When a job fails** (the module exits non-zero), nothing is placed and
 everything goes to `_unsorted/movies-NNNN/` raw; `hopper movies job NNNN`

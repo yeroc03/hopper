@@ -17,10 +17,14 @@ Inside a hopper container (``docker exec hopper-movies hopper status``):
     hopper pause|resume                stop starting jobs, or start again
     hopper stop [JOB]                  stop the running job
     hopper retry JOB                   queue a job's leftovers again
+    hopper revert JOB [PATH...] [--extra PATH] [--check]
+                                       take what a job placed back out, raw, into unprocessed
+    hopper start                       start the next job now (don't wait for a quiet folder)
     hopper reset now|all               now: what's there counts as seen; all: it's all new
     hopper post JOB                    run a job's postprocess steps again
     hopper dry-run [--source DIR] [--process ENTRY] [--limit N]
     hopper report DRY                  a dry run's report
+    hopper web [--root DIR] [--port N] the group's web UI (its container's command)
     hopper version
 
 A job is named in full (movies-0017), by its number (17), or as dry-3.
@@ -104,6 +108,13 @@ def build_parser() -> argparse.ArgumentParser:
     p = cmd("report", cmd_report, "a dry run's report", True)
     p.add_argument("job")
     cmd("version", cmd_version, "print the version")
+    p = cmd("web", cmd_web, "serve the group's web UI")
+    p.add_argument("--root", type=Path, default=Path("/hoppers"),
+                   help="the group's folder: <hopper>/data/hopper.db inside (default /hoppers)")
+    p.add_argument("--port", type=int, default=8380)
+    p.add_argument("--bind", default="0.0.0.0", help="the address to listen on")
+    p.add_argument("--read-only", action="store_true",
+                   help="show everything, change nothing (no buttons, no requests)")
 
     for name, help in (("pause", "start no new jobs"), ("resume", "start jobs again")):
         cmd(name, cmd_request(name), help)
@@ -111,6 +122,15 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("job", nargs="?", help="the job (default: whichever is running)")
     p = cmd("retry", cmd_request("retry"), "queue a job's leftovers again")
     p.add_argument("job")
+    p = cmd("revert", cmd_revert, "take what a job placed back out, raw, into unprocessed")
+    p.add_argument("job")
+    p.add_argument("paths", nargs="*", metavar="PATH",
+                   help="only these inputs (their paths where they arrived; default: everything)")
+    p.add_argument("--extra", action="append", metavar="PATH", default=None,
+                   help="only this file the module made (its path in output/); repeatable")
+    p.add_argument("--check", action="store_true", help="say what would happen, change nothing")
+    p.add_argument("--json", action="store_true", help="print the answer as JSON")
+    cmd("start", cmd_request("start"), "start the next job now, without waiting for quiet")
     p = cmd("reset", cmd_reset, "what's in the input folder now: seen (now) or new (all)")
     p.add_argument("mode", choices=("now", "all"))
     p = cmd("post", cmd_request("post"), "run a job's postprocess steps again")
@@ -122,7 +142,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--limit", type=int, help="at most this many files (whole releases)")
     p.add_argument("--wait", action="store_true", help="wait for it to finish and show the report")
     for p in sub.choices.values():
-        if p.get_default("func") in (cmd_reset, cmd_dry_run) or \
+        if p.get_default("func") in (cmd_reset, cmd_dry_run, cmd_revert) or \
                 getattr(p.get_default("func"), "is_request", False):
             p.add_argument("--no-wait", action="store_true", help="don't wait for the answer")
     return parser
@@ -424,6 +444,45 @@ def cmd_report(args) -> int:
         yield from _table(rows)
         yield f"  {_counts(d['counts'])}"
     return emit(args, data, text)
+
+
+def cmd_revert(args) -> int:
+    folder = data_dir(args) / "requests"
+    named = bool(args.paths or args.extra)          # else everything the job placed
+    rid = inbox.submit(folder, "revert", by="cli", job=args.job,
+                       files=list(args.paths) if named else None,
+                       extras=list(args.extra or []) if named else None,
+                       check=args.check or None)
+    if args.no_wait:
+        print(f"request {rid} left for the manager")
+        return 0
+    answer = inbox.wait(folder, rid, seconds=60)       # a real copy of a big file takes a while
+    if answer is None:
+        print(f"no answer yet: is the hopper running? The request ({rid}) stays queued "
+              "and runs when it starts.", file=sys.stderr)
+        return 1
+    if args.json:
+        print(json.dumps(answer, indent=2, sort_keys=True))
+        return 0 if answer["ok"] else 1
+    print(answer["message"])
+    rows = [["", "from", "in the output folder", "to unprocessed", "why"]]
+    for step in answer.get("plan") or []:
+        mark = {"revert": "<-", "stuck": "!!", "skip": "  "}.get(step["action"], "?")
+        name = step["path"] if step["kind"] == "file" else f"(made) {step['path']}"
+        how = f" ({step['how']})" if step.get("how") and step["how"] != "moved" else ""
+        rows.append([mark, name, step.get("library") or "-", (step.get("to") or "-") + how,
+                     step.get("why") or ""])
+    if len(rows) > 1:
+        for line in _table(rows):
+            print("  " + line)
+    return 0 if answer["ok"] else 1
+
+
+def cmd_web(args) -> int:
+    logging.basicConfig(level=logging.INFO, stream=sys.stderr,
+                        format="%(asctime)s %(levelname)s %(message)s")
+    from .web import server
+    return server.serve(args.root, args.bind, args.port, read_only=args.read_only)
 
 
 def cmd_version(args) -> int:

@@ -20,12 +20,12 @@ import time
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
-from typing import Callable, Dict, Iterator, List, Optional
+from typing import Callable, Dict, Iterator, List, Optional, Tuple
 
-from .model import (Event, Extra, FileRow, FileState, Job, JobFile, JobState, PostRun,
+from .model import (Event, Extra, FileRow, FileState, Job, JobFile, JobState, Outcome, PostRun,
                     StateRow, job_name)
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 SCHEMA = (Path(__file__).with_name("schema.sql")).read_text()
 
 
@@ -93,8 +93,21 @@ def _from_v1(conn: sqlite3.Connection) -> None:
     conn.execute("CREATE INDEX history_job ON history (job, id)")
 
 
+def _from_v2(conn: sqlite3.Connection) -> None:
+    """0.2 -> 0.3: revert. Each input and extra remembers when revert took it out of the
+    output folder and where it had been; extras keep their identity as placed (inputs
+    already had theirs: staged_inode). Indexes for following a file between hoppers."""
+    for column in ("reverted TEXT", "reverted_from TEXT"):
+        conn.execute(f"ALTER TABLE job_files ADD COLUMN {column}")
+    for column in ("inode INTEGER", "gen INTEGER", "reverted TEXT", "reverted_from TEXT"):
+        conn.execute(f"ALTER TABLE job_extras ADD COLUMN {column}")
+    conn.execute("CREATE INDEX job_files_path ON job_files (path)")
+    conn.execute("CREATE INDEX job_files_final ON job_files (final_path)")
+    conn.execute("CREATE INDEX job_extras_final ON job_extras (final_path)")
+
+
 # version -> function that upgrades a database from that version to the next
-MIGRATIONS: Dict[int, Callable[[sqlite3.Connection], None]] = {1: _from_v1}
+MIGRATIONS: Dict[int, Callable[[sqlite3.Connection], None]] = {1: _from_v1, 2: _from_v2}
 
 
 class Database:
@@ -335,6 +348,15 @@ class Jobs(Table):
         return [Job.from_row(r) for r in rows]
 
 
+    def reverting(self) -> List[Job]:
+        """Jobs a revert was carrying out when it was cut off."""
+        rows = self.db.all(
+            "SELECT * FROM jobs WHERE id IN (SELECT job_id FROM job_files WHERE outcome = ? "
+            "UNION SELECT job_id FROM job_extras WHERE outcome = ?) ORDER BY id",
+            (Outcome.REVERTING, Outcome.REVERTING))
+        return [Job.from_row(r) for r in rows]
+
+
 class JobFiles(Table):
     def add(self, job_id: int, path: str, inode: int, size: int, mtime_ns: int) -> None:
         self.db.execute("INSERT OR REPLACE INTO job_files (job_id, path, inode, size, mtime_ns) "
@@ -363,6 +385,54 @@ class JobFiles(Table):
         self.db.execute("UPDATE job_files SET removed = ? WHERE job_id = ? AND path = ?",
                         (self.db.now(), job_id, path))
 
+    def set_reverting(self, job_id: int, path: str, final_path: str,
+                      reverted_from: Optional[str]) -> None:
+        """Revert is about to move it: to final_path (in the unprocessed folder), from
+        reverted_from (in the output folder; None for a consumed input)."""
+        self.db.execute("UPDATE job_files SET outcome = ?, final_path = ?, reverted_from = ? "
+                        "WHERE job_id = ? AND path = ?",
+                        (Outcome.REVERTING, final_path, reverted_from, job_id, path))
+
+    def set_reverted(self, job_id: int, path: str, reason: str) -> None:
+        """Revert moved it: it's in the unprocessed folder now, raw."""
+        self.db.execute("UPDATE job_files SET outcome = ?, reason = ?, reverted = ? "
+                        "WHERE job_id = ? AND path = ?",
+                        (Outcome.UNPROCESSED, reason, self.db.now(), job_id, path))
+
+    def unrevert(self, job_id: int, path: str, outcome: str, final_path: Optional[str]) -> None:
+        """Revert couldn't move it after all: back to what it was."""
+        self.db.execute("UPDATE job_files SET outcome = ?, final_path = ?, reverted_from = NULL "
+                        "WHERE job_id = ? AND path = ?", (outcome, final_path, job_id, path))
+
+    def taking(self, path: str, inode: int) -> List[Tuple[Job, JobFile]]:
+        """The jobs that took this file (by its path in the input folder and its inode)."""
+        rows = self.db.all("SELECT * FROM job_files WHERE path = ? AND inode = ? ORDER BY job_id",
+                           (path, inode))
+        return self._with_jobs(rows)
+
+    def placing(self, final_path: str, inode: int) -> List[Tuple[Job, JobFile]]:
+        """The jobs that placed this file in the output folder (as final_path, still there
+        or reverted since)."""
+        rows = self.db.all(
+            "SELECT * FROM job_files WHERE staged_inode = ? AND ((final_path = ? AND outcome = ?) "
+            "OR reverted_from = ?) ORDER BY job_id",
+            (inode, final_path, Outcome.PROCESSED, final_path))
+        return self._with_jobs(rows)
+
+    def _with_jobs(self, rows) -> List[Tuple[Job, JobFile]]:
+        found = []
+        for r in rows:
+            job = self.db.jobs.get(r["job_id"])
+            if job is not None and job.kind == "job":
+                found.append((job, JobFile.from_row(r)))
+        return found
+
+    def leftovers(self) -> Tuple[int, int]:
+        """How many files are waiting in the unprocessed folder, and from how many jobs."""
+        row = self.db.one("SELECT COUNT(*) AS files, COUNT(DISTINCT job_id) AS jobs "
+                          "FROM job_files WHERE outcome = ?", (Outcome.UNPROCESSED,))
+        return row["files"], row["jobs"]
+
     def clear_outcomes(self, job_id: int) -> None:
         """Forget what an interrupted attempt decided, except for files already lost."""
         self.db.execute("UPDATE job_files SET outcome = NULL, final_path = NULL, reason = NULL, "
@@ -373,9 +443,44 @@ class JobFiles(Table):
 class Extras(Table):
     def add(self, job_id: int, path: str, outcome: str, reason: Optional[str] = None,
             final_path: Optional[str] = None) -> None:
-        self.db.execute("INSERT OR REPLACE INTO job_extras (job_id, path, outcome, final_path, "
-                        "reason) VALUES (?, ?, ?, ?, ?)",
+        """Record (or update) a file the script made; its identity and revert columns stay."""
+        self.db.execute("INSERT INTO job_extras (job_id, path, outcome, final_path, reason) "
+                        "VALUES (?, ?, ?, ?, ?) ON CONFLICT (job_id, path) DO UPDATE SET "
+                        "outcome = excluded.outcome, final_path = excluded.final_path, "
+                        "reason = excluded.reason",
                         (job_id, path, outcome, final_path, reason))
+
+    def identify(self, job_id: int, path: str, inode: Optional[int], gen: Optional[int]) -> None:
+        self.db.execute("UPDATE job_extras SET inode = ?, gen = ? WHERE job_id = ? AND path = ?",
+                        (inode, gen, job_id, path))
+
+    def set_reverting(self, job_id: int, path: str, final_path: str, reverted_from: str) -> None:
+        self.db.execute("UPDATE job_extras SET outcome = ?, final_path = ?, reverted_from = ? "
+                        "WHERE job_id = ? AND path = ?",
+                        (Outcome.REVERTING, final_path, reverted_from, job_id, path))
+
+    def set_reverted(self, job_id: int, path: str, reason: str) -> None:
+        self.db.execute("UPDATE job_extras SET outcome = ?, reason = ?, reverted = ? "
+                        "WHERE job_id = ? AND path = ?",
+                        (Outcome.UNPROCESSED, reason, self.db.now(), job_id, path))
+
+    def unrevert(self, job_id: int, path: str, final_path: str) -> None:
+        self.db.execute("UPDATE job_extras SET outcome = ?, final_path = ?, reverted_from = NULL "
+                        "WHERE job_id = ? AND path = ?",
+                        (Outcome.PROCESSED, final_path, job_id, path))
+
+    def placing(self, final_path: str, inode: int) -> List[Tuple[Job, Extra]]:
+        """The jobs whose script made this file and placed it as final_path."""
+        rows = self.db.all(
+            "SELECT * FROM job_extras WHERE inode = ? AND ((final_path = ? AND outcome = ?) "
+            "OR reverted_from = ?) ORDER BY job_id",
+            (inode, final_path, Outcome.PROCESSED, final_path))
+        found = []
+        for r in rows:
+            job = self.db.jobs.get(r["job_id"])
+            if job is not None and job.kind == "job":
+                found.append((job, Extra.from_row(r)))
+        return found
 
     def for_job(self, job_id: int) -> List[Extra]:
         rows = self.db.all("SELECT * FROM job_extras WHERE job_id = ? ORDER BY path", (job_id,))

@@ -22,9 +22,19 @@ Actions and their fields:
     dry_run              source?, process?, limit?
                                              process is what runs and its arguments, as in
                                              HOPPER_PROCESS: ". TheTVDB {n}", "copy *.mkv"
+    start                                    start the next job now, without waiting for the
+                                             folder to be quiet (even when paused)
+    revert               job, files?, extras?, check?
+                                             take what the job placed out of the output folder,
+                                             raw, into its unprocessed folder: everything, or
+                                             the inputs named in files (paths where they
+                                             arrived) and the extras named in extras (paths in
+                                             output/); check: only say what would happen
 
 A job is named in full (movies-0017), by its number (17), or as dry-3.
-An answer is ``{"id": ..., "ok": true|false, "message": "...", "job": "movies-dry-0003"?}``.
+An answer is ``{"id": ..., "ok": true|false, "message": "...", "job": "movies-dry-0003"?}``,
+and revert's has ``plan``: one ``{kind, path, action, library, to, how, why}`` per file
+(see ``hopper.revert.Step``).
 
 Writing is atomic (a temporary name, then a rename), so the manager never
 reads half a request. Anything that can write to the requests folder can
@@ -49,6 +59,8 @@ ACTIONS: Dict[str, Tuple[Tuple[str, ...], Tuple[str, ...]]] = {
     "reset": (("mode",), ()),
     "post": (("job",), ()),
     "dry_run": ((), ("source", "process", "limit")),
+    "start": ((), ()),
+    "revert": (("job",), ("files", "extras", "check")),
 }
 COMMON = ("id", "action", "by", "at")
 ANSWERS = "answers"
@@ -91,6 +103,13 @@ def validate(data: Dict) -> Request:
     for key in ("job", "source", "process", "mode", "by"):
         if key in data and data[key] is not None and not isinstance(data[key], str):
             raise RequestError(f"{key} must be text")
+    for key in ("files", "extras"):
+        value = data.get(key)
+        if value is not None and (not isinstance(value, list) or not all(
+                isinstance(v, str) and v for v in value)):
+            raise RequestError(f"{key} must be a list of paths")
+    if data.get("check") is not None and not isinstance(data["check"], bool):
+        raise RequestError("check must be true or false")
     rid = str(data.get("id") or new_id())
     fields = {k: v for k, v in data.items() if k not in ("id", "action")}
     return Request(rid, action, fields)

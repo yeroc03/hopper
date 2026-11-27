@@ -47,7 +47,19 @@ ui:
 It needs write access only to each `requests/` folder. (A stricter setup
 mounts the group read-only and each `requests/` read-write on top; the
 database is opened read-only either way.) There's one UI per group, and no
-UI across groups.
+UI across groups. The UI that ships is `hopper web` ([web](web.md)); its
+reading of the whole group (lanes, trails, problems) is `hopper.group`,
+built on `view` alone, for anything else that wants it:
+
+```python
+from hopper import group
+g = group.load(Path("/hoppers"))
+g.problems                  # [{"kind": "circle"|"duplicate"|"old"|"unreadable", "hoppers", "message"}]
+group.lanes(g)              # [{id, name, hoppers, nodes: [{id, type, depth, ...}], edges: [{from, to, kind}]}]
+group.trail(g, g.get("tv"), view_job_result)   # each file's one step up ("from") and down ("to")
+group.follow(g, "tv", "tv-0004", "Show/e1.mkv") # its whole way through the group, step by step
+group.activity(g, limit=60) # every hopper's history, merged
+```
 
 ```python
 from pathlib import Path
@@ -71,10 +83,12 @@ Open with `view.Hopper(data_dir)` (a context manager). Then:
 
 | Function | Returns |
 |---|---|
-| `status(h)` | `{name, id, version, started_at, heartbeat: {up, at, age_seconds, pid, version}, status, detail, paused, waiting, reset, folders: {input, output, unprocessed, workspace, process, postprocess, data}, process, postprocess, active_job, last_job}` |
+| `status(h)` | `{name, id, version, started_at, heartbeat: {up, at, age_seconds, pid, version}, status, detail, paused, waiting, reset, folders: {input, output, unprocessed, workspace, process, postprocess, data}, process, postprocess, active_job, last_job, leftovers: {files, jobs}, schema}` |
 | `jobs(h, kind="job"\|"dry"\|None, limit=20, before=None)` | `{jobs: [summary...], next}`; newest first, pass `next` as `before` for the next page |
-| `job(h, "movies-0017")` | the summary plus `files: [{path, size, outcome, final_path, location, reason, removed}]`, `extras: [{path, outcome, final_path, reason, location}]`, `post_runs: [{script, position, started_at, finished_at, exit_code, reason}]`, `log`; None if there's no such job |
-| `unprocessed(h, limit=50)` | `{jobs: [summary + {folder, files: [{path, reason, final_path}]}]}`: what's waiting for you in the unprocessed folder |
+| `job(h, "movies-0017")` | the summary plus `files: [{path, size, outcome, final_path, location, reason, removed, reverted, reverted_from, inode, staged_inode}]`, `extras: [{path, outcome, final_path, reason, location, reverted, reverted_from, inode}]`, `post_runs: [{script, position, started_at, finished_at, exit_code, reason}]`, `log`; None if there's no such job |
+| `unprocessed(h, limit=50)` | `{jobs: [summary + {folder, files: [{path, reason, final_path, reverted, reverted_from}]}]}`: what's waiting for you in the unprocessed folder |
+| `taken_by(h, path, inode)` | `[{job, kind, path, outcome, final_path, reverted, location}]`: this hopper's jobs that took that file from its input folder (following a file downstream) |
+| `placed_as(h, final_path, inode)` | `[{job, kind, path, outcome, final_path, reverted}]`: this hopper's jobs that placed that file in its output folder, an input (`kind` file) or one its script made (extra) (following a file upstream) |
 | `waiting(h)` | `{files: [{path, size, first_seen, last_change}]}` |
 | `history(h, job_name=None, limit=50, before=None)` | `{events: [{id, at, job, event, detail}], next}` |
 | `report(h, "movies-dry-0003")` | a dry run's summary plus `rows: [{status, from, to, note}]` |
@@ -95,6 +109,12 @@ its `each_file`) wrote to `.progress`.
 "TheMovieDB", "{ny} {vf}"]`), or None when they're left to the defaults;
 `hopper scripts --json` says what they resolve to.
 
+`reverted` is when `revert` took a file back out of the output folder
+(None if it hasn't), and `reverted_from` where it was there; such a file is
+`unprocessed` now. `inode` is the original's (where it arrived) and
+`staged_inode` the job's copy's, which is the placed file's: the next
+hopper's `inode` for the same file.
+
 Paths: `path` is relative to the folder the job read (the input folder);
 `final_path` is relative to the folder its outcome names (the output folder
 for processed and duplicate, the unprocessed folder for unprocessed, where
@@ -106,8 +126,9 @@ quiet folder), `running`, `paused`, `no script` (no process script to run),
 `locked`, `unavailable`, `error`. Job states: `queued` (dry runs),
 `staging`, `running`, `publishing`, `reporting` (dry runs), `post`, `done`,
 `failed`. File outcomes: `processed`, `duplicate`, `unprocessed`,
-`trashed`, `consumed`, `lost`, `retried`; extras: `processed`, `duplicate`,
-`unprocessed` (kept in the job's folder under `_extras/`), `trashed`.
+`trashed`, `consumed`, `lost`, `retried`, and `reverting` (only while a
+revert is moving it); extras: `processed`, `duplicate`, `unprocessed` (kept
+in the job's folder under `_extras/`), `trashed`, `reverting`.
 
 ## Writing: `hopper.inbox`
 
@@ -125,9 +146,13 @@ answer = inbox.wait(Path("/hoppers/movies/data/requests"), rid, seconds=10)
 | `reset` | `mode` (`now`/`all`) | `now`: everything in the input folder counts as seen; `all`: everything there is new |
 | `post` | `job` | run the job's postprocess steps again |
 | `dry_run` | `source`?, `process`?, `limit`? | queue a dry run; `process` is what runs and its arguments, as in `HOPPER_PROCESS` (`". TheTVDB {n}"`, `"rename {parent}/{date} {name}"`); the answer's `job` is its name (`movies-dry-0003`) |
+| `start` | | start the next job now with what's waiting, without waiting for a quiet folder, even when paused (it stays paused); the answer's `job` is its name |
+| `revert` | `job`, `files`?, `extras`?, `check`? | take what the job placed back out of the output folder, raw, into its unprocessed folder ([design](design.md#revert)): everything, or the inputs named in `files` (paths where they arrived) and the files the module made named in `extras` (paths in `output/`). `check`: only say what would happen. The answer's `plan` has one `{kind, path, action, library, to, how, why}` per file: `action` is `revert`, `stuck` (can't be: `why`) or `skip` (nothing placed); `how` is `moved`, `fresh` (a fresh copy of the original) or `changed` (the module's changed copy) |
 
 `by` is a free word saying who asked (`cli`, `web`); it lands in the
-history. A request the manager can't carry out is answered `ok: false` with
+history. `start` and `revert` wait for the manager to have its lock and its
+folders: made while it's starting, they're carried out after its first turn,
+or refused with its status ("isn't ready: locked"). A request the manager can't carry out is answered `ok: false` with
 the reason, and changes nothing. Unknown actions or fields (0.1's
 `pipeline`, say) are refused when the request is made
 (`inbox.RequestError`), before anything is written.

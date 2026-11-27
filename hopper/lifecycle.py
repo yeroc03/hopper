@@ -37,6 +37,7 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
 from . import builtins, docker, fsops, jobs, scripts
+from .revert import Reverter
 from .alerts import Alerts
 from .config import Config
 from .db import Database
@@ -66,6 +67,7 @@ class Lifecycle:
         self.stager = Stager(db, cfg, alert=alerts.raise_)
         self.publisher = Publisher(db, cfg)
         self.post = Post(db, cfg)
+        self.reverter = Reverter(db, cfg, self.post)
         self.builtins = builtins.Builtins(db, cfg, self.base_env, alert=alerts.raise_)
         self.children: Dict[int, Child] = {}            # job id -> the script running for it
         self.post_running: Dict[int, Tuple[int, str]] = {}   # job id -> (post run id, script)
@@ -419,6 +421,8 @@ class Lifecycle:
                 for run in self.db.post_runs.for_job(job.id):
                     if run.finished_at is None:
                         self.db.post_runs.finish(run.id, None, "interrupted")
+        for job in self.db.jobs.reverting():        # a revert cut off: finish it
+            self.reverter.resume(job)
 
     def shutdown(self) -> None:
         """Stop every running script before the container stops; their jobs rerun on start."""

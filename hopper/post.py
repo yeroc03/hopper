@@ -35,7 +35,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import List, Tuple
+from typing import List, Optional, Tuple
 
 from . import fsops
 from .config import Config
@@ -58,10 +58,18 @@ class Post:
         return self.cfg.changes_dir / f"{job.name}.tsv"
 
     def unprocessed_folder(self, job: Job) -> Path:
-        for jf in self.db.job_files.for_job(job.id):
-            if jf.outcome in (Outcome.UNPROCESSED, Outcome.TRASHED) and jf.final_path:
-                return self.cfg.unprocessed_dir / jf.final_path.split("/", 1)[0]
-        return self.cfg.unprocessed_dir / job.name
+        return self.recorded_folder(job) or self.cfg.unprocessed_dir / job.name
+
+    def recorded_folder(self, job: Job) -> Optional[Path]:
+        """The job's folder in the unprocessed folder, as its records name it (None if no
+        file of the job has ever been there)."""
+        here = (Outcome.UNPROCESSED, Outcome.TRASHED, Outcome.REVERTING)
+        rows = [r for r in self.db.job_files.for_job(job.id) if r.outcome in here] + \
+               [x for x in self.db.extras.for_job(job.id) if x.outcome in here]
+        for r in rows:
+            if r.final_path:
+                return self.cfg.unprocessed_dir / r.final_path.split("/", 1)[0]
+        return None
 
     def lines(self, job: Job) -> List[Tuple[str, str, str]]:
         rows = []
