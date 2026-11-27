@@ -22,3 +22,5 @@ include = ["hopper*"]
 
 [tool.setuptools.package-data]
 hopper = ["schema.sql"]
+"hopper.web" = ["static/*.html", "static/*.css", "static/*.js", "static/*.svg",
+                "static/fonts/*.woff2", "static/fonts/*.txt"]

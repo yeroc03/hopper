@@ -2,7 +2,8 @@
 
 Once a second it:
 
-1. carries out requests from the inbox (``controls``);
+1. carries out requests from the inbox (``controls``): before its turn, and
+   after it for the ones that wait for a ready hopper (``start``, ``revert``);
 2. scans the input folder every ``scan_seconds`` (``inventory``), moves the
    current job on (``lifecycle``), or, when files are waiting and the folder
    has been quiet for ``quiet_seconds``, starts the next job;
@@ -87,7 +88,8 @@ class Manager:
         self.alerts = alerts or Alerts(cfg.name, env, history=self._alert_history)
         self.inventory = Inventory(self.db, cfg, clock)
         self.lifecycle = Lifecycle(cfg, self.db, self.alerts, clock, env, hopper_id=self.id)
-        self.controls = Controls(cfg, self.db, self.inventory, self.lifecycle)
+        self.controls = Controls(cfg, self.db, self.inventory, self.lifecycle,
+                                 ready=lambda: self.ready)
         self.lock_fd: Optional[int] = None
         self.ready = False                  # locked and recovered
         self.next_scan = 0.0
@@ -126,10 +128,11 @@ class Manager:
         self.stopping = True
 
     def tick(self) -> None:
-        self.guard(self.controls.handle_all)
+        self.guard(self.controls.handle_all, True)    # requests that change shares may wait
         if self.clock() >= self.resting_until:
             if self.guard(self.turn):
                 self.alerts.clear("error")
+        self.guard(self.controls.handle_all)          # those, now the hopper is ready (or not)
         self.guard(self.heartbeat)
 
     def guard(self, fn, *args) -> bool:

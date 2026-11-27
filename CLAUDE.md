@@ -43,9 +43,12 @@ code at `/volume1/docker/hopper/repo`, modules at
 1. The input folder is changed only by the `delete` built-in, which removes
    an original only if it's still the file the job took, and by `retry`,
    which puts a raw leftover back only where no file has its name. No
-   special case for Syncthing folders: `delete` is opt-in.
+   special case for Syncthing folders: `delete` is opt-in. (`revert` only
+   reads originals from it.)
 2. The output folder is never overwritten. A taken name is a duplicate (same
-   bytes) or a clash (goes to unprocessed); nothing is ever replaced.
+   bytes) or a clash (goes to unprocessed); nothing is ever replaced. Files
+   leave it only by `revert`, and only files still the job's own (inode and
+   generation), into the job's unprocessed folder.
 3. Nothing is lost that wasn't asked to be. Every input ends up processed,
    duplicate, unprocessed (raw), consumed (the module deleted it on purpose),
    trashed (`cleanup` or a postprocess script deleted the leftover) or,
@@ -56,8 +59,9 @@ code at `/volume1/docker/hopper/repo`, modules at
    *.mkv`) name what to place, `cleanup` names what to throw away, and what
    nobody named is set aside.
 4. One writer. Only the manager changes files, the database or Docker.
-   The CLI and the web UI read through `hopper.view` and write only request
-   files (`hopper.inbox`).
+   The CLI and the web UI read through `hopper.view` (and `hopper.group`,
+   built on it) and write only request files (`hopper.inbox`);
+   `test_web.BoundaryTests` checks the web UI imports nothing else.
 5. Files are followed by inode **and generation** (`fsops.generation`):
    ext4 reuses inode numbers immediately. Every move stays inside one
    mount, so it's a rename that keeps both (`fsops.same_mount`).
@@ -92,11 +96,18 @@ hopper/
   builtins.py   the delete and cleanup postprocess steps
   post.py       CHANGES; trashed detection after each postprocess step
   lifecycle.py  a job from start to finish, step by step; recover; shutdown
-  controls.py   carries out requests
+  revert.py     a finished job's placing taken back: plan (check), record, move, resume
+  controls.py   carries out requests (start and revert wait for a ready manager)
   inbox.py      request files: write, read, validate, answer
   alerts.py     Gotify, once per condition
   manager.py    the loop: requests, the hopper's turn, heartbeat, the lock, its id
   view.py       read-only, JSON-ready: the web UI's (and CLI's) side
+  group.py      a group's hoppers read together (on view only): lanes from the
+                folders, a file's trail between hoppers by path and inode, problems
+                (duplicate names, circles, old schemas), merged history
+  web/          hopper web: server.py (stdlib ThreadingHTTPServer, a JSON API, App
+                testable without sockets) and static/ (index.html, app.css, app.js:
+                no build step; Barlow woff2 + OFL.txt in fonts/)
   checks.py     hopper check
   cli.py        the hopper command
 scripts/        the library, in the image at /usr/share/hopper/scripts:
@@ -121,13 +132,14 @@ tools/          hopper.bash (host-side helper); module-repo (a module's own
                 adapter refreshed from template/: examples/modules is the
                 source)
 tests/          unittest; tests/bin has stand-ins for docker, FileBot, wrtag,
-                beets, ffmpeg; tests/fixtures/schema_v1.sql for the upgrade test
+                beets, ffmpeg; tests/fixtures/schema_v1.sql and schema_v2.sql for
+                the upgrade tests; test_revert.py, test_web.py (group, App, HTTP)
 ```
 
 ## Working on it
 
 ```
-cd tests && python3 -m unittest              # ~170 tests, about fifteen seconds
+cd tests && python3 -m unittest              # ~200 tests, about twenty-five seconds
 TEST_ROOT=/mnt/btr python3 -m unittest # on btrfs: real reflinks
 python3 -m pyflakes hopper tests scripts/process/move.py template/_each.py examples/modules/hopper-beets/_beets_report.py
 shellcheck -x scripts/postprocess/*.sh template/*.sh examples/modules/*/*.sh examples/modules/*/*/*.sh tools/* tests/bin/docker
@@ -158,6 +170,16 @@ shellcheck -x scripts/postprocess/*.sh template/*.sh examples/modules/*/*.sh exa
 - New request actions: `inbox.ACTIONS`, a handler in `controls.py`, a CLI
   command, `docs/interface.md`.
 - `view` results only ever gain keys: the web UI depends on them.
+- The web UI: `hopper web --root DIR` against any group folder. To look at it
+  for real, build a group with real managers (a few `Manager`s on a fake
+  clock, their data folders side by side) and screenshot it with Playwright
+  and `/usr/bin/google-chrome` (both are in the workspace). `node --check`
+  parses `app.js` (a test does it when node is there). The page redraws only
+  when its HTML changes, so state that must survive a refresh (picked
+  files, the filter, the whole-log toggle) lives in `state`, not the DOM.
+- Revert: anything that moves a file records `reverting` first (with
+  `final_path` the destination and `reverted_from` the place in the output
+  folder) and checks what's done before doing it; see `Reverter._carry_file`.
 - Modules must run by hand as well as under hopper: take paths from the two
   arguments (`in_job`), hopper's variables through `_hopper.sh` (which
   sources the module's `test.sh` when `HOPPER_ENABLED` isn't 1), helpers
@@ -291,5 +313,12 @@ shellcheck -x scripts/postprocess/*.sh template/*.sh examples/modules/*/*.sh exa
   reflinks on the media shares, an ffmpeg image with SVT-AV1 that runs as
   `--user`, that `hopper run` as root can chown its data folder on DSM
   (Synology ACLs), and the Docker socket's group there.
-- Next: the web UI (phase 2), built on `hopper.view` and `hopper.inbox`.
-  Open questions in `docs/design.md` and `docs/edge-cases.md`.
+- 0.3.0 (branch `revert-and-web`): `revert` (whole job or named files,
+  `--check`; raw into the job's unprocessed folder; schema 3: `reverted`,
+  `reverted_from`, extras' identities, indexes for trails); `start` (a job
+  now, even when paused); `start`/`revert` deferred until the manager is
+  ready; `hopper web`, one per group: lanes drawn from the folders, trails
+  and follow by path and inode, problems (circle, duplicate name, old
+  schema), revert/retry/start/dry run from the page; `docs/web.md`.
+- Next: hints for leftovers (design.md's open questions), and confirming on
+  the NAS that the UI's container reads the data folders as PUID.

@@ -1,0 +1,250 @@
+/* hopper's web UI.
+   Galvanized steel underneath, grain for what was placed, husk for what was left.
+   Barlow (SIL OFL, in fonts/) for words; monospace only for paths and logs. */
+
+@font-face { font-family: "Barlow"; font-weight: 400; font-display: swap;
+  src: url("/fonts/barlow-latin-400-normal.woff2") format("woff2"); }
+@font-face { font-family: "Barlow"; font-weight: 600; font-display: swap;
+  src: url("/fonts/barlow-latin-600-normal.woff2") format("woff2"); }
+@font-face { font-family: "Barlow Semi Condensed"; font-weight: 600; font-display: swap;
+  src: url("/fonts/barlow-semi-condensed-latin-600-normal.woff2") format("woff2"); }
+
+:root {
+  --bg: #e6ebee;          /* galvanized */
+  --panel: #f5f7f8;
+  --ink: #1d272d;
+  --steel: #5b6b74;       /* secondary text, wires */
+  --line: #c4ced4;
+  --grain: #e3ae2b;       /* placed: fills */
+  --grain-ink: #835c00;   /* placed: text on light */
+  --grain-wash: #f6e3b0;
+  --husk: #8a7655;        /* left over: unprocessed */
+  --husk-wash: #e9e1d2;
+  --rust: #ad3f28;        /* failed, refused, problems */
+  --rust-wash: #f3d9d1;
+  --moss: #3c7a55;        /* alive */
+  --mono: ui-monospace, "JetBrains Mono", "DejaVu Sans Mono", Menlo, Consolas, monospace;
+  --sans: "Barlow", "Segoe UI", "Noto Sans", sans-serif;
+  --cond: "Barlow Semi Condensed", "Barlow", "Arial Narrow", sans-serif;
+  --step: 15px;
+  color-scheme: light dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #172025; --panel: #1f2a30; --ink: #e2e8eb; --steel: #93a4ad; --line: #34444c;
+    --grain: #e8b738; --grain-ink: #f0c65a; --grain-wash: #3d3418;
+    --husk: #b9a47f; --husk-wash: #353026; --rust: #e2785d; --rust-wash: #40261f;
+    --moss: #6fbf8c;
+  }
+}
+
+* { box-sizing: border-box; }
+html { background: var(--bg); color: var(--ink); font: 400 var(--step)/1.5 var(--sans);
+  -webkit-text-size-adjust: 100%; }
+body { margin: 0; min-height: 100vh; }
+a { color: inherit; text-decoration-color: var(--line); text-underline-offset: 3px; }
+a:hover { text-decoration-color: currentColor; }
+:focus-visible { outline: 2px solid var(--grain); outline-offset: 2px; }
+h1, h2, h3 { font-family: var(--cond); font-weight: 600; line-height: 1.15; margin: 0; }
+h1 { font-size: 32px; letter-spacing: -0.01em; }
+h2 { font-size: 22px; }
+h3 { font-size: 18px; }
+p { margin: 0; }
+code, .path, pre { font-family: var(--mono); font-size: 13px; }
+.path { overflow-wrap: anywhere; }
+.muted { color: var(--steel); }
+button, input, select { font: inherit; color: inherit; }
+
+/* -- the bar ---------------------------------------------------------------------------- */
+.bar { display: flex; align-items: center; gap: 24px; padding: 10px 24px;
+  border-bottom: 1px solid var(--line); background: var(--panel); position: sticky; top: 0;
+  z-index: 5; }
+.brand { display: flex; align-items: center; gap: 8px; text-decoration: none;
+  font: 600 20px/1 var(--cond); }
+.mark { width: 22px; height: 22px; fill: var(--grain); stroke: var(--ink); stroke-width: 2;
+  stroke-linejoin: round; }
+.bar nav { display: flex; gap: 4px; }
+.bar nav a { text-decoration: none; padding: 4px 10px; border-radius: 3px; color: var(--steel); }
+.bar nav a[aria-current] { color: var(--ink); background: var(--bg); }
+.where { margin-left: auto; color: var(--steel); font-size: 13px; }
+
+main { padding: 24px; max-width: 1480px; margin: 0 auto; }
+main:focus { outline: none; }
+.loading { color: var(--steel); }
+.head { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 20px; margin-bottom: 20px; }
+.head .sub { color: var(--steel); }
+.crumbs { color: var(--steel); font-size: 13px; margin-bottom: 6px; }
+
+/* -- problems -------------------------------------------------------------------------- */
+.problems { list-style: none; margin: 0 0 20px; padding: 0; display: grid; gap: 6px; }
+.problems li { background: var(--rust-wash); border-left: 4px solid var(--rust); padding: 8px 12px; }
+
+/* -- the board: lanes of folders and hoppers -------------------------------------------- */
+.lanes { display: grid; grid-template-columns: minmax(0, 1fr); gap: 28px; }
+.lane { position: relative; min-width: 0; }
+.lane-name { font-size: 15px; color: var(--steel); margin-bottom: 8px; font-family: var(--sans);
+  font-weight: 600; }
+.lane-scroll { overflow-x: auto; padding-bottom: 6px; }
+.lane-grid { position: relative; display: grid; grid-auto-flow: column; column-gap: 56px;
+  row-gap: 18px; align-items: center; justify-content: start; width: max-content;
+  padding: 6px 4px; }
+.lane-grid.has-bus { padding-bottom: 34px; }
+.wires { position: absolute; inset: 0; pointer-events: none; overflow: visible; }
+.wires path { fill: none; stroke: var(--steel); stroke-width: 1.5; }
+.wires path.inside { stroke-dasharray: 2 4; }
+.wires path.flowing { stroke: var(--grain); stroke-width: 2.5; stroke-dasharray: 6 6;
+  animation: flow 0.9s linear infinite; }
+.wires marker path { fill: var(--steel); stroke: none; }
+@keyframes flow { to { stroke-dashoffset: -12; } }
+@media (prefers-reduced-motion: reduce) { .wires path.flowing { animation: none; } }
+
+/* folders: bins, shaped by what they're for */
+.folder { position: relative; z-index: 1; max-width: 220px; padding: 7px 12px;
+  border: 1.5px solid var(--line); border-radius: 999px; background: var(--panel); }
+.folder .path { display: block; }
+.folder .role { display: block; font-size: 12px; color: var(--steel); }
+.folder.role-source { border-style: dashed; border-color: var(--steel); }
+.folder.role-handoff { background: transparent; }
+.folder.role-library { border-color: var(--grain); background: var(--grain-wash); }
+
+/* hoppers: a funnel on top, the body below, two exits */
+.hopper { position: relative; z-index: 1; display: block; width: 260px; text-decoration: none;
+  color: inherit; }
+.hopper .mouth { display: flex; align-items: center; justify-content: center; height: 52px;
+  padding: 0 18% 4px; background: var(--ink); color: var(--panel);
+  clip-path: polygon(0 0, 100% 0, 82% 100%, 18% 100%); }
+.hopper .mouth .name { font: 600 21px/1 var(--cond); white-space: nowrap; overflow: hidden;
+  text-overflow: ellipsis; }
+.hopper .body { margin: 0 16%; padding: 10px 12px 12px; background: var(--panel);
+  border: 1.5px solid var(--ink); border-top: 0; display: grid; gap: 4px; font-size: 14px; }
+.hopper:hover .body { background: var(--bg); }
+.hopper .state { font-weight: 600; display: flex; align-items: center; gap: 6px; }
+.hopper .detail { color: var(--steel); overflow-wrap: anywhere; }
+.hopper .chaff { justify-self: start; margin-top: 4px; padding: 1px 8px; border-radius: 2px;
+  background: var(--husk-wash); color: var(--husk); font-weight: 600; font-size: 13px; }
+.hopper.st-running .mouth { background: var(--grain); color: var(--ink); }
+.hopper.st-error .mouth, .hopper.st-unavailable .mouth, .hopper.st-locked .mouth,
+.hopper.st-down .mouth { background: var(--rust); color: #fff; }
+.hopper.st-paused .mouth { background: var(--steel); }
+
+.beat { width: 8px; height: 8px; border-radius: 50%; background: var(--steel); flex: none; }
+.beat.up { background: var(--moss); }
+.beat.down { background: var(--rust); }
+
+/* -- words for states --------------------------------------------------------------------- */
+.tag { display: inline-block; padding: 0 7px; border-radius: 2px; font-size: 13px;
+  font-weight: 600; white-space: nowrap; background: var(--bg); color: var(--steel); }
+.o-processed { background: var(--grain-wash); color: var(--grain-ink); }
+.o-unprocessed { background: var(--husk-wash); color: var(--husk); }
+.o-trashed, .o-lost, .s-failed { background: var(--rust-wash); color: var(--rust); }
+.o-reverting, .o-retried { background: transparent; box-shadow: inset 0 0 0 1px var(--line); }
+.s-running, .s-staging, .s-publishing, .s-post, .s-reporting, .s-queued { background: var(--grain);
+  color: var(--ink); }
+.s-done { background: var(--bg); color: var(--moss); }
+
+/* -- panels and tables ------------------------------------------------------------------- */
+.cols { display: grid; grid-template-columns: minmax(280px, 380px) 1fr; gap: 24px;
+  align-items: start; }
+@media (max-width: 900px) { .cols { grid-template-columns: 1fr; } }
+.stack { display: grid; gap: 24px; align-content: start; min-width: 0; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 4px;
+  padding: 16px; min-width: 0; }
+.panel > h2, .panel > h3 { margin-bottom: 10px; }
+.panel .empty { color: var(--steel); }
+.kv { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 0; }
+.kv dt { color: var(--steel); }
+.kv dd { margin: 0; min-width: 0; }
+.list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+
+table { width: 100%; border-collapse: collapse; }
+th { text-align: left; font-weight: 600; color: var(--steel); font-size: 13px;
+  border-bottom: 1px solid var(--line); padding: 6px 8px; }
+td { border-bottom: 1px solid var(--line); padding: 7px 8px; vertical-align: top; }
+tr:last-child td { border-bottom: 0; }
+td.num { text-align: right; white-space: nowrap; }
+td.pick { width: 28px; }
+.was { display: block; color: var(--steel); font-size: 12px; font-family: var(--sans); }
+.table-wrap { overflow-x: auto; }
+tr.sel td { background: var(--grain-wash); }
+.trail a { display: block; white-space: nowrap; font-size: 13px; }
+
+/* -- what a job did: one bar --------------------------------------------------------------- */
+.yield { display: flex; height: 14px; border-radius: 2px; overflow: hidden; margin: 6px 0 10px;
+  background: var(--bg); }
+.yield span { display: block; height: 100%; }
+.yield .o-processed, .legend .o-processed i { background: var(--grain); }
+.yield .o-duplicate, .legend .o-duplicate i { background: var(--line); }
+.yield .o-unprocessed, .legend .o-unprocessed i { background: var(--husk); }
+.yield .o-consumed, .legend .o-consumed i { background: var(--moss); }
+.yield .o-trashed, .yield .o-lost, .legend .o-trashed i, .legend .o-lost i { background: var(--rust); }
+.yield .o-retried, .yield .o-reverting, .legend .o-retried i, .legend .o-reverting i,
+.yield .o-in, .legend .o-in i { background: var(--steel); }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 6px; }
+.legend button { border: 1px solid var(--line); background: var(--panel); border-radius: 2px;
+  padding: 1px 8px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px;
+  font-size: 13px; color: var(--ink); }
+.legend button[aria-pressed="true"] { border-color: var(--ink); }
+.legend i { width: 9px; height: 9px; border-radius: 1px; display: inline-block; }
+
+/* -- actions -------------------------------------------------------------------------------- */
+.actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.btn { border: 1.5px solid var(--ink); background: var(--panel); border-radius: 3px;
+  padding: 5px 14px; cursor: pointer; font-weight: 600; line-height: 1.3; }
+.btn:hover { background: var(--bg); }
+.btn.go { background: var(--grain); border-color: var(--grain); color: #1d272d; }
+.btn.go:hover { filter: brightness(1.05); }
+.btn.danger { color: var(--rust); border-color: var(--rust); }
+.btn.quiet { border-color: var(--line); font-weight: 400; }
+.btn:disabled { opacity: .45; cursor: default; }
+.picked { position: sticky; bottom: 12px; display: flex; align-items: center; gap: 12px;
+  margin-top: 12px; padding: 10px 14px; background: var(--ink); color: var(--panel);
+  border-radius: 4px; }
+.picked .btn { border-color: var(--grain); background: var(--grain); color: #1d272d; }
+.picked .btn.quiet { background: transparent; color: var(--panel); border-color: var(--steel); }
+
+/* -- the log ------------------------------------------------------------------------------- */
+pre.log { margin: 0; max-height: 460px; overflow: auto; background: #12191d; color: #d5dde1;
+  padding: 12px 14px; border-radius: 3px; line-height: 1.45; white-space: pre-wrap;
+  overflow-wrap: anywhere; }
+pre.log .hop { color: #e8b738; }
+
+/* -- activity ------------------------------------------------------------------------------ */
+.events { list-style: none; margin: 0; padding: 0; }
+.events li { display: grid; grid-template-columns: 96px 110px 1fr; gap: 12px; padding: 7px 0;
+  border-bottom: 1px solid var(--line); }
+.events.own li { grid-template-columns: 96px 1fr; }
+.events time { color: var(--steel); font-size: 13px; }
+.events .who { font-weight: 600; overflow-wrap: anywhere; }
+.events .what b { font-weight: 600; }
+@media (max-width: 640px) {
+  .events li { grid-template-columns: 1fr; gap: 0; }
+  main { padding: 16px; }
+  .bar { padding: 10px 16px; gap: 12px; }
+  .where { display: none; }
+  .lane-grid { column-gap: 30px; }
+  .hopper { width: 210px; }
+  .folder { max-width: 150px; }
+}
+
+/* -- dialog, toasts ------------------------------------------------------------------------- */
+dialog { border: 1.5px solid var(--ink); border-radius: 4px; padding: 20px; max-width: min(760px, 94vw);
+  width: 100%; background: var(--panel); color: var(--ink); }
+dialog::backdrop { background: rgb(23 32 37 / .45); }
+dialog h2 { margin-bottom: 8px; }
+dialog .plan { max-height: 50vh; overflow: auto; margin: 12px 0; }
+dialog .plan h3 { font-size: 15px; font-family: var(--sans); margin: 12px 0 4px; }
+dialog form { display: grid; gap: 12px; }
+dialog label { display: grid; gap: 3px; }
+dialog label span { color: var(--steel); font-size: 13px; }
+dialog input[type=text], dialog input[type=number] { padding: 6px 8px; border: 1px solid var(--line);
+  border-radius: 3px; background: var(--bg); font-family: var(--mono); font-size: 13px; }
+dialog .choice { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; align-items: start;
+  padding: 8px 10px; border: 1px solid var(--line); border-radius: 3px; }
+dialog .choice input { margin-top: 5px; }
+dialog footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+
+#toasts { position: fixed; right: 16px; bottom: 16px; display: grid; gap: 8px; z-index: 20;
+  max-width: min(460px, calc(100vw - 32px)); }
+.toast { background: var(--ink); color: var(--panel); padding: 10px 14px; border-radius: 3px;
+  border-left: 5px solid var(--grain); }
+.toast.bad { border-left-color: var(--rust); }

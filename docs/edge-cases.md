@@ -36,12 +36,13 @@ that can be revisited.
    difference in Unicode form as a clash. *Suggested: (b) if Macs write to
    these shares.*
 
-5. **Hoppers in a circle.** A's output is B's input and B's output is A's
-   input: with `delete` on both, a file goes round for ever (each pass of a
-   `rename` hopper makes a new name). One hopper can't see this: it knows
-   only its own folders. Options: (a) as now, take care; (b) the group's
-   web UI, which reads every hopper's settings, refuses or warns.
-   *Suggested: (b).*
+5. **Reverting a file another job has since matched as a duplicate.** Job 17
+   places `Heat (1995).mkv`; job 18 finds the same bytes and records a
+   duplicate, placing nothing. Reverting 17 takes the file out, and 18's
+   record still says "already in the library". Options: (a) as now: revert
+   does what it says for the job named, and 18's record stays as it was;
+   (b) revert refuses while another job's duplicate points at the file.
+   *Suggested: (a); a retry of 17 puts it back, and 18 is right again.*
 
 6. **Hidden files inside a release.** Anything starting with a dot is
    ignored in the input folder (Syncthing's `.stfolder`, temp files,
@@ -153,6 +154,58 @@ that can be revisited.
   why, and changes nothing.
 - *`docker exec` runs as root*: hopper becomes `PUID:PGID` before doing
   anything, so nothing in the data folder ends up root's.
+
+**Revert**
+
+- *A placed file moved, renamed, replaced or deleted in the library since*:
+  stuck, left where it is, the plan says which ("no longer in the output
+  folder", "a different file now"). Checked by inode and generation.
+- *A placed file the next hopper has taken* (with `delete`): stuck, "taken by
+  a later hopper"; that hopper's job is the one to revert. The web UI's
+  trail shows which.
+- *The module changed the placed file* (beets' tags): a fresh copy of the
+  original, if it's still in the input folder, and the changed file goes.
+  If the original has gone, the changed file is set aside, and why.txt says
+  it's the module's copy.
+- *Staging set to `reflink` on a filesystem without reflinks*: a fresh copy
+  can't be made, so the changed file is set aside instead (never a failure).
+- *An input the module consumed*: a fresh copy of its original if it's still
+  there (beside the extra it became, under `_extras/`); else nothing to
+  revert, said so.
+- *Duplicates, leftovers, trashed and retried files*: nothing was placed, so
+  nothing to revert; named explicitly, the plan says why.
+- *Extras placed by 0.2* (no identity recorded): left, "move it by hand".
+- *Cut off part way* (a restart, a full disk, a permission): each file is
+  recorded as `reverting` before it moves; on restart the manager (or the
+  request's replay) finishes it, recognising a move that happened, a fresh
+  copy that happened, and a link made but not yet unlinked. A step that
+  fails puts the file back where it was, so it's always in exactly one place
+  and the record says which.
+- *A name in the job's unprocessed folder already taken* (by hand): stuck,
+  before an interruption or after one: the library's file is removed only
+  once its copy there is recognisably its own (the same inode, or a fresh
+  copy with the original's size and time).
+- *Folders left empty in the library*: removed, up to the output folder; a
+  folder another job's file is still in stays. A hopper placing into one of
+  them at that very moment fails its publish and tries again next turn.
+- *A revert or start request made while the manager is starting*: carried
+  out after its first turn (once it has its lock and folders), or refused
+  with its status if it can't get them ("isn't ready: locked").
+- *Revert's check* changes nothing and isn't written to the history.
+
+**The group, in the web UI**
+
+- *Hoppers in a circle* (A's output is B's input and B's output is A's): one
+  hopper can't see it, so the web UI, which reads every hopper's settings,
+  says "hoppers in a circle: a → b → a" at the top of the board (it was an
+  open question; this was the suggestion). It refuses nothing: it only asks.
+- *Two hoppers with one name in a group*: the second is left out of the UI
+  until it's renamed, and the board says why.
+- *A hopper still running an older version*: shown, with a note; its jobs
+  can't be reverted or followed until it restarts with this one.
+- *A file followed across hoppers*: matched by path and inode (the next
+  hopper records the inode of the file it took, which is the placed file's).
+  Nothing is guessed from names.
 
 **Names**
 

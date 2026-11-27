@@ -42,6 +42,9 @@ class Outcome:
     CONSUMED = "consumed"          # the process script made something new from it, then deleted it
     LOST = "lost"                  # had to be restored, but the original had left the input folder
     RETRIED = "retried"            # sent back to the queue by `hopper retry`; its leftover removed
+    REVERTING = "reverting"        # being taken back out of the output folder by `hopper revert`:
+    #                                final_path is where it's going (in the unprocessed folder),
+    #                                reverted_from where it was. Once there, it's unprocessed.
 
 
 class DryStatus:
@@ -161,6 +164,8 @@ class JobFile(Row):
     final_path: Optional[str] = None
     reason: Optional[str] = None
     removed: Optional[str] = None         # when the built-in delete removed its original
+    reverted: Optional[str] = None        # when revert took it out of the output folder
+    reverted_from: Optional[str] = None   # where it was there (relative to the output folder)
 
 
 @dataclass
@@ -170,6 +175,10 @@ class Extra(Row):
     outcome: str
     final_path: Optional[str] = None
     reason: Optional[str] = None
+    inode: Optional[int] = None           # its identity as placed: how revert knows it's still ours
+    gen: Optional[int] = None
+    reverted: Optional[str] = None
+    reverted_from: Optional[str] = None
 
 
 @dataclass

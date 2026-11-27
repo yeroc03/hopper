@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>hopper</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<header class="bar">
+  <a class="brand" href="#/">
+    <svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><path d="M3 5h26l-9 13v8l-8 3V18z"/></svg>
+    <span id="group">hopper</span>
+  </a>
+  <nav>
+    <a href="#/" data-nav="board">Board</a>
+    <a href="#/activity" data-nav="activity">Activity</a>
+  </nav>
+  <span id="where" class="where"></span>
+</header>
+<main id="main" tabindex="-1"><p class="loading">Reading the group…</p></main>
+<dialog id="dialog"></dialog>
+<div id="toasts" role="status" aria-live="polite"></div>
+<script src="/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,236 @@
+"""The group (lanes, trails, problems) and the web UI's server."""
+import ast
+import json
+import shutil
+import subprocess
+import threading
+import time
+import unittest
+import urllib.request
+
+from helpers import REPO, Env, temp_root
+
+from hopper import fsops, group
+from hopper.web import server
+
+
+def series(test):
+    """encode -> tv, as in test_hoppers_in_series, with both data folders in one group."""
+    encode = Env(test, name="encode", process="copy", postprocess="delete")
+    chain = encode.share / ".hopper" / "encoded"
+    encode.env["HOPPER_OUTPUT"] = str(chain)
+    tv = Env(test, name="tv", process="move {name}", postprocess="delete")
+    tv.env.update({"HOPPER_INPUT": str(chain), "HOPPER_OUTPUT": str(encode.share / "sorted"),
+                   "HOPPER_UNPROCESSED": str(encode.unprocessed),
+                   "HOPPER_WORKSPACE": str(encode.share / ".hopper" / "tv")})
+    chain.mkdir(parents=True)
+    root = temp_root()
+    test.addCleanup(fsops.remove_tree, root)
+    for env in (encode, tv):
+        (root / env.name).mkdir()
+        env.env["HOPPER_DATA_DIR"] = str(root / env.name / "data")
+        env.data = root / env.name / "data"
+        env.start()
+        env.tick()
+    encode.drop("Show/S01/e1.mkv", "e1")
+    deadline = time.monotonic() + 20
+    while not (encode.share / "sorted" / "e1.mkv").exists() or tv.db.jobs.active():
+        test.assertLess(time.monotonic(), deadline, encode.history_text() + tv.history_text())
+        for env in (encode, tv):
+            env.tick()
+            env.advance(20)
+        time.sleep(0.02)
+    return root, encode, tv
+
+
+class GroupTests(unittest.TestCase):
+    def test_lanes_and_trails_from_the_folders_alone(self):
+        root, encode, tv = series(self)
+        g = group.load(root)
+        self.assertEqual(sorted(g.members), ["encode", "tv"])
+        self.assertEqual(g.problems, [])
+        lanes = group.lanes(g)
+        self.assertEqual(len(lanes), 1)                          # one pipeline
+        depth = {n["id"]: n["depth"] for n in lanes[0]["nodes"]}
+        self.assertEqual(depth["hopper:encode"], 1)
+        self.assertEqual(depth["hopper:tv"], 3)
+        roles = {n.get("label"): n["role"] for n in lanes[0]["nodes"] if n["type"] == "folder"}
+        self.assertEqual(sorted(roles.values()), ["handoff", "library", "source"])
+        self.assertEqual(lanes[0]["name"], roles and [k for k, v in roles.items()
+                                                      if v == "library"][0])
+
+        tv_job = tv.db.jobs.recent(kind="job", limit=1)[0]
+        with g.get("tv").open() as h:
+            from hopper import view
+            data = view.job(h, tv_job.name)
+        t = group.trail(g, g.get("tv"), data)
+        came = t["files"]["Show/S01/e1.mkv"]["from"]
+        self.assertEqual([(c["hopper"], c["job"]) for c in came], [("encode", "encode-0001")])
+        with g.get("encode").open() as h:
+            up = view.job(h, "encode-0001")
+        went = group.trail(g, g.get("encode"), up)["files"]["Show/S01/e1.mkv"]["to"]
+        self.assertEqual([(w["hopper"], w["job"], w["outcome"]) for w in went],
+                         [("tv", tv_job.name, "processed")])
+
+        steps = group.follow(g, "tv", tv_job.name, "Show/S01/e1.mkv")
+        self.assertEqual([(s["hopper"], s["job"]) for s in steps],
+                         [("encode", "encode-0001"), ("tv", tv_job.name)])
+        self.assertEqual(steps[-1]["final_path"], "e1.mkv")
+        self.assertEqual(group.follow(g, "encode", "encode-0001", "Show/S01/e1.mkv"), steps)
+
+        events = group.activity(g, limit=200)["events"]
+        self.assertEqual({e["hopper"] for e in events}, {"encode", "tv"})
+
+    def test_parallel_hoppers_are_lanes_side_by_side(self):
+        root = temp_root()
+        self.addCleanup(fsops.remove_tree, root)
+        for name in ("movies", "tv"):
+            env = Env(self, name=name, process="copy")
+            env.env["HOPPER_DATA_DIR"] = str(root / name / "data")
+            env.start()
+        g = group.load(root)
+        self.assertEqual([lane["hoppers"] for lane in group.lanes(g)], [["movies"], ["tv"]])
+
+    def test_problems_two_names_a_circle_an_old_database(self):
+        root = temp_root()
+        self.addCleanup(fsops.remove_tree, root)
+        a, b = Env(self, name="a", process="copy"), Env(self, name="b", process="copy")
+        b.env["HOPPER_INPUT"] = str(a.processed)                       # a feeds b ...
+        b.env["HOPPER_OUTPUT"] = str(a.watch)                          # ... and b feeds a
+        b.env["HOPPER_UNPROCESSED"] = str(a.unprocessed)
+        twin = Env(self, name="a", process="copy")
+        for env, folder in ((a, "a"), (b, "b"), (twin, "z-a")):
+            env.env["HOPPER_DATA_DIR"] = str(root / folder / "data")
+            env.start()
+        a.db.kv.set("schema_version", "2")
+        g = group.load(root)
+        kinds = sorted(p["kind"] for p in g.problems)
+        self.assertEqual(kinds, ["circle", "duplicate", "old"])
+        circle = next(p for p in g.problems if p["kind"] == "circle")
+        self.assertEqual(circle["hoppers"], ["a", "b"])
+        self.assertEqual(sorted(g.members), ["a", "b"])                # the twin is left out
+        lanes = group.lanes(g)                                         # still drawn
+        self.assertEqual(len(lanes), 1)
+
+
+class AppTests(unittest.TestCase):
+    def setUp(self):
+        self.root, self.encode, self.tv = series(self)
+        self.app = server.App(self.root, wait_seconds=0)
+
+    def get(self, path):
+        r = self.app.handle("GET", path, {})
+        return r.status, json.loads(r.body) if r.type == "application/json" else r.body
+
+    def post(self, path, body, headers=None):
+        r = self.app.handle("POST", path, headers if headers is not None else {"x-hopper": "web"},
+                            json.dumps(body).encode() if not isinstance(body, bytes) else body)
+        return r.status, json.loads(r.body)
+
+    def test_reading(self):
+        status, board = self.get("/api/board")
+        self.assertEqual(status, 200)
+        self.assertEqual(sorted(board["hoppers"]), ["encode", "tv"])
+        self.assertEqual(board["lanes"][0]["hoppers"], ["encode", "tv"])
+        self.assertFalse(board["read_only"])
+        self.assertTrue(board["recent"])
+        status, h = self.get("/api/hoppers/tv")
+        self.assertEqual((status, h["upstream"], h["downstream"]), (200, ["encode"], []))
+        status, j = self.get("/api/hoppers/tv/jobs/tv-0001")
+        self.assertEqual(status, 200)
+        self.assertEqual(j["trail"]["files"]["Show/S01/e1.mkv"]["from"][0]["job"], "encode-0001")
+        status, j = self.get("/api/hoppers/tv/jobs/1/log?tail=5")
+        self.assertEqual(status, 200)
+        status, f = self.get("/api/hoppers/tv/follow?job=tv-0001&path=Show%2FS01%2Fe1.mkv")
+        self.assertEqual([s["hopper"] for s in f["steps"]], ["encode", "tv"])
+        self.assertEqual(self.get("/api/activity?hopper=tv")[0], 200)
+        self.assertEqual(self.get("/api/hoppers/tv/jobs?kind=dry")[1]["jobs"], [])
+        self.assertEqual(self.get("/api/hoppers/tv/history?limit=2")[0], 200)
+
+    def test_not_found(self):
+        self.assertEqual(self.get("/api/hoppers/nope")[0], 404)
+        self.assertEqual(self.get("/api/hoppers/tv/jobs/tv-0099")[0], 404)
+        self.assertEqual(self.get("/api/nothing")[0], 404)
+        self.assertEqual(self.get("/api/hoppers/tv/follow")[0], 400)
+        self.assertEqual(self.app.handle("POST", "/api/board", {}).status, 405)
+
+    def test_the_page_and_nothing_else(self):
+        r = self.app.handle("GET", "/", {})
+        self.assertEqual((r.status, r.type), (200, "text/html; charset=utf-8"))
+        self.assertIn(b"app.js", r.body)
+        r = self.app.handle("GET", "/fonts/barlow-latin-400-normal.woff2", {})
+        self.assertEqual((r.status, r.type), (200, "font/woff2"))
+        for bad in ("/../hopper.db", "/fonts/../app.js", "/.hidden.js", "/server.py",
+                    "/%2e%2e/schema.sql", "/static/app.js"):
+            self.assertEqual(self.app.handle("GET", bad, {}).status, 404, bad)
+
+    def test_asking(self):
+        folder = self.tv.data / "requests"
+        status, answer = self.post("/api/hoppers/tv/requests", {"action": "revert", "job": "1",
+                                                                "check": True})
+        self.assertEqual(status, 202)                     # no manager ticking: pending
+        rid = answer["id"]
+        request = json.loads((folder / f"{rid}.json").read_text())
+        self.assertEqual((request["action"], request["by"]), ("revert", "web"))
+        self.assertEqual(self.get(f"/api/hoppers/tv/requests/{rid}")[0], 202)
+        self.tv.tick()
+        status, answer = self.get(f"/api/hoppers/tv/requests/{rid}")
+        self.assertEqual(status, 200)
+        self.assertTrue(answer["ok"], answer)
+        self.assertEqual(answer["plan"][0]["library"], "e1.mkv")
+        self.assertEqual(self.get("/api/hoppers/tv/requests/../../x")[0], 404)
+
+    def test_asking_is_guarded(self):
+        self.assertEqual(self.post("/api/hoppers/tv/requests", {"action": "pause"}, {})[0], 403)
+        self.assertEqual(self.post("/api/hoppers/tv/requests", b"{nope")[0], 400)
+        self.assertEqual(self.post("/api/hoppers/tv/requests", [1])[0], 400)
+        status, answer = self.post("/api/hoppers/tv/requests", {"action": "explode"})
+        self.assertEqual(status, 400)
+        self.assertIn("unknown action", answer["error"])
+        status, _ = self.post("/api/hoppers/tv/requests", {"action": "pause", "by": "someone",
+                                                           "id": "../../x"})
+        self.assertEqual(status, 202)                     # by and id are the server's own
+        ro = server.App(self.root, read_only=True, wait_seconds=0)
+        self.assertEqual(ro.handle("POST", "/api/hoppers/tv/requests", {"x-hopper": "web"},
+                                   b'{"action": "pause"}').status, 403)
+        self.assertTrue(json.loads(ro.handle("GET", "/api/board", {}).body)["read_only"])
+
+    def test_over_http(self):
+        srv, app = server.make_server(self.root, "127.0.0.1", 0)
+        app.wait_seconds = 0                              # no manager here to answer
+        thread = threading.Thread(target=srv.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        port = srv.server_address[1]
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/board", timeout=5) as r:
+            self.assertEqual(r.headers["Cache-Control"], "no-store")
+            self.assertEqual(sorted(json.loads(r.read())["hoppers"]), ["encode", "tv"])
+        req = urllib.request.Request(f"http://127.0.0.1:{port}/api/hoppers/tv/requests",
+                                     data=b'{"action": "pause"}', method="POST",
+                                     headers={"X-Hopper": "web", "Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=5) as r:
+            self.assertEqual(r.status, 202)
+
+
+class BoundaryTests(unittest.TestCase):
+    def test_the_web_ui_reads_through_view_and_asks_through_inbox(self):
+        """Rule 4: the web UI (and the group it reads) never opens the database for writing,
+        nor touches files, Docker or the manager's parts."""
+        allowed = {"view", "group", "inbox", "__version__", "DatabaseError", "SCHEMA_VERSION"}
+        for path in (REPO / "hopper" / "group.py", REPO / "hopper" / "web" / "server.py"):
+            tree = ast.parse(path.read_text())
+            for node in ast.walk(tree):
+                if isinstance(node, ast.ImportFrom) and node.level:
+                    names = {a.name for a in node.names}
+                    self.assertLessEqual(names, allowed, f"{path.name}: {node.module} {names}")
+
+    @unittest.skipUnless(shutil.which("node"), "needs node")
+    def test_the_page_s_script_parses(self):
+        script = REPO / "hopper" / "web" / "static" / "app.js"
+        result = subprocess.run(["node", "--check", str(script)], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

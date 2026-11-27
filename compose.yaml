@@ -128,15 +128,19 @@ services:
     image: hopper:latest
     profiles: ["build"]
 
-  # -- the group's web UI (to come) -----------------------------------------------------
-  # Same image. Finds every hopper under the group's folder; no Docker
-  # socket, no shares, writes nothing but requests.
-  #
-  # ui:
-  #   <<: *hopper
-  #   command: web
-  #   environment:
-  #     <<: *env
-  #   ports: ["8380:8380"]
-  #   volumes:
-  #     - ${HOPPERS}/media:/hoppers         # finds /hoppers/<name>/data/hopper.db
+  # -- the group's web UI ------------------------------------------------------------------
+  # Same image. Finds every hopper under the group's folder and draws its pipelines;
+  # no Docker socket, no shares, writes nothing but requests (docs/web.md).
+  ui:
+    <<: *hopper
+    container_name: hopper-media-ui
+    command: ["web", "--root", "/hoppers", "--port", "8380"]   # add "--read-only" to only look
+    environment:
+      <<: *env
+    ports: ["8380:8380"]                          # or leave out and reach it through NPM
+    volumes:
+      - ${HOPPERS}/media:/hoppers                 # finds /hoppers/<name>/data/hopper.db
+    healthcheck:                                  # the image's own checks a hopper's heartbeat
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8380/api/board"]
+      interval: 1m
+      timeout: 10s

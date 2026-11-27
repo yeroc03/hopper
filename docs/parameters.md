@@ -13,7 +13,7 @@ by writing one compose service; nearly everything below is set there.
 | the service's `environment:` | settings of what ships with hopper (`GOTIFY_URL` ...) | [6](#6-what-ships-with-hopper) |
 | the service's `environment:` | settings of the example modules (`FILEBOT_LICENSE` ...) | [7](#7-the-example-modules) |
 | other compose keys | restart, stopping, CPU and memory limits | [8](#8-compose-keys) |
-| requests, from the CLI (later the web UI) | pause, stop, retry, reset, dry runs | [9](#9-at-run-time-requests) |
+| requests, from the CLI or the web UI | start, pause, stop, retry, revert, reset, dry runs | [9](#9-at-run-time-requests) |
 | the `hopper` command | which data folder to read, output as JSON | [10](#10-the-hopper-command) |
 
 Secrets (tokens, the FileBot license) go in a `.env` file beside
@@ -428,15 +428,17 @@ Docker's own settings, not hopper's, but a hopper expects them:
 ## 9. At run time: requests
 
 Changed while the hopper runs, without recreating it, with the `hopper`
-command inside the container (`docker exec hopper-movies hopper pause`) and
-later the web UI. They're kept in the database, so they last across
+command inside the container (`docker exec hopper-movies hopper pause`) or
+the [web UI](web.md). They're kept in the database, so they last across
 restarts.
 
 | Command | Does |
 |---|---|
+| `start` | start the next job now with what's waiting, without waiting for a quiet folder (even when paused) |
 | `pause`, `resume` | start no new jobs / start them again (a running job carries on) |
 | `stop [JOB]` | stop the running job (or cancel a queued dry run); its files go to unprocessed |
 | `retry JOB` | put a job's leftovers through again: a leftover whose original is still in the input folder is queued from it; one whose original has gone (`delete`, Syncthing) is put back where it arrived; one whose name a new file has taken since stays put |
+| `revert JOB [PATH...] [--extra PATH] [--check]` | take what a job placed back out of the output folder, raw, into its unprocessed folder: all of it, or the inputs named (their paths where they arrived) and the files its module made (`--extra`, their paths in `output/`); `--check` says what would happen. Then `retry JOB` sends them through again |
 | `post JOB` | run a job's postprocess steps again |
 | `reset now\|all` | count what's in the input folder now as seen (`now`) or as new (`all`) |
 | `dry-run [--source DIR] [--process "WHAT ARGS"] [--limit N] [--wait]` | run the process over a folder (default: the input folder) and report what it would do, placing nothing; `--process` tries other arguments (`'. TheTVDB "{n}"'`) or a library script |
@@ -459,4 +461,5 @@ Reading commands: `status`, `jobs [--dry] [--limit N] [--before ID]`,
 A job is named in full (`movies-0017`) or by number (`17`, `dry-3`).
 
 The container's own: `run` (the manager; the default command) and
-`links [--root DIR]` (section 2).
+`links [--root DIR]` (section 2). The web UI's container runs
+`web [--root DIR] [--port N] [--bind ADDR] [--read-only]` ([web](web.md)).

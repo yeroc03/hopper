@@ -121,6 +121,8 @@ def status(h: Hopper, now: Optional[float] = None) -> Data:
         "postprocess": _as_written(cfg.get("postprocess")),
         "active_job": job_summary(active) if active else None,
         "last_job": job_summary(last) if last else None,
+        "leftovers": dict(zip(("files", "jobs"), h.db.job_files.leftovers())),
+        "schema": h.db.version(),
     }
 
 
@@ -175,10 +177,14 @@ def job(h: Hopper, name: str) -> Optional[Data]:
         "path": f.path, "size": f.size, "outcome": f.outcome, "final_path": f.final_path,
         "location": _location(h, f.outcome, f.final_path, j.kind),
         "reason": f.reason, "removed": f.removed,
+        "reverted": f.reverted, "reverted_from": f.reverted_from,
+        "inode": f.inode, "staged_inode": f.staged_inode,
     } for f in h.db.job_files.for_job(j.id)]
     data["extras"] = [{"path": x.path, "outcome": x.outcome, "final_path": x.final_path,
                        "reason": x.reason,
-                       "location": _location(h, x.outcome, x.final_path, j.kind)}
+                       "location": _location(h, x.outcome, x.final_path, j.kind),
+                       "reverted": x.reverted, "reverted_from": x.reverted_from,
+                       "inode": x.inode}
                       for x in h.db.extras.for_job(j.id)]
     data["post_runs"] = [{"script": r.script, "position": r.position, "started_at": r.started_at,
                           "finished_at": r.finished_at, "exit_code": r.exit_code,
@@ -198,10 +204,36 @@ def unprocessed(h: Hopper, limit: int = 50) -> Data:
         result.append({
             **job_summary(j),
             "folder": str(Path(base) / folder) if folder and base else None,
-            "files": [{"path": f.path, "reason": f.reason, "final_path": f.final_path}
+            "files": [{"path": f.path, "reason": f.reason, "final_path": f.final_path,
+                       "reverted": f.reverted, "reverted_from": f.reverted_from}
                       for f in files],
         })
     return {"jobs": result}
+
+
+# -- following a file from one hopper to the next ----------------------------------------------
+
+def taken_by(h: Hopper, path: str, inode: int) -> List[Data]:
+    """This hopper's jobs that took a file: path where it arrived (relative to the input
+    folder), inode as it was there. How a web UI follows a file into the next hopper of a
+    pipeline: one hopper's placed file is the next one's original."""
+    return [{"job": j.name, "kind": "file", "path": f.path, "outcome": f.outcome,
+             "final_path": f.final_path, "reverted": f.reverted,
+             "location": _location(h, f.outcome, f.final_path, j.kind)}
+            for j, f in h.db.job_files.taking(path, inode)]
+
+
+def placed_as(h: Hopper, final_path: str, inode: int) -> List[Data]:
+    """This hopper's jobs that placed a file at final_path (relative to the output folder)
+    with this inode: an input it processed, or a file its script made. The way back up a
+    pipeline."""
+    found = [{"job": j.name, "kind": "file", "path": f.path, "outcome": f.outcome,
+              "final_path": f.final_path, "reverted": f.reverted}
+             for j, f in h.db.job_files.placing(final_path, inode)]
+    found += [{"job": j.name, "kind": "extra", "path": x.path, "outcome": x.outcome,
+               "final_path": x.final_path, "reverted": x.reverted}
+              for j, x in h.db.extras.placing(final_path, inode)]
+    return found
 
 
 def waiting(h: Hopper) -> Data:
