@@ -7,9 +7,9 @@ dry runs, retry leftovers and **revert** a job. It's the CLI's twin: the
 same reading (`hopper.view`) and the same requests (`hopper.inbox`), so
 anything one can do, the other can.
 
-It runs from the same image as the hoppers, as `hopper web`, and needs no
-Docker socket and no shares. It reads the hoppers' databases read-only and
-writes nothing but request files.
+It's an image of its own, `hopper-web`, built from the same commit as the
+hoppers' `hopper` image, and it needs no Docker socket and no shares. It
+reads the hoppers' databases read-only and writes nothing but request files.
 
 ## Running it
 
@@ -17,32 +17,61 @@ In the group's compose file (it's in `compose.yaml` already):
 
 ```yaml
   ui:
-    <<: *hopper
+    image: ${REGISTRY:-}hopper-web:${IMAGE_TAG:-latest}   # the hoppers' tag
+    pull_policy: ${PULL_POLICY:-never}
     container_name: hopper-media-ui
-    command: ["web", "--root", "/hoppers", "--port", "8380"]
+    restart: unless-stopped                      # no init: it handles docker stop itself
     environment:
-      <<: *env                                   # PUID and PGID: requests are written as them
+      PUID: ${PUID}                              # requests are written as the hoppers' user
+      PGID: ${PGID}
+      TZ: ${TZ:-America/New_York}
     ports: ["8380:8380"]
     volumes:
       - ${HOPPERS}/media:/hoppers                # finds /hoppers/<name>/data/hopper.db
-    healthcheck:
-      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8380/api/board"]
+    read_only: true                              # it writes nothing in its own container
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    cap_add: [SETUID, SETGID]                    # to become PUID:PGID, then never again
+    security_opt: ["no-new-privileges:true"]
 ```
 
-Then `http://<nas>:8380`, or a proxy host in Nginx Proxy Manager
+`docker compose --profile build build` builds it with the hoppers' image;
+`docker compose up -d ui` starts or updates it alone, and no hopper
+restarts. Then `http://<nas>:8380`, or a proxy host in Nginx Proxy Manager
 (`hopper.home.lan` to port 8380). There's no login: put an access list on
 the proxy host if anyone else is on your network, or start it with
 `--read-only` to look without being able to change anything.
 
+The container starts as root only to become `PUID:PGID`, the user the
+hoppers run as, so the requests it leaves in their data folders are theirs.
+Without `PUID` it refuses to start ("won't serve as root"). The image has
+its own healthcheck (`hopper-web --health`, which asks `/api/health` and
+reads no database), and a `docker stop` stops it at once.
+
+The command is `hopper-web`, and these are its options (as `command:`):
+
 | Option | Default | |
 |---|---|---|
 | `--root DIR` | `/hoppers` | the group's folder: each hopper's data folder is `DIR/<name>/data` (or `DIR/<name>`) |
-| `--port N` | `8380` | |
+| `--port N` | `8380` | inside the container: to reach it on another port, publish it there (`"9000:8380"`), because the healthcheck asks 8380 |
 | `--bind ADDR` | `0.0.0.0` | |
 | `--read-only` | off | no buttons, and every request refused |
+| `--health` | | don't serve: exit 0 if the UI on `--port` answers (the healthcheck) |
+| `--version` | | |
 
 A hopper added to the group shows up on the next refresh; nothing needs
 restarting.
+
+## When the UI and a hopper run different versions
+
+Built from one commit with one tag, they don't. When they do (you updated
+one and not the other), each side says so instead of guessing:
+
+| | |
+|---|---|
+| a hopper's database is **older** than the UI's (it hasn't restarted since an upgrade) | shown, with a note at the top of the board; its jobs can't be reverted or followed until it restarts |
+| a hopper's database is **newer** than the UI's | drawn in its lane from its settings, and nothing else of it is read: its node says "newer than this web UI", its page and its requests answer 409 with the reason. Update the UI's image |
+| a request in a **newer format** than the hopper's (requests carry `v`) | the hopper refuses it and says to update the hopper |
 
 ## One UI per group, every pipeline in it side by side
 
@@ -135,23 +164,32 @@ survives.
 
 ## How it's made
 
+- `hopper/web/cli.py`: the `hopper-web` command: becomes `PUID:PGID`, then
+  serves until `SIGTERM`.
 - `hopper/web/server.py`: the standard library's threading HTTP server; a
-  JSON API (`/api/board`, `/api/hoppers/NAME`, `/api/hoppers/NAME/jobs/JOB`,
-  `.../log`, `.../follow`, `/api/activity`; `POST /api/hoppers/NAME/requests`)
-  and the page. Every request opens what it reads afresh: nothing is shared
-  between threads, and nothing is cached that could go stale.
+  JSON API (`/api/health`, `/api/board`, `/api/hoppers/NAME`,
+  `/api/hoppers/NAME/jobs/JOB`, `.../log`, `.../follow`, `/api/activity`;
+  `POST /api/hoppers/NAME/requests`) and the page. Every request opens what
+  it reads afresh: nothing is shared between threads, and nothing is cached
+  that could go stale. The board reads each hopper's database once per
+  refresh, and a log is read from its end, so polling a big encode's log
+  stays cheap.
 - `hopper/group.py`: the group read together: lanes, trails, problems,
   merged history. Built only on `hopper.view` (a test checks the web UI and
-  the group import nothing else of hopper's but `inbox`).
+  the group import nothing else of hopper's but `inbox`, and that the
+  command uses only `hopper.user`'s `wanted` and `become`).
 - `hopper/web/static/`: one HTML file, one stylesheet, one script, no build
   step, no framework. Barlow (SIL Open Font License, `fonts/OFL.txt`) is
   bundled so the page looks the same offline.
 
 A request is a POST with the header `X-Hopper: web`: a browser won't send
 that header to another site without asking first, so another page can't
-make your browser revert a job. The server waits a few seconds for the
-hopper's answer; a hopper that's down gets the request when it starts, and
-the page says so.
+make your browser revert a job. Nor can another page show this one in a
+frame and trick a click on it (`X-Frame-Options: DENY`, `frame-ancestors
+'none'`), and the page runs only its own script (`Content-Security-Policy:
+script-src 'self'`), so a downloaded file's name can never become a script,
+whatever it holds. The server waits a few seconds for the hopper's answer;
+a hopper that's down gets the request when it starts, and the page says so.
 
 ## Not yet
 

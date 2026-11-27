@@ -1,0 +1,124 @@
+# Changelog
+
+What changed in each version, and what to do when upgrading. The docs
+describe the current version only; this is where the older names live.
+
+## 0.4.0
+
+**Two images.** The web UI is an image of its own, `hopper-web`, built from
+the same commit as `hopper` and tagged with it (`docker build --target web`;
+`docker compose --profile build build` builds both). Updating the UI no
+longer restarts the hoppers, and the image on the network carries no docker
+CLI, git or library.
+
+- `hopper web` is gone from the `hopper` command; the UI's command is
+  `hopper-web` (`--root`, `--port`, `--bind`, `--read-only`, and `--health`
+  for its healthcheck).
+- The UI becomes `PUID:PGID` before it serves, and refuses to start without
+  `PUID`. `compose.yaml` runs it read-only, with every capability dropped
+  but `SETUID` and `SETGID`, and without an init (it handles `docker stop`
+  itself).
+- `GET /api/health`, which reads no database. Every response carries
+  `X-Frame-Options: DENY` and a `Content-Security-Policy` that allows only
+  the page's own script.
+- Versions can differ, so each side says so: requests carry `v`, their
+  format, and a hopper refuses one newer than its own; a hopper whose
+  database is newer than the UI is drawn in its lane and nothing else of it
+  is read (a `new` problem; 409 for its page and requests).
+- `compose.yaml` and `.env.example`: `REGISTRY`, `IMAGE_TAG` and
+  `PULL_POLICY` name both images, so pulling them from a registry is a
+  change to `.env`.
+
+**Faster on a NAS's disks.** A job's files are recorded in a few
+transactions instead of a commit (an fsync) per file and step: about 15
+commits a job however many files it has, down from five per file. Placing
+lists each destination folder once per job instead of once per file and
+path part, the board reads each hopper's database once per refresh, and a
+job's log is read from its end.
+
+**Upgrading from 0.3:** `git pull`, `docker compose --profile build build`,
+`docker compose up -d`. The `ui` service changed (its own image, no
+`command: ["web", ...]`, no `<<: *hopper`): take it from `compose.yaml`. No
+schema change. Update the hoppers and the UI together: a 0.3 hopper refuses
+0.4's requests (it doesn't know `v`).
+
+Also: the migration hints for 0.1's settings and 0.2's module layouts are
+gone from the code (they're listed below), as are swatch's migration notes;
+the docs describe 0.4 alone.
+
+## 0.3.0
+
+- `revert`: take what a job placed back out of the output folder, raw, into
+  its unprocessed folder (a whole job or named files; `--check` first).
+  Schema 3: `reverted`, `reverted_from`, extras' identities, indexes for
+  following files between hoppers.
+- `start`: a job now, without waiting for a quiet folder, even when paused.
+  `start` and `revert` wait until the manager is ready.
+- The web UI, one per group (then `hopper web`, in the hopper image): lanes
+  drawn from the folders, trails and follow by path and inode, problems
+  (circles, duplicate names, old schemas), revert, retry, start and dry runs
+  from the page.
+- Modules from git: `HOPPER_PROCESS_REPO` (`URL@ref`) and
+  `HOPPER_GIT_TOKEN_FILE`; each job's history line names the commit it ran.
+
+## 0.2.0
+
+One folder per container, set up from the environment alone.
+
+- `delete` and `cleanup` are built in and match globs; `retry` puts
+  leftovers back where they arrived; one library script, `move` (also
+  `copy` and `rename`), with templates and first-match rules; `none` built
+  in; `HOPPER_FIRST_SCAN` and `reset` take `now`/`all`.
+- One process contract: a module is one `process.sh` at its top, run as
+  `process.sh INPUT OUTPUT [arguments]`; `HOPPER_PROCESS` starts with `.`
+  for it (the default). The adapter `_hopper.sh` (`each_file`, `in_job`,
+  running by hand through `test.sh`) is in `template/`.
+- Starting as root with `PUID`/`PGID` (no `user:`, `group_add:` or
+  `nas-setup.sh`); job names carry the hopper's (`movies-0017`); tool
+  container labels `hopper.job=<id>/<job>`; schema 2, upgraded from 1.
+
+**Upgrading from 0.1:** data folders move from `data/<name>` to
+`<group>/<name>/data`
+(`mv /volume1/docker/hopper/data/movies /volume1/docker/hopper/media/movies/data`);
+the database upgrades itself, and old jobs keep their names (`job-0017`).
+A database holding several pipelines is refused: give each hopper its own.
+FileBot's cache moved into the hopper's workspace, so the old
+`filebot-movies` and `filebot-tv` folders can go.
+
+| 0.1 | Now |
+|---|---|
+| `HOPPER_WATCH_DIR` | `HOPPER_INPUT` |
+| `HOPPER_PROCESSED_DIR` | `HOPPER_OUTPUT` |
+| `HOPPER_UNPROCESSED_DIR` | `HOPPER_UNPROCESSED` |
+| `HOPPER_SCRATCH_DIR` | `HOPPER_WORKSPACE` (one hopper's: `.hopper/<name>`) |
+| `HOPPER_CONFIG` (TOML) | gone: one hopper, set from the environment alone |
+| `HOPPER_INSTANCE` | `HOPPER_NAME` |
+| `HOPPER_SCRIPTS_DIR` | `HOPPER_PROCESS_DIR` and `HOPPER_POSTPROCESS_DIR` |
+| `/scripts` | a module at `/process` |
+| `cleanup` (a library script) | the `cleanup` built-in, same arguments |
+| `HOPPER_FIRST_SCAN=null`, `hopper reset null` | `all` |
+| `HOPPER_POSTPROCESS: -` | `none` |
+| `user:`, `group_add:`, `DOCKER_GID`, `nas-setup.sh` | gone: `PUID` and `PGID` |
+| `BY_DATE_FORMAT` | `move "{mtime:%Y/%m}/{name}"` |
+
+| A library script, or a module layout, before | Now |
+|---|---|
+| `copy` | `copy` (the same) |
+| `flatten` | `move {name}` |
+| `by-date %Y/%m` | `move "{mtime:%Y/%m}/{name}"` |
+| `prefix %Y-%m-%d_` | `rename "{parent}/{date:%Y-%m-%d_}{name}"` |
+| `prefix --file-date "%Y-%m-%d "` | `rename "{parent}/{mtime:%Y-%m-%d} {name}"` |
+| `suffix _%Y%m%d` | `rename "{parent}/{stem}{date:_%Y%m%d}{suffix}"` |
+| `null` | `none` |
+| `archive` | the module `hopper-archive` in `examples/modules` |
+| a module's `dir/` or `file/` entry; `HOPPER_PROCESS: filebot ...` | one `process.sh` at the module's top; `HOPPER_PROCESS: . ...` |
+| `each`, for `file/` modules | `each_file` in the template's `_hopper.sh`, called from `process.sh` |
+| a module's `_job.sh` | `_hopper.sh`, from `template/` |
+
+## 0.1.0
+
+The first version, designed from swatch (which followed Syncthing's events;
+hopper watches the disk): several pipelines per container from a TOML file,
+the library scripts, the media examples, the CLI and the read and request
+interface. CI on every push and pull request: lint, the tests on ext4 and
+btrfs, the real `Dockerfile` built and run against Docker.

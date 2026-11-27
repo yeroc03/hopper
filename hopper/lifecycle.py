@@ -30,14 +30,12 @@ file aside, raw.
 """
 from __future__ import annotations
 
-import json
 import logging
 import os
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
 from . import builtins, docker, fsops, jobs, repo, scripts
-from .revert import Reverter
 from .alerts import Alerts
 from .config import Config
 from .db import Database
@@ -45,13 +43,13 @@ from .inventory import batch
 from .model import KIND_DRY, KIND_JOB, FileState, Job, JobState
 from .post import Post
 from .publisher import Publisher
+from .revert import Reverter
 from .runner import Child, last_line
 from .stager import Stager, gather
 
 log = logging.getLogger("hopper")
 
 SHUTDOWN = "interrupted by shutdown"
-PROCESS = "process"
 
 
 class Lifecycle:
@@ -127,7 +125,7 @@ class Lifecycle:
             return None
         with self.db.transaction():
             job = self.db.jobs.create(KIND_JOB, self.cfg.name, process_script=script.name,
-                                      process_args=_args_json(script),
+                                      process_args=script.args_json,
                                       script_sha256=scripts.checksum(script.folder))
             folder = self.stager.folder_for(job)
             self.db.jobs.update(job.id, folder=str(folder.root))
@@ -155,7 +153,7 @@ class Lifecycle:
         with self.db.transaction():
             folder = self.stager.folder_for(job)
             self.db.jobs.update(job.id, state=JobState.STAGING, process_script=script.name,
-                                process_args=_args_json(script),
+                                process_args=script.args_json,
                                 script_sha256=scripts.checksum(script.folder),
                                 folder=str(folder.root), source=str(source))
             for e in entries:
@@ -443,10 +441,6 @@ def _label(script: scripts.Script) -> str:
     clone (process.sh at 3f9c2a1+dirty), so every job says which code it ran."""
     commit = None if script.from_library else repo.describe(script.folder)
     return f"{script.label} at {commit}" if commit else script.label
-
-
-def _args_json(script: scripts.Script) -> Optional[str]:
-    return json.dumps(list(script.args)) if script.args else None
 
 
 def _counts_text(counts: Dict[str, int]) -> str:

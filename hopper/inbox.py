@@ -7,7 +7,13 @@ so, then writes the answer to ``<data_dir>/requests/answers/<id>.json``.
 
 A request is a small JSON object::
 
-    {"id": "20261123T045210-3f2a", "action": "pause", "by": "cli"}
+    {"id": "20261123T045210-3f2a", "v": 1, "action": "pause", "by": "cli"}
+
+``v`` is the request format's version (``VERSION``). The web UI runs from an
+image of its own and can be newer than a hopper, so a hopper refuses a
+request in a format newer than its own, saying so, rather than guessing at
+it; one without ``v`` is version 1. Unknown actions and fields are refused
+the same way, whatever the version.
 
 Actions and their fields:
 
@@ -62,7 +68,8 @@ ACTIONS: Dict[str, Tuple[Tuple[str, ...], Tuple[str, ...]]] = {
     "start": ((), ()),
     "revert": (("job",), ("files", "extras", "check")),
 }
-COMMON = ("id", "action", "by", "at")
+COMMON = ("id", "v", "action", "by", "at")
+VERSION = 1                     # the request format; raise it when a field changes meaning
 ANSWERS = "answers"
 KEEP_ANSWERS_SECONDS = 24 * 3600
 
@@ -85,6 +92,13 @@ class Request:
 def validate(data: Dict) -> Request:
     if not isinstance(data, dict):
         raise RequestError("a request must be a JSON object")
+    version = data.get("v", 1)
+    if not isinstance(version, int) or isinstance(version, bool) or version < 1:
+        raise RequestError("v (the request format) must be a whole number, at least 1")
+    if version > VERSION:
+        raise RequestError(f"this request is in format {version}, newer than this hopper's "
+                           f"({VERSION}): it comes from a newer web UI or CLI, so update "
+                           "this hopper to the same version")
     action = data.get("action")
     if action not in ACTIONS:
         raise RequestError(f"unknown action {action!r}; one of {', '.join(ACTIONS)}")
@@ -111,7 +125,7 @@ def validate(data: Dict) -> Request:
     if data.get("check") is not None and not isinstance(data["check"], bool):
         raise RequestError("check must be true or false")
     rid = str(data.get("id") or new_id())
-    fields = {k: v for k, v in data.items() if k not in ("id", "action")}
+    fields = {k: v for k, v in data.items() if k not in ("id", "v", "action")}
     return Request(rid, action, fields)
 
 
@@ -131,7 +145,8 @@ def submit(requests_dir: Path, action: str, by: str = "cli", **fields) -> str:
     data = {"action": action, "by": by, "at": time.time(),
             **{k: v for k, v in fields.items() if v is not None}}
     req = validate({**data, "id": new_id()})
-    _write_json(requests_dir / f"{req.id}.json", {"id": req.id, "action": action, **req.fields})
+    _write_json(requests_dir / f"{req.id}.json",
+                {"id": req.id, "v": VERSION, "action": action, **req.fields})
     return req.id
 
 

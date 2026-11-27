@@ -1,12 +1,18 @@
-# hopper-media: the media group, one hopper per share. A model to copy.
+# hopper-media: the media group, one hopper per share, and the group's web UI.
+# A model to copy.
 #
 #   cp .env.example .env                    # then fill it in
-#   docker compose --profile build build    # builds the hopper image
+#   docker compose --profile build build    # builds both images: hopper and hopper-web
 #   docker compose up -d
 #
 # A hopper is a service here and nothing else: nothing to make on the NAS
 # first. Each starts as root, makes its folders and the links /input,
 # /output, /unprocessed and /workspace, then runs as PUID:PGID.
+#
+# The two images come from one commit and carry one tag (IMAGE_TAG), so the
+# hoppers and the UI always agree. They're separate so that updating the UI
+# never restarts a hopper (a restart reruns the job it cut off): to update
+# only the UI, `docker compose up -d ui`.
 #
 # Every setting is in docs/parameters.md; docs/examples.md has more hoppers
 # to copy (a date-stamping inbox, an encode chain, a splitter ...).
@@ -33,8 +39,8 @@
 name: hopper-media
 
 x-hopper: &hopper
-  image: hopper:latest
-  pull_policy: never              # built here (see the build profile below)
+  image: ${REGISTRY:-}hopper:${IMAGE_TAG:-latest}
+  pull_policy: ${PULL_POLICY:-never}   # never: built here (the build profile below)
   restart: unless-stopped
   init: true                      # passes Docker's stop signal on, reaps scripts
   stop_grace_period: 30s          # time to stop a running job cleanly
@@ -125,25 +131,35 @@ services:
       - ./examples/modules/hopper-ebooks/postprocess:/postprocess:ro   # calibre-add
       - ${HOPPERS}/media/books/data:/data
 
-  # -- the image, built here, never started as a service ------------------------------
-  hopper-image:
-    build: .
-    image: hopper:latest
-    profiles: ["build"]
-
   # -- the group's web UI ------------------------------------------------------------------
-  # Same image. Finds every hopper under the group's folder and draws its pipelines;
+  # Its own image. Finds every hopper under the group's folder and draws its pipelines;
   # no Docker socket, no shares, writes nothing but requests (docs/web.md).
   ui:
-    <<: *hopper
+    image: ${REGISTRY:-}hopper-web:${IMAGE_TAG:-latest}
+    pull_policy: ${PULL_POLICY:-never}
     container_name: hopper-media-ui
-    command: ["web", "--root", "/hoppers", "--port", "8380"]   # add "--read-only" to only look
+    restart: unless-stopped         # no init: it starts no processes, and stops on SIGTERM itself
+    # command: ["--root", "/hoppers", "--read-only"]   # to only look
     environment:
-      <<: *env
-    ports: ["8380:8380"]                          # or leave out and reach it through NPM
+      PUID: ${PUID}               # requests are written as the hoppers' user
+      PGID: ${PGID}
+      TZ: ${TZ:-America/New_York}
+    ports: ["8380:8380"]          # or leave out and reach it through NPM; another port: "9000:8380"
     volumes:
       - ${HOPPERS}/media:/hoppers                 # finds /hoppers/<name>/data/hopper.db
-    healthcheck:                                  # the image's own checks a hopper's heartbeat
-      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8380/api/board"]
-      interval: 1m
-      timeout: 10s
+    read_only: true               # it writes nothing in its own container
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    cap_add: [SETUID, SETGID]     # to become PUID:PGID, then never again
+    security_opt: ["no-new-privileges:true"]
+
+  # -- the images, built here, never started as services ----------------------------------
+  hopper-image:
+    build: { context: ., target: hopper }
+    image: ${REGISTRY:-}hopper:${IMAGE_TAG:-latest}
+    profiles: ["build"]
+
+  hopper-web-image:
+    build: { context: ., target: web }
+    image: ${REGISTRY:-}hopper-web:${IMAGE_TAG:-latest}
+    profiles: ["build"]

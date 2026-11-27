@@ -46,7 +46,7 @@ from .controls import Controls
 from .db import Database
 from .inventory import Inventory
 from .lifecycle import Lifecycle
-from .model import KIND_DRY, FileState, JobState
+from .model import FileState, JobState
 
 log = logging.getLogger("hopper")
 
@@ -206,10 +206,10 @@ class Manager:
 
     def next_job(self):
         """Start the next job, if one is due: a queued dry run first, then real work."""
-        for queued in reversed(self.db.jobs.recent(kind=KIND_DRY, limit=50)):
-            if queued.state == JobState.QUEUED:
-                self.lifecycle.advance(queued)
-                return self.db.jobs.get(queued.id)
+        queued = self.db.jobs.queued()
+        if queued is not None:
+            self.lifecycle.advance(queued)
+            return self.db.jobs.get(queued.id)
         if self.db.state.get().paused:
             return None
         if not self.db.files.count(FileState.WAITING):

@@ -180,6 +180,7 @@ window.addEventListener("resize", () => { if (state.route?.page === "board") dra
 // -- the board -------------------------------------------------------------------------------
 
 function statusOf(h) {
+  if (h.newer) return ["down", "newer than this web UI"];
   if (h.error) return ["down", "can't read it"];
   if (!h.heartbeat?.up) return ["down", h.heartbeat?.at ? "not running" : "never started"];
   return [h.status.replace(" ", "-"), h.status];

@@ -11,7 +11,6 @@ the inbox leaves them for the second, after the hopper's turn
 """
 from __future__ import annotations
 
-import json
 import logging
 import os
 import shlex
@@ -110,19 +109,13 @@ class Controls:
         if req.get("job"):
             job = self.job(req.get("job"))
         else:
-            job = self.db.jobs.active() or self._queued()
+            job = self.db.jobs.active() or self.db.jobs.queued()
             if job is None:
                 raise Refused(f"{self.cfg.name} has no job running")
         if job.state not in JobState.ACTIVE + (JobState.QUEUED,):
             raise Refused(f"{job.name} isn't running ({job.state})")
         message = self.lifecycle.stop(job, f"stopped by request (by {req.get('by', '?')})")
         return True, message, {"job": job.name}
-
-    def _queued(self) -> Optional[Job]:
-        for job in self.db.jobs.recent(kind=KIND_DRY, limit=50):
-            if job.state == JobState.QUEUED:
-                return job
-        return None
 
     def retry(self, req: inbox.Request) -> Answer:
         """Put a job's leftovers through again. A leftover whose original is still in the
@@ -299,8 +292,7 @@ class Controls:
         if not os.access(source, os.R_OK | os.X_OK):
             raise Refused(f"can't read {source}")
         job = self.db.jobs.create(KIND_DRY, cfg.name, state=JobState.QUEUED,
-                                  process_script=script.name,
-                                  process_args=json.dumps(list(script.args)) if script.args else None,
+                                  process_script=script.name, process_args=script.args_json,
                                   source=str(source), file_limit=req.get("limit"))
         busy = self.db.jobs.active()
         when = f"after {busy.name}" if busy else "now"

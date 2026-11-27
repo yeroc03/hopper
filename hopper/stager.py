@@ -47,27 +47,34 @@ class Stager:
         folder.create()
         if script.folder is not None:
             jobs.snapshot(script.folder, folder)
-        staged = copies = 0
-        for jf in self.db.job_files.for_job(job.id):
-            original = source / jf.path
-            try:
-                st = original.lstat()
-            except OSError:
-                st = None
-            if st is None or st.st_ino != jf.inode:
-                self._drop(job, jf.path, gone=st is None, tracked=tracked)
-                continue
-            try:
-                inode, was_copy = fsops.stage(original, folder.input / jf.path,
-                                              self.cfg.staging)
-            except fsops.StagingError:
-                raise
-            except OSError as exc:      # anything else: say which file
-                raise fsops.StagingError(f"can't copy {original}: {exc.strerror}") from exc
-            gen = fsops.generation(folder.input / jf.path)
-            self.db.job_files.staged(job.id, jf.path, inode, gen)
-            staged += 1
-            copies += was_copy
+        copies = 0
+        done: List[Tuple[str, int, Optional[int]]] = []     # path, the copy's inode, generation
+        try:
+            for jf in self.db.job_files.for_job(job.id):
+                original = source / jf.path
+                try:
+                    st = original.lstat()
+                except OSError:
+                    st = None
+                if st is None or st.st_ino != jf.inode:
+                    self._drop(job, jf.path, gone=st is None, tracked=tracked)
+                    continue
+                try:
+                    inode, was_copy = fsops.stage(original, folder.input / jf.path,
+                                                  self.cfg.staging)
+                except fsops.StagingError:
+                    raise
+                except OSError as exc:      # anything else: say which file
+                    raise fsops.StagingError(f"can't copy {original}: {exc.strerror}") from exc
+                done.append((jf.path, inode, fsops.generation(folder.input / jf.path)))
+                copies += was_copy
+        finally:
+            # The copies' identities, in one commit: how the job's files are followed. (Cut
+            # off before this, the job is staged again from scratch: nothing's lost.)
+            with self.db.transaction():
+                for path, inode, gen in done:
+                    self.db.job_files.staged(job.id, path, inode, gen)
+        staged = len(done)
         if copies:
             self.alert("copies", f"{self.cfg.name}: real copies, not reflinks",
                        f"{job.name}: {copies} files were copied in full because "

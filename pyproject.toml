@@ -4,15 +4,25 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "hopper"
-description = "Watches a folder, runs each new batch of files through a script, and sends every file to processed or unprocessed."
+description = "Watches a folder, runs each new batch of files through a module, and sends every file to processed or unprocessed."
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
+authors = [{ name = "Douglas Campbell" }]
 dynamic = ["version"]
 dependencies = []          # the standard library only
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Operating System :: POSIX :: Linux",
+    "Environment :: No Input/Output (Daemon)",
+]
+
+[project.urls]
+Source = "https://github.com/yeroc03/hopper"
 
 [project.scripts]
-hopper = "hopper.cli:main"
+hopper = "hopper.cli:main"              # a hopper's command (the hopper image)
+hopper-web = "hopper.web.cli:main"      # a group's web UI (the hopper-web image)
 
 [tool.setuptools.dynamic]
 version = { attr = "hopper.__version__" }

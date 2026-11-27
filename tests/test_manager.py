@@ -744,3 +744,35 @@ class LayoutTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CommitTests(unittest.TestCase):
+    """Every commit waits for the disk (an fsync: tens of milliseconds on a NAS), so a job's
+    files are recorded in transactions, not a commit per file and per step."""
+
+    def commits(self, files: int) -> int:
+        env = Env(self, process="copy", postprocess="delete; cleanup")
+        env.start()
+        env.tick()
+        for i in range(files):
+            env.drop(f"Rel/f{i}.txt", str(i))
+        env.advance(10)
+        env.tick()                                    # seen: waiting
+        inside, outside = [False], [0]
+
+        def trace(sql: str) -> None:
+            word = sql.strip().split()[0].upper()
+            if word == "BEGIN":
+                inside[0] = True
+            elif word in ("COMMIT", "ROLLBACK"):
+                inside[0] = False
+            elif word in ("INSERT", "UPDATE", "DELETE") and not inside[0]:
+                outside[0] += 1                       # a statement that's a commit of its own
+        env.db.conn.set_trace_callback(trace)
+        job = env.process()
+        env.db.conn.set_trace_callback(None)
+        self.assertEqual((job.state, job.counts_dict), ("done", {"processed": files}))
+        return outside[0]
+
+    def test_a_job_s_commits_do_not_grow_with_its_files(self):
+        self.assertEqual(self.commits(3), self.commits(40))

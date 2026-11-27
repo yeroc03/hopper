@@ -883,4 +883,4 @@ hopper movies retry 17               # put movies-0017's leftovers through again
 hopper movies post 17                # run its postprocess steps again
 ```
 
-Everything with `--json` prints what the web UI will read.
+Everything with `--json` prints what the web UI reads.

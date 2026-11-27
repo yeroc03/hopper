@@ -40,8 +40,12 @@ class Hopper:
     def __init__(self, data_dir: Path):
         self.data_dir = Path(data_dir)
         self.db = Database(self.data_dir / "hopper.db", readonly=True)
-        raw = self.db.kv.get("config")
-        snapshot: Data = json.loads(raw) if raw else {}
+        try:
+            raw = self.db.kv.get("config")
+            snapshot: Data = json.loads(raw) if raw else {}
+        except BaseException:              # not a hopper's database, or a damaged one
+            self.db.close()
+            raise
         self.config: Data = snapshot.get("config") or {}
         self.id: Optional[str] = snapshot.get("id")
 
@@ -268,12 +272,29 @@ def report(h: Hopper, name: str) -> Optional[Data]:
 
 
 def log(h: Hopper, name: str, tail: int = 200) -> Optional[Data]:
+    """A job's log: its last tail lines (0: all of it)."""
     j = h.find_job(name)
     if j is None:
         return None
     path = h.data_dir / "logs" / f"{j.name}.log"
+    return {"name": j.name, "path": str(path), "lines": tail_lines(path, tail)}
+
+
+def tail_lines(path: Path, n: int, block: int = 1 << 16) -> List[str]:
+    """The last n lines of a text file (every line for n = 0), reading only as much of its
+    end as they take: an encode's log can be large, and the web UI asks every few seconds."""
     try:
-        lines = path.read_text(errors="replace").splitlines()
+        with open(path, "rb") as fh:
+            if n <= 0:
+                data = fh.read()
+            else:
+                end = fh.seek(0, 2)
+                start, data = end, b""
+                while start > 0 and data.count(b"\n") <= n:
+                    start = max(0, start - block)
+                    fh.seek(start)
+                    data = fh.read(end - start)
     except OSError:
-        lines = []
-    return {"name": j.name, "path": str(path), "lines": lines[-tail:] if tail else lines}
+        return []
+    lines = data.decode("utf-8", "replace").splitlines()
+    return lines[-n:] if n > 0 else lines

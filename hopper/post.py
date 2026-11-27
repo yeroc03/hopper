@@ -107,23 +107,24 @@ class Post:
         """Note the leftovers a postprocess step deleted. Returns how many."""
         folder = self.unprocessed_folder(job)
         trashed = 0
-        for jf in self.db.job_files.for_job(job.id):
-            if jf.outcome != Outcome.UNPROCESSED or not jf.final_path:
-                continue
-            if not os.path.lexists(self.cfg.unprocessed_dir / jf.final_path):
-                self.db.job_files.decide(job.id, jf.path, Outcome.TRASHED, jf.final_path,
-                                         f"deleted by {script} ({jf.reason})")
-                trashed += 1
-        for x in self.db.extras.for_job(job.id):
-            if x.outcome == Outcome.UNPROCESSED and x.final_path and \
-                    not os.path.lexists(self.cfg.unprocessed_dir / x.final_path):
-                self.db.extras.add(job.id, x.path, Outcome.TRASHED,
-                                   f"deleted by {script} ({x.reason})", x.final_path)
-                trashed += 1
-        if trashed:
-            self.db.history.add("trashed", job.name,
-                                f"{script} deleted {trashed} leftovers")
-            self.db.jobs.update(job.id, counts=count_outcomes(self.db, job.id))
+        with self.db.transaction():
+            for jf in self.db.job_files.for_job(job.id):
+                if jf.outcome != Outcome.UNPROCESSED or not jf.final_path:
+                    continue
+                if not os.path.lexists(self.cfg.unprocessed_dir / jf.final_path):
+                    self.db.job_files.decide(job.id, jf.path, Outcome.TRASHED, jf.final_path,
+                                             f"deleted by {script} ({jf.reason})")
+                    trashed += 1
+            for x in self.db.extras.for_job(job.id):
+                if x.outcome == Outcome.UNPROCESSED and x.final_path and \
+                        not os.path.lexists(self.cfg.unprocessed_dir / x.final_path):
+                    self.db.extras.add(job.id, x.path, Outcome.TRASHED,
+                                       f"deleted by {script} ({x.reason})", x.final_path)
+                    trashed += 1
+            if trashed:
+                self.db.history.add("trashed", job.name,
+                                    f"{script} deleted {trashed} leftovers")
+                self.db.jobs.update(job.id, counts=count_outcomes(self.db, job.id))
         if folder.is_dir():
             write_why(folder, job, self.db)
             fsops.remove_empty_dirs(folder, keep_root=False)

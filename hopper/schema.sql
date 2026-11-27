@@ -13,7 +13,8 @@ CREATE TABLE kv (
 );
 
 -- The hopper's own state, one row: paused or not, and what it's doing in a
--- few words (idle, running, paused, no script, ...) for status and the web UI.
+-- few words (idle, settling, running, paused, no script, ...) for status and the
+-- web UI.
 CREATE TABLE state (
     id            INTEGER PRIMARY KEY CHECK (id = 1),
     paused        INTEGER NOT NULL DEFAULT 0,
@@ -21,7 +22,7 @@ CREATE TABLE state (
     status_detail TEXT,
     seeded        INTEGER NOT NULL DEFAULT 0,   -- 1 once the first scan has run
     reset_at      TEXT,
-    reset_mode    TEXT                           -- now | null
+    reset_mode    TEXT                           -- now | all
 );
 INSERT INTO state (id) VALUES (1);
 
@@ -50,14 +51,14 @@ CREATE TABLE jobs (
     state          TEXT NOT NULL,                -- queued | staging | running | publishing | reporting | post | done | failed
     attempt        INTEGER NOT NULL DEFAULT 1,
     created_at     TEXT NOT NULL,
-    process_script TEXT,                         -- the entry's file name: filebot.sh
+    process_script TEXT,                         -- what ran: process.sh (the module's), move.py, none
     process_args   TEXT,                         -- JSON: its own arguments, ["TheMovieDB", "{ny}"]
-    script_sha256  TEXT,                         -- the checksum of the process folder that ran
+    script_sha256  TEXT,                         -- the checksum of the module (folder) that ran
     started_at     TEXT,
     finished_at    TEXT,
     exit_code      INTEGER,
     reason         TEXT,
-    progress       TEXT,                         -- the script's .progress line
+    progress       TEXT,                         -- the last line the module wrote to .progress
     folder         TEXT,                         -- the job folder, while it exists
     post_index     INTEGER NOT NULL DEFAULT 0,   -- postprocess steps finished so far
     counts         TEXT,                         -- JSON: {"processed": 3, ...}
@@ -90,7 +91,7 @@ CREATE TABLE job_files (
 CREATE INDEX job_files_path ON job_files (path);
 CREATE INDEX job_files_final ON job_files (final_path);
 
--- Files a process script made that didn't come from input/ (artwork, an encode).
+-- Files a module made that didn't come from input/ (artwork, an encode): extras.
 CREATE TABLE job_extras (
     job_id     INTEGER NOT NULL,
     path       TEXT NOT NULL,                    -- relative to output/
@@ -117,7 +118,7 @@ CREATE TABLE post_runs (
     reason      TEXT
 );
 
--- The timeline `hopper history` shows.
+-- The timeline `hopper history` and the web UI show.
 CREATE TABLE history (
     id       INTEGER PRIMARY KEY,
     at       TEXT NOT NULL,

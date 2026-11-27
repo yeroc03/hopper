@@ -169,6 +169,11 @@ def _same_gen(a: Optional[int], b: Optional[int]) -> bool:
     return a is None or b is None or a == b
 
 
+def same_identity(a: Ident, b: Ident) -> bool:
+    """One file: the same inode, and the same generation where both are known."""
+    return a[0] is not None and a[0] == b[0] and _same_gen(a[1], b[1])
+
+
 def identity(path: Path) -> Ident:
     try:
         inode = path.lstat().st_ino
@@ -221,16 +226,18 @@ CLASH = "clash"
 UNCHANGED = "unchanged"
 
 
-def obstacle(root: Path, rel: str) -> Optional[str]:
-    """Why root/rel can't take a new file without a clash, apart from an existing file there."""
+def obstacle(root: Path, rel: str, names: Optional[fsops.CaseIndex] = None) -> Optional[str]:
+    """Why root/rel can't take a new file without a clash, apart from an existing file there.
+    names: the index of root's folders to use (one per job), else each is listed afresh."""
     dst = root / rel
     blocker = fsops.blocked_by_file(dst, root)
     if blocker is not None:
         return f"{blocker.relative_to(root)} is a file where a folder is needed"
+    names = names if names is not None else fsops.CaseIndex()
     current = root
     for part in Path(rel).parts:
         current = current / part
-        twin = fsops.case_twin(current)
+        twin = names.twin(current)
         if twin is not None:
             return f"{twin.relative_to(root)} differs from {current.relative_to(root)} only in case"
     if dst.is_dir():
@@ -270,20 +277,23 @@ def compare_taken(output: Path, root: Path, rels: Iterable[str]) -> Compared:
     return found
 
 
-def place(src: Path, root: Path, rel: str,
-          compared: Optional[Compared] = None) -> Tuple[str, Optional[str]]:
+def place(src: Path, root: Path, rel: str, compared: Optional[Compared] = None,
+          names: Optional[fsops.CaseIndex] = None) -> Tuple[str, Optional[str]]:
     """Move src to root/rel without overwriting anything.
 
     Returns (PLACED, None), (DUPLICATE, None) when an identical file is
     already there (src is left where it is), or (CLASH, why). compared: the
-    answers of compare_taken, used while still true.
+    answers of compare_taken, used while still true. names: the job's index of
+    root's folders (``fsops.CaseIndex``), kept up to date here.
     """
-    why = obstacle(root, rel)
+    why = obstacle(root, rel, names)
     if why:
         return CLASH, why
     dst = root / rel
     try:
         fsops.publish(src, dst)
+        if names is not None:
+            names.add(dst, root)
         return PLACED, None
     except FileExistsError:
         known = (compared or {}).get(rel)
@@ -296,13 +306,14 @@ def place(src: Path, root: Path, rel: str,
         return CLASH, "a different file already has that name"
 
 
-def preview(src: Path, root: Path, rel: str, itself: Optional[Path] = None) -> Tuple[str, Optional[str]]:
+def preview(src: Path, root: Path, rel: str, itself: Optional[Path] = None,
+            names: Optional[fsops.CaseIndex] = None) -> Tuple[str, Optional[str]]:
     """What place() would do, without doing it. itself: the file's own current place,
     for a dry run over the folder it would be placed in."""
     dst = root / rel
     if itself is not None and os.path.lexists(dst) and _same_file(dst, itself):
         return UNCHANGED, None
-    why = obstacle(root, rel)
+    why = obstacle(root, rel, names)
     if why:
         return CLASH, why
     if os.path.lexists(dst):
