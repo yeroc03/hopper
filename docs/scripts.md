@@ -76,7 +76,8 @@ runs. No `#!` line means bash. The image has bash and Python 3; for
 anything else, run a tool container (below).
 
 **A module can be a repo.** Clone it on the NAS and mount the clone at
-`/process`; hopper does no git. `tools/module-repo hopper-filebot DEST`
+`/process`, or let hopper clone it ([below](#a-module-from-git)).
+`tools/module-repo hopper-filebot DEST`
 makes (or refreshes) a module's repository from hopper's copy in
 `examples/modules`, adding the LICENSE and refreshing the adapter from
 `template/`. A job runs from its own copy of the module (taken when it
@@ -84,6 +85,67 @@ starts, kept in the job folder as `.control/module`), so pulling a new
 version mid-job changes nothing for that job, and a job cut off by a
 restart runs again with the copy it started with. The copy's checksum is
 recorded with the job (`hopper job`).
+
+## A module from git
+
+`HOPPER_PROCESS_REPO` names the module's repo, then `@` and a tag, branch
+or commit (without `@`, the default branch):
+
+```yaml
+    environment:
+      HOPPER_PROCESS_REPO: https://gitea.home.lan/doug/hopper-filebot.git@v1.3
+      HOPPER_GIT_TOKEN_FILE: /run/secrets/gitea_ro    # a read-only token, for a private repo
+```
+
+There's only ever one repo, the one the setting names, in one of two places:
+
+| `/process` | The repo | Whose |
+|---|---|---|
+| nothing mounted (or an empty folder) | `/data/process`, with `/process` a link to it | hopper's: it clones it, checks out the pin, and deletes and clones it again if the setting names a different repo |
+| a clone mounted there | the clone | yours: never deleted, reset or replaced |
+
+When the hopper starts (and every scan after that until it works), it
+fetches the setting's branches and tags (into `refs/hopper/...`, never
+your own branches, tags or remotes) and compares:
+
+| Found | What hopper does |
+|---|---|
+| its own clone: missing, or a different repo | clones it |
+| its own clone: the same repo | checks out the pin's commit |
+| its own clone, no network | runs what's checked out, if it's the setting's URL; otherwise no module |
+| mounted, not a git repo | error: no module |
+| mounted, a different repo | error: no module |
+| mounted, at the pin, clean | runs it |
+| mounted, behind the pin, clean | fast-forwards it (`merge --ff-only`, as `git pull` would), runs it |
+| mounted, behind, can't be written (`:ro`) | runs it as it is, and says so |
+| mounted, ahead, dirty or diverged | runs it as it is: **dev code** |
+| mounted, no network | runs it as it is, and says so |
+
+"The same repo" means shared history, not the same URL: Gitea over HTTPS,
+an SSH URL and a `file:///volume1/git/...` mirror of it are one repo. A
+fork shares the history, so it counts as ahead or diverged: dev code.
+
+- **No module** is the usual "no script": files wait, an alert goes out,
+  and the check is tried again every scan. A job cut off by a restart
+  doesn't need the module: it reruns from its own copy.
+- **Dev code** sends one alert ("running dev code"), and the check is in
+  the history (`hopper history`).
+- **Every job** names the commit it ran in its "job started" line:
+  `process.sh at 3f9c2a1`, or `at 3f9c2a1+dirty` with uncommitted changes
+  (untracked files count: they're copied into the job too). This is so for
+  any module that's a git clone, with the setting or without it.
+- **Updating**: a tag or commit never moves. A branch is followed when the
+  hopper starts, so `@main` and a restart run the latest push; pin a tag to
+  hold still.
+- **The token** is sent as an HTTP header (Gitea takes a token as the
+  password of basic authentication), through git's environment: never in
+  the URL, which is shown in the web UI, nor on a command line. `file://`
+  and public repos need none.
+
+Production is the first row: nothing mounted, a tag pinned. Development is
+a mounted clone: edit, `hopper dry-run`, repeat; the alert and the history
+say you're on dev code until you commit, push, tag, bump the pin and remove
+the mount.
 
 ## What process.sh gets
 

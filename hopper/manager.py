@@ -39,7 +39,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Callable, Dict, Optional
 
-from . import __version__, fsops, inbox, scripts
+from . import __version__, fsops, inbox, repo, scripts
 from .alerts import Alerts
 from .config import Config
 from .controls import Controls
@@ -97,6 +97,7 @@ class Manager:
         self.last_heartbeat = 0.0
         self.last_tidy = 0.0
         self.stopping = False
+        self.module_synced = not cfg.process_repo   # the module from git: checked yet?
 
     def _alert_history(self, title: str, message: str) -> None:
         self.db.history.add("alert", None, f"{title}: {message}")
@@ -165,6 +166,8 @@ class Manager:
         now = self.clock()
         if now >= self.next_scan:
             self.next_scan = now + cfg.scan_seconds
+            if not self.module_synced:
+                self.sync_module()
             result = self.inventory.scan()
             if result.errors:
                 self.db.state.set_status(Status.UNAVAILABLE, result.errors[0])
@@ -182,6 +185,24 @@ class Manager:
         if job is None or job.state in JobState.FINISHED:
             job = self.next_job()
         self.update_status(job)
+
+    def sync_module(self) -> None:
+        """HOPPER_PROCESS_REPO: make /process the setting's module (see ``repo``). Until it
+        works, jobs wait as "no script"; it's tried again every scan."""
+        name = self.cfg.name
+        try:
+            found = repo.sync(self.cfg)
+        except repo.RepoError as exc:
+            self.alerts.raise_("module", f"{name}: no module from git", str(exc))
+            return
+        self.module_synced = True
+        self.alerts.clear("module")
+        self.db.history.add("module", None, f"{self.cfg.process_repo}: {found.summary}")
+        log.info("%s: module %s: %s", name, self.cfg.process_repo, found.summary)
+        if found.dev:
+            self.alerts.raise_("dev", f"{name}: running dev code", found.summary)
+        else:
+            self.alerts.clear("dev")
 
     def next_job(self):
         """Start the next job, if one is due: a queued dry run first, then real work."""

@@ -36,7 +36,7 @@ import os
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
-from . import builtins, docker, fsops, jobs, scripts
+from . import builtins, docker, fsops, jobs, repo, scripts
 from .revert import Reverter
 from .alerts import Alerts
 from .config import Config
@@ -115,7 +115,7 @@ class Lifecycle:
 
     def resolve(self, named=None) -> scripts.Script:
         """What to run: named (a dry run's choice), else the hopper's."""
-        return scripts.find_process(named or self.cfg.process, self.cfg.process_dir,
+        return scripts.find_process(named or self.cfg.process, repo.module_dir(self.cfg),
                                     self.cfg.library_dir)
 
     # -- starting -----------------------------------------------------------------------------
@@ -135,7 +135,7 @@ class Lifecycle:
                 self.db.job_files.add(job.id, f.path, f.inode, f.size, f.mtime_ns)
             self.db.files.set_state([f.id for f in chosen], FileState.IN_JOB, job.id)
             files = "1 file" if len(chosen) == 1 else f"{len(chosen)} files"
-            self.db.history.add("job started", job.name, f"{files}, {script.label}")
+            self.db.history.add("job started", job.name, f"{files}, {_label(script)}")
         job = self.reload(job)
         self.launch(job, script, self.cfg.input_dir)
         return self.reload(job)
@@ -161,7 +161,7 @@ class Lifecycle:
             for e in entries:
                 self.db.job_files.add(job.id, e.path, e.inode, e.size, e.mtime_ns)
             self.db.history.add("dry run started", job.name,
-                                f"{len(entries)} files from {source}, {script.label}")
+                                f"{len(entries)} files from {source}, {_label(script)}")
         self.launch(self.reload(job), script, source)
 
     def fail_early(self, job: Job, reason: str) -> None:
@@ -436,6 +436,13 @@ class Lifecycle:
             child.stop()
             docker.remove_labelled(self.label(job))
             del self.children[job_id]
+
+
+def _label(script: scripts.Script) -> str:
+    """The script as the history shows it: with the module's commit when it's a git
+    clone (process.sh at 3f9c2a1+dirty), so every job says which code it ran."""
+    commit = None if script.from_library else repo.describe(script.folder)
+    return f"{script.label} at {commit}" if commit else script.label
 
 
 def _args_json(script: scripts.Script) -> Optional[str]:

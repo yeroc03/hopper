@@ -63,6 +63,8 @@ class Config:
     postprocess_dir: Path = Path(DEFAULT_POSTPROCESS_DIR)
     library_dir: Path = Path(DEFAULT_LIBRARY_DIR)
     process: Optional[Command] = None                     # None: . (the module); (): none
+    process_repo: Optional[str] = None                    # the module from git: URL[@ref]
+    git_token_file: Optional[Path] = None                 # a token for process_repo, from a file
     postprocess: Optional[Tuple[Command, ...]] = None     # None: every script; (): none
     quiet_seconds: int = 120
     max_files: int = 500
@@ -173,6 +175,8 @@ SETTINGS: Dict[str, Tuple[str, Callable]] = {
     # what it runs
     "HOPPER_PROCESS": ("process", _command),
     "HOPPER_POSTPROCESS": ("postprocess", _commands),
+    "HOPPER_PROCESS_REPO": ("process_repo", _text),
+    "HOPPER_GIT_TOKEN_FILE": ("git_token_file", _text),
     # when and how much
     "HOPPER_QUIET_SECONDS": ("quiet_seconds", _number(1)),
     "HOPPER_MAX_FILES": ("max_files", _number(1)),
@@ -241,7 +245,12 @@ def load(env: Optional[Mapping[str, str]] = None) -> Config:
     if raw.get("staging", "reflink-or-copy") not in STAGING_MODES:
         raise ConfigError(f"HOPPER_STAGING must be one of {', '.join(STAGING_MODES)}, "
                           f"not {raw['staging']!r}")
-    for key in ("data_dir", "process_dir", "postprocess_dir", "library_dir"):
+    if "process_repo" in raw:
+        raw["process_repo"] = raw["process_repo"].strip()
+        split_repo(raw["process_repo"])                   # says what's wrong, if anything is
+    elif "git_token_file" in raw:
+        raise ConfigError("HOPPER_GIT_TOKEN_FILE is only for HOPPER_PROCESS_REPO, which isn't set")
+    for key in ("data_dir", "process_dir", "postprocess_dir", "library_dir", "git_token_file"):
         if key in raw:
             raw[key] = Path(raw[key])
 
@@ -280,6 +289,27 @@ def split_commands(raw: str, var: str = "scripts") -> List[List[str]]:
         if current:
             commands.append(current)
     return commands
+
+
+def split_repo(spec: str) -> Tuple[str, Optional[str]]:
+    """HOPPER_PROCESS_REPO as (URL, ref): the ref is what follows the last @, if that @
+    comes after the URL's last / and what follows it has no : (refs can't), so
+    git@gitea:doug/m.git is a URL without a ref. No ref means the default branch.
+
+    'https://gitea.home.lan/doug/m.git@v1.3'  ->  ('https://gitea.home.lan/doug/m.git', 'v1.3')
+    """
+    at = spec.rfind("@")
+    if at > spec.rfind("/") and ":" not in spec[at + 1:]:
+        url, ref = spec[:at], spec[at + 1:]
+        if not ref:
+            raise ConfigError(f"HOPPER_PROCESS_REPO {spec!r} ends in @: name a tag, branch "
+                              "or commit after it, or leave the @ out for the default branch")
+    else:
+        url, ref = spec, None
+    if not url or any(c.isspace() for c in spec):
+        raise ConfigError(f"HOPPER_PROCESS_REPO must be a git URL, then @ and a tag, branch "
+                          f"or commit (optional), not {spec!r}")
+    return url, ref
 
 
 def _check_script_name(name: str, var: str) -> None:

@@ -69,6 +69,8 @@ Docker reads them on the NAS.
 | Variable | Default | Meaning |
 |---|---|---|
 | `HOPPER_PROCESS` | `.` | What runs, then its arguments: `. TheMovieDB "{ny} {vf}"`, `copy *.mkv`. The first word is `.` for the module at `/process` (its `process.sh`; `process` or the file's own name mean the same), or a script in hopper's library (`move`, also called `copy` and `rename`), or `none` (or `null`): nothing runs, and every file of a job is kept raw in the unprocessed folder. Unset, it's `.`, so a module that takes no arguments needs no setting. One command: new lines in it are only spaces, so a long one can be laid out on lines. |
+| `HOPPER_PROCESS_REPO` | (none: the module is whatever is mounted at `/process`) | The module from git: a URL, then `@` and a tag, branch or commit (without `@`, the default branch): `https://gitea.home.lan/doug/hopper-filebot.git@v1.3`, or a `file://` mirror on the NAS. With nothing mounted at `/process`, hopper clones it into the data folder (`/data/process`); a clone mounted at `/process` is used instead, and fast-forwarded when it's clean and behind. Checked when the hopper starts. See [scripts.md](scripts.md#a-module-from-git). |
+| `HOPPER_GIT_TOKEN_FILE` | (none) | A file holding a read-only token for `HOPPER_PROCESS_REPO` (a compose secret: `/run/secrets/gitea_ro`). Sent as an HTTP header, never in the URL. Only with `HOPPER_PROCESS_REPO`. |
 | `HOPPER_POSTPROCESS` | every script in `/postprocess` | The steps after each job, in order, separated by `;` or new lines, each with its arguments: `cleanup *.nfo; *; delete`. Each name is a built-in (`delete`, `cleanup`), a script in `/postprocess`, or one in hopper's library (`gotify`, `jellyfin`, `webhook`); `*` is every script in `/postprocess`, in name order. `none` (or `null`), alone: no steps. Unset, it's every script in `/postprocess` (no built-ins), so a hopper without that mount and without this setting runs nothing after a job. |
 
 Both are written as in a shell: spaces separate a script's arguments,
@@ -211,7 +213,7 @@ all of this and runs as that user directly, the way 0.1 did; then
 |---|---|---|---|
 | the share's own path (`/volume2/movies`) | the whole share | always | Once, whole, read-write, **at the same path**: the input, output, unprocessed and workspace folders are all inside it. |
 | `/data` | `.../hopper/<group>/<name>/data` | always | hopper's own: the database, logs, requests. Lose it and the hopper starts over. One per hopper. |
-| `/process` | a module: a folder with a `process.sh` (a clone of its repo, or a copy of `template/`) | unless `HOPPER_PROCESS` is a library script (`copy`, `move`, `rename`) or `none` | Read-only (`:ro`). |
+| `/process` | a module: a folder with a `process.sh` (a clone of its repo, or a copy of `template/`) | unless `HOPPER_PROCESS` is a library script (`copy`, `move`, `rename`) or `none`, or `HOPPER_PROCESS_REPO` is set | Read-only (`:ro`). With `HOPPER_PROCESS_REPO`, only for development: a clone of that repo (read-write if hopper may fast-forward it). |
 | `/postprocess` | your postprocess scripts | only for your own (`*`, or steps named after them) | Read-only. Built-ins and library scripts need no mount. |
 | `/var/run/docker.sock` | `/var/run/docker.sock` | only for modules that run tool containers | FileBot, beets, wrtag, ebook-tools, ffmpeg and archive do; `copy`, `move`, `rename` and `none` don't. |
 

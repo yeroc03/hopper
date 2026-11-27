@@ -86,6 +86,9 @@ hopper/
   db.py         every SQL statement; one object per table; migrations
   schema.sql    the schema, commented for SQL beginners
   scripts.py    what runs: the module's process.*, the library's, none; steps, #!, checksum
+  repo.py       HOPPER_PROCESS_REPO: one repo, hopper's clone in data/process or your
+                clone mounted at /process; sync (clone, fetch, fast-forward, dev code),
+                module_dir (where the module is), describe (a commit, +dirty)
   globs.py      the one glob rule (pathlib's), for delete, cleanup and move
   inventory.py  input folder vs database: arrivals, quiet, temp files, batches
   stager.py     fills a job folder (and .control/, the module's copy); restage
@@ -320,5 +323,13 @@ shellcheck -x scripts/postprocess/*.sh template/*.sh examples/modules/*/*.sh exa
   ready; `hopper web`, one per group: lanes drawn from the folders, trails
   and follow by path and inode, problems (circle, duplicate name, old
   schema), revert/retry/start/dry run from the page; `docs/web.md`.
+- Branch `process-repo`: modules from git. `HOPPER_PROCESS_REPO`
+  (`URL@ref`) and `HOPPER_GIT_TOKEN_FILE`; `hopper/repo.py`; the manager
+  syncs on its first turn and every scan until it works (alerts `module`,
+  `dev`); `/process` a link to `data/process` when nothing's mounted
+  (`user.process_link`); each job's "job started" history line names the
+  commit (`at 3f9c2a1+dirty`) for any module that's a git clone; git in the
+  image. No schema change: the commit is in the history, not a column yet.
+  Design: the Claude project doc `claude/hopper/module-git.md`.
 - Next: hints for leftovers (design.md's open questions), and confirming on
   the NAS that the UI's container reads the data folders as PUID.
