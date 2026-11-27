@@ -13,8 +13,11 @@
 #
 # Each hopper's process module is mounted at /process. These four come from
 # this repo's examples/modules; a module can as well be a clone of a repo
-# of its own. The tools they run (FileBot, beets, ebook-tools) are other
-# projects' images, pulled the first time a job needs them.
+# of its own, or be cloned by hopper itself, with no /process mount:
+#   HOPPER_PROCESS_REPO: https://gitea.home.lan/doug/hopper-filebot.git@v1.3
+# (docs/scripts.md, "A module from git"). The tools they run (FileBot,
+# beets, ebook-tools) are other projects' images, pulled the first time a
+# job needs them.
 #
 # Two rules for every share (docs/parameters.md, "Mounts"):
 #  - mount it once, whole: the input, output, unprocessed and workspace

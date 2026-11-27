@@ -206,8 +206,21 @@ without knowing what's mounted; unset, it's `.`.
 **A job runs its own copy of the module.** Taken when the job starts, kept
 in the job folder with its checksum recorded: pulling a module's repo
 mid-job changes nothing, and a job cut off by a restart reruns with what it
-started with. hopper does no git: a module is a mounted folder, often a
-clone.
+started with. Where `/process` comes from is then only a convenience: a
+mounted folder, or a repo hopper clones itself.
+
+**A module can come from git, and there's only ever one repo.**
+`HOPPER_PROCESS_REPO` names it (`URL@v1.3`). With nothing mounted at
+`/process`, hopper keeps its own clone in the data folder, so it survives
+the container being recreated, and replaces it if the setting names a
+different repo. A clone mounted at `/process` is yours instead: hopper only
+ever fast-forwards it, when it's clean and behind the pin, and runs it as
+it is when it's ahead, dirty or diverged ("dev code", alerted, and each
+job's history names the commit, `+dirty` included). A mounted folder that
+isn't a git repo, or holds a different repo, is an error. "The same repo"
+means shared history, not the same URL. The check runs when the hopper
+starts, so a branch pin moves on a restart and a tag never does. See
+[scripts](scripts.md#a-module-from-git).
 
 **Follow files by inode and generation.** A move or rename inside the job
 folder keeps a file's inode, so hopper knows which output came from which

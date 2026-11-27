@@ -3,13 +3,14 @@
 #   docker build -t hopper:latest .
 #
 # Inside: the hopper command, Python's standard library (hopper needs
-# nothing else), bash and curl for scripts, the docker CLI (no daemon) so
+# nothing else), bash and curl for scripts, git for HOPPER_PROCESS_REPO
+# (a module cloned from Gitea), the docker CLI (no daemon) so
 # modules can run tool containers through the NAS's own Docker, and the
 # library at /usr/share/hopper/scripts: process/ (move, which is also copy
 # and rename) and postprocess/ (gotify, jellyfin, webhook). Modules aren't in
 # the image: a hopper's module, a folder with a process.sh, is mounted at
 # /process (the examples in examples/modules, a clone of a module's repo, or
-# a copy of template/).
+# a copy of template/), or cloned by hopper itself (HOPPER_PROCESS_REPO).
 #
 # The container starts as root: `hopper run` makes /input, /output,
 # /unprocessed and /workspace, takes over its data folder, then runs as
@@ -24,7 +25,7 @@ ARG DOCKER_VERSION=27.5.1
 
 RUN apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-      bash ca-certificates coreutils curl findutils tzdata \
+      bash ca-certificates coreutils curl findutils git tzdata \
  && rm -rf /var/lib/apt/lists/* \
  && curl -fsSL "https://download.docker.com/linux/static/stable/$(uname -m)/docker-${DOCKER_VERSION}.tgz" \
     | tar -xz --strip-components=1 -C /usr/local/bin docker/docker \

@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List
 
-from . import docker, fsops, scripts
+from . import docker, fsops, repo, scripts
 from .config import Config
 
 OK, WARN, ERROR = "ok", "warn", "error"
@@ -41,6 +41,7 @@ def run(cfg: Config, use_docker: bool = True) -> List[Finding]:
     else:
         out.append(Finding(OK, "user", f"running as {os.getuid()}:{os.getgid()}"))
     out += check_folders(cfg)
+    out += check_repo(cfg)
     out += check_process(cfg)
     out += check_postprocess(cfg)
     if use_docker:
@@ -122,10 +123,44 @@ def check_folders(cfg: Config) -> List[Finding]:
     return out
 
 
+def check_repo(cfg: Config) -> List[Finding]:
+    """HOPPER_PROCESS_REPO: which copy of the repo will run. Nothing is fetched here: the
+    hopper compares it with the setting when it starts (``repo.sync``)."""
+    if not cfg.process_repo:
+        return []
+    out: List[Finding] = []
+    if shutil.which("git") is None:
+        out.append(Finding(ERROR, "repo", "HOPPER_PROCESS_REPO is set, but git isn't installed"))
+        return out
+    try:
+        env = repo.git_env(cfg)
+    except repo.RepoError as exc:
+        return [Finding(ERROR, "repo", str(exc))]
+    spec = cfg.process_repo
+    if repo.is_mounted(cfg.process_dir):
+        folder = cfg.process_dir
+        if not repo.is_repo(folder):
+            out.append(Finding(ERROR, "repo", f"{folder} is mounted but isn't a git repo: mount "
+                               f"a clone of {spec} there, or nothing"))
+        else:
+            out.append(Finding(OK, "repo", f"your clone at {folder}, at "
+                               f"{repo.describe(folder, env)}: compared with {spec} when the "
+                               "hopper starts (fast-forwarded if it's behind and clean)"))
+    else:
+        folder = repo.own_clone(cfg)
+        if repo.is_repo(folder):
+            out.append(Finding(OK, "repo", f"{spec}: hopper's clone in {folder}, at "
+                               f"{repo.describe(folder, env)}"))
+        else:
+            out.append(Finding(WARN, "repo", f"{spec}: not cloned yet; the hopper clones it "
+                               f"into {folder} when it starts"))
+    return out
+
+
 def check_process(cfg: Config) -> List[Finding]:
     out: List[Finding] = []
     try:
-        entry = scripts.find_process(cfg.process, cfg.process_dir, cfg.library_dir)
+        entry = scripts.find_process(cfg.process, repo.module_dir(cfg), cfg.library_dir)
     except scripts.ScriptError as exc:
         missing = str(exc).startswith("no process script")    # a module still to come
         return [Finding(WARN if missing else ERROR, "process",
@@ -138,8 +173,8 @@ def check_process(cfg: Config) -> List[Finding]:
     out += check_interpreter("process", entry.path)
     if entry.from_library and entry.path.resolve().name == MOVE:
         out += check_rules(entry)
-    if entry.from_library and scripts._matches(cfg.process_dir, scripts.PROCESS):
-        out.append(Finding(WARN, "process", f"a module is mounted at {cfg.process_dir}, but "
+    if entry.from_library and scripts._matches(repo.module_dir(cfg), scripts.PROCESS):
+        out.append(Finding(WARN, "process", f"a module is in {repo.module_dir(cfg)}, but "
                            f"HOPPER_PROCESS runs the library's {entry.name}, so the module isn't "
                            "used: to run it, start HOPPER_PROCESS with ."))
     return out

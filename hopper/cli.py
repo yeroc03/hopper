@@ -44,7 +44,7 @@ import time
 from pathlib import Path
 from typing import Dict, List, Optional
 
-from . import __version__, checks, config, fsops, inbox, scripts, user, view
+from . import __version__, checks, config, fsops, inbox, repo, scripts, user, view
 from .model import KIND_DRY
 
 
@@ -386,7 +386,7 @@ def cmd_scripts(args) -> int:
     data = {"process_dir": str(cfg.process_dir), "postprocess_dir": str(cfg.postprocess_dir),
             "library_dir": str(cfg.library_dir), "library": scripts.library(cfg.library_dir)}
     try:
-        entry = scripts.find_process(cfg.process, cfg.process_dir, cfg.library_dir)
+        entry = scripts.find_process(cfg.process, repo.module_dir(cfg), cfg.library_dir)
         data["process"] = {"name": entry.name, "args": list(entry.args),
                            "path": str(entry.path) if entry.path else None,
                            "library": entry.from_library}
