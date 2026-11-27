@@ -67,28 +67,48 @@ class Publisher:
         failure = None if job.ok else (job.reason or f"{script} failed")
         reasons = folder.read_reasons() if folder.root.exists() else {}
         compared = {} if failure else self._compare_first(job, t, folder)
+        names = fsops.CaseIndex()
 
-        for jf in self.db.job_files.for_job(job.id):
-            if jf.outcome is not None:
-                continue
-            if jf.final_path is not None:            # placing it was interrupted
-                if self._already_placed(jf):
+        # Decide every input, and note where each one to be placed is going, before
+        # anything moves: if the container stops mid-move, the next attempt can tell
+        # whether a move happened (_already_placed). One transaction, one commit.
+        to_place: List[Tuple[JobFile, str]] = []
+        with self.db.transaction():
+            for jf in self.db.job_files.for_job(job.id):
+                if jf.outcome is not None:
+                    continue
+                if jf.final_path is not None and self._already_placed(jf):
                     self.db.job_files.decide(job.id, jf.path, Outcome.PROCESSED, jf.final_path)
                     continue
-            if failure:
-                self._unprocessed(job, jf, failure)
-                continue
-            kind, where = jobs.classify((jf.staged_inode, jf.staged_gen), t)
-            if kind == jobs.PROCESSED:
-                self._place(job, jf, folder, where, compared)
-            elif kind == jobs.LEFTOVER:
-                self._unprocessed(job, jf, leftover_reason(job, jf.path, where, reasons))
-            else:
-                self.db.job_files.decide(job.id, jf.path, Outcome.CONSUMED,
-                                         reason=f"removed by {script}")
+                if failure:
+                    self._unprocessed(job, jf, failure)
+                    continue
+                kind, where = jobs.classify((jf.staged_inode, jf.staged_gen), t)
+                if kind == jobs.PROCESSED:
+                    self.db.job_files.decide(job.id, jf.path, None, final_path=where)
+                    to_place.append((jf, where))
+                elif kind == jobs.LEFTOVER:
+                    self._unprocessed(job, jf, leftover_reason(job, jf.path, where, reasons))
+                else:
+                    self.db.job_files.decide(job.id, jf.path, Outcome.CONSUMED,
+                                             reason=f"removed by {script}")
+
+        # The moves themselves: a quick run of links and renames (compared first).
+        placed = [(jf, where, *jobs.place(folder.output / where, self.cfg.output_dir, where,
+                                          compared, names))
+                  for jf, where in to_place]
+        with self.db.transaction():
+            for jf, where, result, why in placed:
+                if result == jobs.PLACED:
+                    self.db.job_files.decide(job.id, jf.path, Outcome.PROCESSED, where)
+                elif result == jobs.DUPLICATE:
+                    self.db.job_files.decide(job.id, jf.path, Outcome.DUPLICATE, where,
+                                             "an identical file is already in the library")
+                else:
+                    self._unprocessed(job, jf, f"already in the library as {where} ({why})")
 
         if not failure:
-            self._place_extras(job, t, folder, compared)
+            self._place_extras(job, t, folder, compared, names)
         self._gather_unprocessed(job, folder, t)
 
         with self.db.transaction():
@@ -100,56 +120,50 @@ class Publisher:
         return counts
 
     def _already_placed(self, jf: JobFile) -> bool:
-        inode, gen = jobs.identity(self.cfg.output_dir / jf.final_path)
-        return inode == jf.staged_inode and (gen is None or jf.staged_gen is None
-                                             or gen == jf.staged_gen)
+        here = jobs.identity(self.cfg.output_dir / jf.final_path)
+        return jobs.same_identity(here, (jf.staged_inode, jf.staged_gen))
 
     def _compare_first(self, job: Job, t: jobs.Trace, folder: jobs.Folder) -> jobs.Compared:
         """Compare every file this job will place whose name is already taken."""
-        rels = [where for jf in self.db.job_files.for_job(job.id) if jf.outcome is None
+        rows = self.db.job_files.for_job(job.id)
+        rels = [where for jf in rows if jf.outcome is None
                 for kind, where in [jobs.classify((jf.staged_inode, jf.staged_gen), t)]
                 if kind == jobs.PROCESSED]
-        staged = [(jf.staged_inode, jf.staged_gen) for jf in self.db.job_files.for_job(job.id)]
-        rels += jobs.extras(staged, t)
+        rels += jobs.extras([(jf.staged_inode, jf.staged_gen) for jf in rows], t)
         return jobs.compare_taken(folder.output, self.cfg.output_dir, rels)
-
-    def _place(self, job: Job, jf: JobFile, folder: jobs.Folder, where: str,
-               compared: jobs.Compared) -> None:
-        # Note where it's going first: if the container stops mid-move, the next
-        # attempt can tell whether the move happened.
-        self.db.job_files.decide(job.id, jf.path, None, final_path=where)
-        result, why = jobs.place(folder.output / where, self.cfg.output_dir, where, compared)
-        if result == jobs.PLACED:
-            self.db.job_files.decide(job.id, jf.path, Outcome.PROCESSED, where)
-        elif result == jobs.DUPLICATE:
-            self.db.job_files.decide(job.id, jf.path, Outcome.DUPLICATE, where,
-                                     "an identical file is already in the library")
-        else:
-            self.db.job_files.decide(job.id, jf.path, None)
-            self._unprocessed(job, jf, f"already in the library as {where} ({why})")
 
     def _unprocessed(self, job: Job, jf: JobFile, reason: str) -> None:
         # final_path is filled in once the job's unprocessed folder exists
         self.db.job_files.decide(job.id, jf.path, Outcome.UNPROCESSED, None, reason)
 
     def _place_extras(self, job: Job, t: jobs.Trace, folder: jobs.Folder,
-                      compared: jobs.Compared) -> None:
+                      compared: jobs.Compared, names: fsops.CaseIndex) -> None:
         staged = [(jf.staged_inode, jf.staged_gen) for jf in self.db.job_files.for_job(job.id)]
-        for rel in jobs.extras(staged, t):
-            # Noted first, with its identity: placing keeps the inode, so revert can tell
-            # later that the file in the output folder is still this one.
-            self.db.extras.add(job.id, rel, Outcome.PROCESSED, final_path=rel)
-            self.db.extras.identify(job.id, rel, *jobs.identity(folder.output / rel))
-            result, why = jobs.place(folder.output / rel, self.cfg.output_dir, rel, compared)
-            if result == jobs.DUPLICATE:
-                self.db.extras.add(job.id, rel, Outcome.DUPLICATE,
-                                   "an identical file is already in the library", rel)
-            elif result == jobs.CLASH:
+        made = jobs.extras(staged, t)
+        if not made:
+            return
+        # Noted first, with their identities: placing keeps the inode, so revert can tell
+        # later that the file in the output folder is still this one.
+        with self.db.transaction():
+            for rel in made:
+                self.db.extras.add(job.id, rel, Outcome.PROCESSED, final_path=rel)
+                self.db.extras.identify(job.id, rel, *jobs.identity(folder.output / rel))
+        results = []
+        for rel in made:
+            result, why = jobs.place(folder.output / rel, self.cfg.output_dir, rel, compared, names)
+            if result == jobs.CLASH:            # kept: it may be hours of work, like an encode
                 dst = folder.building / EXTRAS / rel
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 os.rename(folder.output / rel, dst)
-                self.db.extras.add(job.id, rel, Outcome.UNPROCESSED,
-                                   f"made by {job.process_script}, not placed as {rel} ({why})")
+            results.append((rel, result, why))
+        with self.db.transaction():
+            for rel, result, why in results:
+                if result == jobs.DUPLICATE:
+                    self.db.extras.add(job.id, rel, Outcome.DUPLICATE,
+                                       "an identical file is already in the library", rel)
+                elif result == jobs.CLASH:
+                    self.db.extras.add(job.id, rel, Outcome.UNPROCESSED,
+                                       f"made by {job.process_script}, not placed as {rel} ({why})")
 
     def _gather_unprocessed(self, job: Job, folder: jobs.Folder, t: jobs.Trace) -> None:
         leftovers = [jf for jf in self.db.job_files.for_job(job.id)
@@ -195,7 +209,6 @@ class Publisher:
         self.db.history.add("unprocessed", job.name,
                             f"{len(kept) + len(made)} files in {target}")
 
-
     # -- dry runs ----------------------------------------------------------------------------
 
     def report(self, job: Job) -> Path:
@@ -208,6 +221,8 @@ class Publisher:
         failure = None if job.ok else (job.reason or f"{script} failed")
         reasons = folder.read_reasons() if folder.root.exists() else {}
         rows: List[List[str]] = []
+        names = fsops.CaseIndex()
+        decided: List[Tuple[str, str, Optional[str], Optional[str]]] = []
 
         for jf in self.db.job_files.for_job(job.id):
             if jf.outcome == Outcome.LOST:
@@ -220,7 +235,7 @@ class Publisher:
                 note = ""
                 if kind == jobs.PROCESSED:
                     result, why = jobs.preview(folder.output / where, self.cfg.output_dir, where,
-                                               itself=source / jf.path)
+                                               itself=source / jf.path, names=names)
                     status = {jobs.PLACED: DryStatus.PROCESS, jobs.DUPLICATE: DryStatus.DUPLICATE,
                               jobs.UNCHANGED: DryStatus.UNCHANGED, jobs.CLASH: DryStatus.CLASH}[result]
                     note = why or ""
@@ -229,17 +244,24 @@ class Publisher:
                     status, where = DryStatus.UNPROCESSED, jf.path
                 else:
                     status, where, note = DryStatus.CONSUMED, "", f"removed by {script}"
-            self.db.job_files.decide(job.id, jf.path, status, where or None, note or None)
+            decided.append((jf.path, status, where or None, note or None))
             rows.append([status, jf.path, where or "", note])
 
+        made: List[Tuple[str, str, Optional[str]]] = []
         if not failure:
             staged = [(jf.staged_inode, jf.staged_gen) for jf in self.db.job_files.for_job(job.id)]
             for rel in jobs.extras(staged, t):
-                result, why = jobs.preview(folder.output / rel, self.cfg.output_dir, rel)
+                result, why = jobs.preview(folder.output / rel, self.cfg.output_dir, rel,
+                                           names=names)
                 status = {jobs.PLACED: DryStatus.EXTRA, jobs.DUPLICATE: DryStatus.DUPLICATE,
                           jobs.UNCHANGED: DryStatus.UNCHANGED, jobs.CLASH: DryStatus.CLASH}[result]
-                self.db.extras.add(job.id, rel, status, why, rel)
+                made.append((rel, status, why))
                 rows.append([status, "", rel, why or "made by " + script])
+        with self.db.transaction():
+            for path, status, where, note in decided:
+                self.db.job_files.decide(job.id, path, status, where, note)
+            for rel, status, why in made:
+                self.db.extras.add(job.id, rel, status, why, rel)
 
         path = self.cfg.reports_dir / f"{job.name}.tsv"
         path.parent.mkdir(parents=True, exist_ok=True)

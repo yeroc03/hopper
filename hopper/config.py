@@ -239,9 +239,8 @@ def load(env: Optional[Mapping[str, str]] = None) -> Config:
         return path if path.is_absolute() else source.parent / path
 
     if raw.get("first_scan", "now") not in FIRST_SCANS:
-        hint = " (it's called \"all\" now)" if raw["first_scan"] == "null" else ""
         raise ConfigError("HOPPER_FIRST_SCAN must be \"now\" (what's there counts as seen) "
-                          f"or \"all\" (what's there is new), not {raw['first_scan']!r}{hint}")
+                          f"or \"all\" (what's there is new), not {raw['first_scan']!r}")
     if raw.get("staging", "reflink-or-copy") not in STAGING_MODES:
         raise ConfigError(f"HOPPER_STAGING must be one of {', '.join(STAGING_MODES)}, "
                           f"not {raw['staging']!r}")
@@ -322,12 +321,5 @@ def _check_script_name(name: str, var: str) -> None:
 
 def _unknown(var: str, known: List[str]) -> str:
     close = difflib.get_close_matches(var, known, n=1)
-    hint = f" (did you mean {close[0]}?)" if close else ""
-    renamed = {"HOPPER_WATCH_DIR": "HOPPER_INPUT", "HOPPER_PROCESSED_DIR": "HOPPER_OUTPUT",
-               "HOPPER_UNPROCESSED_DIR": "HOPPER_UNPROCESSED",
-               "HOPPER_SCRATCH_DIR": "HOPPER_WORKSPACE"}
-    if var in renamed:
-        hint = f" (renamed in 0.2: use {renamed[var]})"
-    elif var in ("HOPPER_CONFIG", "HOPPER_INSTANCE", "HOPPER_SCRIPTS_DIR"):
-        hint = " (removed in 0.2: a hopper is set up from the environment alone; see docs/parameters.md)"
+    hint = f" (did you mean {close[0]}?)" if close else " (every setting is in docs/parameters.md)"
     return f"unknown setting {var!r} in the environment{hint}"

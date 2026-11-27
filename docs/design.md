@@ -135,7 +135,7 @@ only through `db.py`.
 | `manager` | the loop: requests, the hopper's turn, heartbeat, the lock |
 | `view` | everything there is to know, as plain data (the web UI's side) |
 | `group` | a group's hoppers read together: lanes, a file's trail between hoppers, problems |
-| `web` | the group's web UI: a JSON API over `group`, `view` and `inbox`, and its page |
+| `web` | the group's web UI (the `hopper-web` image): its command, a JSON API over `group`, `view` and `inbox`, and its page |
 | `checks`, `cli` | `hopper check`, and the command |
 
 The library (`scripts/`: `move`, `gotify` ...) and the module template
@@ -145,10 +145,11 @@ The library (`scripts/`: `move`, `gotify` ...) and the module template
 ## Decisions, and why
 
 **One hopper, one folder.** A container watches one folder, runs one
-module, and has one database, one lock, one workspace. 0.1 ran several
-pipelines per container; every function then had to ask "which pipeline?",
-and the TOML file to set them up made a hopper harder to write than a
-compose service. Now the only way to combine hoppers is through folders.
+module, and has one database, one lock, one workspace. The first version ran
+several pipelines per container; every function then had to ask "which
+pipeline?", and the TOML file to set them up made a hopper harder to write
+than a compose service. Now the only way to combine hoppers is through
+folders.
 
 **Watch the disk, not Syncthing.** A scan every 30 seconds sees every
 change, whoever made it: Syncthing, an SMB copy, a script, another hopper.
@@ -190,10 +191,10 @@ by hand.
 
 **One contract: `process.sh INPUT OUTPUT [arguments]`.** A module is a
 folder with one `process` file at its top, and that's all hopper runs.
-0.2's drafts had two contracts (a `dir/` entry for the whole job, a
-`file/` entry run per file by the library's `each`) and named entries
-inside a module; hopper had to find the entry, pick the contract and put
-`each` in front. Now that's the module's business, done by an adapter
+Drafts had two contracts (one script for the whole job, another run per
+file) and named entries inside a module; hopper had to find the entry, pick
+the contract and loop over the files itself. Now that's the module's
+business, done by an adapter
 (`_hopper.sh`, from `template/`) that every module carries:
 `each_file SCRIPT` hands each file to a single-file script, and the same
 adapter supplies `test.sh`'s stand-ins when there's no hopper. hopper
@@ -351,6 +352,14 @@ staging and running jobs run again from fresh copies (at most
 `HOPPER_MAX_ATTEMPTS` in all; a clean `docker stop` doesn't count),
 publishing carries on, an interrupted postprocess step runs again.
 
+**Record in batches, not a commit per file.** Every commit waits for the disk
+(an fsync: tens of milliseconds on a NAS's disks), so a job's files are
+recorded together: every destination in one transaction before anything
+moves, the moves, then every outcome in one more. The rule above holds,
+since what must be on record before a file moves is committed before it
+moves. A job costs the same fifteen or so commits whether it has three files
+or five hundred (`tests/test_manager.py`, `CommitTests`).
+
 **Nothing escapes the loop.** The hopper's turn is guarded: an error is
 logged, alerted once, shown as its status, and it rests for a scan
 interval. A crash would become a restart loop under Docker.
@@ -368,6 +377,19 @@ each lane (hoppers joined by folders) from the hoppers' own settings, and
 follows a file from one hopper to the next by path and inode: a placed file
 keeps its inode, and the next hopper records the inode it took. See
 [web](web.md).
+
+**The web UI is an image of its own.** One repository and one package, two
+images: `hopper` and `hopper-web`. Updating the UI then never restarts a
+hopper, which matters because a restart reruns the job it cut off (hours,
+for an encode). The UI is the one part on the network, and it has no login,
+so it's the small image: no docker CLI, no git, no library, no shares, and it
+won't serve as root. And the boundary the tests already kept (the UI reads
+through `view` and asks through `inbox`) became the shape of the
+deployment. The cost is that the two can run different versions, so each
+side says so rather than guess: a hopper refuses a request in a newer format
+(requests carry `v`), and the UI draws a hopper whose database is newer than
+it knows without reading anything else of it. Built from one commit with one
+tag, they don't differ unless you choose it.
 
 **Start as root, run as the user.** Compose alone makes a hopper: it starts
 as root, makes its links (`/input`, `/output`, `/unprocessed`,
@@ -425,29 +447,12 @@ a static folder of unsorted files processes it. A new hopper starts as
 
 Schema changes: bump `SCHEMA_VERSION`, add a function to `MIGRATIONS` in
 `db.py`, update `schema.sql`, and test the upgrade (`tests/test_db.py`
-shows how). A live database must upgrade in place: 0.1's upgrades to 0.2's,
-keeping its jobs' names (`job-0017`) so they match the folders already in
-the unprocessed folder. A 0.1 database holding several pipelines is refused:
-give each hopper its own data folder. 0.2's upgrades to 0.3's (schema 3:
-revert's columns, extras' identities, the indexes the web UI's trails use);
-an extra placed before then has no identity, so revert leaves it and says so.
-
-## Beside swatch
-
-hopper is adjacent to swatch, not its successor: a new repository, built
-from what swatch taught. swatch keeps running until a hopper has handled
-each media type for a while. Running both on one share at once would
-process everything twice, so move one share at a time: stop swatch's type,
-start its hopper with `HOPPER_FIRST_SCAN=now` (what's there counts as
-seen), and watch a few jobs.
-
-| swatch | hopper |
-|---|---|
-| Syncthing's event API | a walk of the folder |
-| steps, promote rules, per-type config | one module with two folders |
-| `sorted/`, `_unsorted/` | an output and an unprocessed folder, named as you like (the media group keeps `sorted` and `_unsorted`) |
-| one manager for every type | one container per folder |
-| Gotify built in for everything | hopper's own alerts built in; job reports are a postprocess step |
+shows how). A live database must upgrade in place, never be recreated:
+every schema so far upgrades to the current one (3), and old jobs keep their
+names so they match the folders already in the unprocessed folder. An extra
+placed before schema 3 has no identity on record, so revert leaves it and
+says so. The web UI reads databases one schema older (shown, with a note)
+or the same; a newer one it only draws.
 
 ## Open questions
 

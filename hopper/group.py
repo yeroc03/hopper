@@ -19,7 +19,14 @@ next stage of a pipeline. From the folders alone this works out:
   one that took it, matched across the two databases.
 - **problems**: two hoppers with one name (the second is left out: names are how
   jobs are named), hoppers in a circle (a file would go round for ever), and
-  hoppers whose database is older than this code.
+  hoppers whose database is older or newer than this code.
+
+The web UI runs from an image of its own, so it can be older or newer than
+the hoppers it reads. A hopper with an older database (not restarted since an
+upgrade) is read as it is: its jobs can't be reverted or followed until it
+restarts. A hopper with a newer database is drawn in its lane, from its config
+snapshot (the ``kv`` table, which every version has), and nothing else of it
+is read: this code doesn't know that schema. Update the web UI.
 
 Everything here only reads, through ``hopper.view``. Paths are the hoppers' own
 (NAS paths): the UI never needs the shares, so they're compared as text,
@@ -51,8 +58,24 @@ class Member:
     unprocessed: Optional[str] = None
     schema: int = 0
 
+    @property
+    def newer(self) -> bool:
+        """Its database is a schema this code doesn't know: only its config is read."""
+        return self.schema > SCHEMA_VERSION
+
+    def check(self) -> None:
+        """Raise NewerError if this code can't read the hopper's database."""
+        if self.newer:
+            raise NewerError(f"{self.name} runs a newer hopper (schema {self.schema}) than "
+                             f"this web UI ({SCHEMA_VERSION}): update the web UI's image")
+
     def open(self) -> view.Hopper:
+        self.check()
         return view.Hopper(self.data_dir)
+
+
+class NewerError(DatabaseError):
+    """A hopper's database is newer than this code: it isn't read."""
 
 
 @dataclass
@@ -97,6 +120,13 @@ def load(root: Path) -> Group:
                 "message": f"{m.name} hasn't started with this version yet (its database is "
                            f"schema {m.schema}, this is {SCHEMA_VERSION}): restart it to "
                            "revert its jobs and follow its files"})
+        elif m.newer:
+            group.problems.append({
+                "kind": "new", "hoppers": [m.name],
+                "message": f"{m.name} runs a newer hopper than this web UI (its database is "
+                           f"schema {m.schema}, this UI reads {SCHEMA_VERSION}): it's drawn, "
+                           "but nothing else of it is read. Update the web UI's image to the "
+                           "hoppers' version"})
         group.members[m.name] = m
     for cycle in cycles(group):
         group.problems.append({
@@ -277,18 +307,24 @@ def _depths(part: Set[str], edges: List[Tuple[str, str, str]]) -> Dict[str, int]
     return depth
 
 
-def board(group: Group, now: Optional[float] = None) -> Data:
-    """Everything the board shows: each hopper's status, the lanes, the problems."""
+def board(group: Group, now: Optional[float] = None, recent: int = 8) -> Data:
+    """Everything the board shows: each hopper's status, the lanes, the problems, and the
+    group's latest events (each hopper's database opened once for all of it)."""
     now = time.time() if now is None else now
     hoppers: Dict[str, Data] = {}
+    events: List[Data] = []
     for m in group.members.values():
         try:
             with m.open() as h:
                 hoppers[m.name] = view.status(h, now)
+                events += [{"hopper": m.name, **e}
+                           for e in view.history(h, limit=recent)["events"]]
         except (DatabaseError, sqlite3.Error, OSError) as exc:
-            hoppers[m.name] = {"name": m.name, "error": str(exc)}
+            hoppers[m.name] = {"name": m.name, "error": str(exc),
+                               "newer": isinstance(exc, NewerError)}
     return {"group": group.name, "root": str(group.root), "hoppers": hoppers,
-            "lanes": lanes(group), "problems": group.problems}
+            "lanes": lanes(group), "problems": group.problems,
+            "recent": _newest(events, recent)}
 
 
 # -- trails: following a file from one hopper to the next ---------------------------------------
@@ -426,5 +462,9 @@ def activity(group: Group, limit: int = 60, hopper: Optional[str] = None) -> Dat
             continue
         for e in _safely(m, lambda h: view.history(h, limit=limit)["events"]):
             events.append({"hopper": m.name, **e})
-    events.sort(key=lambda e: (_when(e["at"]), e["id"]), reverse=True)
-    return {"events": events[:limit]}
+    return {"events": _newest(events, limit)}
+
+
+def _newest(events: List[Data], limit: int) -> List[Data]:
+    """Several hoppers' events as one timeline, newest first."""
+    return sorted(events, key=lambda e: (_when(e["at"]), e["id"]), reverse=True)[:limit]

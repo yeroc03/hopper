@@ -161,6 +161,33 @@ class InboxTests(unittest.TestCase):
             with self.subTest(data=data), self.assertRaisesRegex(inbox.RequestError, message):
                 inbox.validate(data)
 
+    def test_requests_carry_their_format_and_a_newer_one_is_refused(self):
+        env = Env(self, process="none")
+        folder = env.data / "requests"
+        rid = inbox.submit(folder, "pause", by="cli")
+        written = json.loads((folder / f"{rid}.json").read_text())
+        self.assertEqual(written["v"], inbox.VERSION)
+        self.assertNotIn("v", inbox.validate(written).fields)
+        self.assertEqual(inbox.validate({"action": "pause"}).action, "pause")   # no v: 1
+        with self.assertRaisesRegex(inbox.RequestError, "newer than this hopper's"):
+            inbox.validate({"action": "pause", "v": inbox.VERSION + 1})
+        for bad in (0, "1", True):
+            with self.subTest(v=bad), self.assertRaisesRegex(inbox.RequestError, "whole number"):
+                inbox.validate({"action": "pause", "v": bad})
+
+    def test_the_manager_answers_a_newer_request_with_the_reason(self):
+        env = Env(self, process="none")
+        env.start()
+        folder = env.data / "requests"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "20261127T120000-abcdef.json").write_text(
+            json.dumps({"id": "20261127T120000-abcdef", "v": inbox.VERSION + 1, "action": "pause"}))
+        env.tick()
+        answer = inbox.wait(folder, "20261127T120000-abcdef", seconds=0)
+        self.assertFalse(answer["ok"])
+        self.assertIn("update this hopper", answer["message"])
+        self.assertFalse(env.db.state.get().paused)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,8 +1,13 @@
+# Only pyproject.toml, README.md, LICENSE, hopper/ and scripts/ go into the images.
 .git
+.github
 .env
 **/__pycache__
 *.egg-info
 build
 dist
-tests
 docs
+examples
+template
+tests
+tools

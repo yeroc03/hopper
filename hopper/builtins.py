@@ -33,13 +33,13 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import Callable, Mapping, Optional, Sequence
+from typing import Callable, List, Mapping, Optional, Sequence, Tuple
 
 from . import fsops
 from .globs import matching
 from .config import Config
 from .db import Database
-from .model import Job, Outcome
+from .model import Extra, Job, JobFile, Outcome
 from .publisher import count_outcomes
 
 DEFAULT_PATTERNS = ("*.nfo", "*.sfv", "*.srr", "*.url", "*.lnk", "*.exe", "*.md5", "*.par2",
@@ -76,31 +76,34 @@ class Builtins:
     def delete(self, job: Job, args: Sequence[str]) -> str:
         globs = tuple(args) or ("*",)
         source = self.cfg.input_dir
-        removed, kept = 0, []
-        touched = set()
-        for jf in self.db.job_files.for_job(job.id):
-            if jf.outcome in NOT_DELETED or jf.removed or not matching(jf.path, globs):
-                continue
-            original = source / jf.path
-            try:
-                st = original.lstat()
-            except FileNotFoundError:
-                continue                                  # already gone: nothing to do
-            if (st.st_ino, st.st_size, st.st_mtime_ns) != (jf.inode, jf.size, jf.mtime_ns):
-                kept.append(jf.path)                      # a new file under the same name
-                continue
-            original.unlink()
-            self.db.job_files.mark_removed(job.id, jf.path)
-            row = self.db.files.get(jf.path)
-            if row is not None and row.inode == jf.inode:
-                self.db.files.gone(row.id)
-            removed += 1
-            touched.add(fsops.top_name(jf.path))
-        for top in touched:                               # release folders left empty
+        removed: List[JobFile] = []
+        kept = []
+        try:
+            for jf in self.db.job_files.for_job(job.id):
+                if jf.outcome in NOT_DELETED or jf.removed or not matching(jf.path, globs):
+                    continue
+                original = source / jf.path
+                try:
+                    st = original.lstat()
+                except FileNotFoundError:
+                    continue                              # already gone: nothing to do
+                if (st.st_ino, st.st_size, st.st_mtime_ns) != (jf.inode, jf.size, jf.mtime_ns):
+                    kept.append(jf.path)                  # a new file under the same name
+                    continue
+                original.unlink()
+                removed.append(jf)
+        finally:
+            with self.db.transaction():                   # what was removed, in one commit
+                for jf in removed:
+                    self.db.job_files.mark_removed(job.id, jf.path)
+                    row = self.db.files.get(jf.path)
+                    if row is not None and row.inode == jf.inode:
+                        self.db.files.gone(row.id)
+        for top in {fsops.top_name(jf.path) for jf in removed}:   # release folders left empty
             folder = source / top
             if folder.is_dir():
                 fsops.remove_empty_dirs(folder, keep_root=False)
-        message = f"removed {removed} originals from {source}"
+        message = f"removed {len(removed)} originals from {source}"
         if kept:
             message += f"; kept {len(kept)} that changed since the job took them"
         self.db.history.add("deleted originals", job.name, message)
@@ -116,26 +119,34 @@ class Builtins:
         else:
             patterns = DEFAULT_PATTERNS
         root = self.cfg.unprocessed_dir
-        trashed = 0
-        for jf in self.db.job_files.for_job(job.id):
-            if jf.outcome != Outcome.UNPROCESSED or not jf.final_path:
-                continue
-            pattern = matching(jf.path, patterns)
-            if pattern and _unlink(root / jf.final_path):
-                self.db.job_files.decide(job.id, jf.path, Outcome.TRASHED, jf.final_path,
-                                         f"deleted by cleanup ({pattern})")
-                trashed += 1
-        for x in self.db.extras.for_job(job.id):
-            if x.outcome != Outcome.UNPROCESSED or not x.final_path:
-                continue
-            pattern = matching(x.path, patterns)
-            if pattern and _unlink(root / x.final_path):
-                self.db.extras.add(job.id, x.path, Outcome.TRASHED,
-                                   f"deleted by cleanup ({pattern})", x.final_path)
-                trashed += 1
-        if trashed:
-            self.db.jobs.update(job.id, counts=count_outcomes(self.db, job.id))
-            self.db.history.add("trashed", job.name, f"cleanup deleted {trashed} leftovers")
+        inputs: List[Tuple[JobFile, str]] = []           # what was deleted, and the glob
+        made: List[Tuple[Extra, str]] = []
+        try:
+            for jf in self.db.job_files.for_job(job.id):
+                if jf.outcome != Outcome.UNPROCESSED or not jf.final_path:
+                    continue
+                pattern = matching(jf.path, patterns)
+                if pattern and _unlink(root / jf.final_path):
+                    inputs.append((jf, pattern))
+            for x in self.db.extras.for_job(job.id):
+                if x.outcome != Outcome.UNPROCESSED or not x.final_path:
+                    continue
+                pattern = matching(x.path, patterns)
+                if pattern and _unlink(root / x.final_path):
+                    made.append((x, pattern))
+        finally:
+            with self.db.transaction():
+                for jf, pattern in inputs:
+                    self.db.job_files.decide(job.id, jf.path, Outcome.TRASHED, jf.final_path,
+                                             f"deleted by cleanup ({pattern})")
+                for x, pattern in made:
+                    self.db.extras.add(job.id, x.path, Outcome.TRASHED,
+                                       f"deleted by cleanup ({pattern})", x.final_path)
+                trashed = len(inputs) + len(made)
+                if trashed:
+                    self.db.jobs.update(job.id, counts=count_outcomes(self.db, job.id))
+                    self.db.history.add("trashed", job.name,
+                                        f"cleanup deleted {trashed} leftovers")
         return f"deleted {trashed} leftovers"
 
 

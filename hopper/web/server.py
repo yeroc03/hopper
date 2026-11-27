@@ -7,7 +7,11 @@ added to the group shows up on the next refresh, and nothing is shared
 between threads.
 
     GET  /                                        the page (static/index.html)
-    GET  /api/board                               every hopper's status, the lanes, problems
+    GET  /api/health                              the server is up and can see the group's
+                                                  folder (the image's healthcheck); reads
+                                                  no database
+    GET  /api/board                               every hopper's status, the lanes, problems,
+                                                  the latest events
     GET  /api/activity?hopper=&limit=             the group's history, merged
     GET  /api/hoppers/NAME                        one hopper: status, waiting, jobs, leftovers
     GET  /api/hoppers/NAME/jobs?kind=&before=     a page of jobs (kind job or dry)
@@ -23,15 +27,23 @@ between threads.
 
 Changing anything is a POST with the header ``X-Hopper: web`` and a JSON
 body: a browser won't send that header across sites without asking, so
-another page can't make your browser revert a job. ``--read-only`` refuses
+another page can't make your browser revert a job. Nor can another page show
+this one in a frame and trick a click on it (``frame-ancestors 'none'``), and
+the page runs only its own script (``Content-Security-Policy``), so a file
+name can never be a script, however it's written. ``--read-only`` refuses
 every POST, and the page shows no buttons.
+
+A hopper whose database is newer than this code (``group.NewerError``) is
+answered with 409 and the reason, for reading and asking alike.
 """
 from __future__ import annotations
 
 import json
 import logging
 import re
+import signal
 import sqlite3
+import threading
 import time
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -40,7 +52,7 @@ from typing import Any, Callable, Dict, Optional, Tuple
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from .. import __version__, group, inbox, view
-from ..db import DatabaseError
+from ..db import SCHEMA_VERSION, DatabaseError
 
 log = logging.getLogger("hopper.web")
 
@@ -54,6 +66,20 @@ JOB = r"[a-z0-9][a-z0-9_-]{0,63}"
 REQUEST_ID = re.compile(r"^[0-9]{8}T[0-9]{6}-[0-9a-f]{6}$")
 MAX_BODY = 1 << 20
 WAIT_SECONDS = 8.0
+DEFAULT_PORT = 8380
+
+# Sent with everything. The page's markup uses style attributes, hence 'unsafe-inline'
+# for styles only: scripts come from app.js alone.
+HEADERS = {
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "same-origin",
+    "X-Frame-Options": "DENY",
+    "Content-Security-Policy": "default-src 'self'; script-src 'self'; "
+                               "style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+                               "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; "
+                               "form-action 'self'",
+}
 
 
 @dataclass
@@ -79,6 +105,7 @@ class App:
         self.wait_seconds = wait_seconds
         self.clock = clock
         self.routes = [
+            ("GET", r"/api/health", self.health),
             ("GET", r"/api/board", self.board),
             ("GET", r"/api/activity", self.activity),
             ("GET", rf"/api/hoppers/(?P<name>{NAME})", self.hopper),
@@ -110,6 +137,8 @@ class App:
                 return func(query=query, headers=headers, body=body, **m.groupdict())
             except LookupError as exc:
                 return Response.error(404, str(exc))
+            except group.NewerError as exc:
+                return Response.error(409, str(exc))
             except (DatabaseError, sqlite3.Error) as exc:
                 return Response.error(503, f"can't read the database: {exc}")
             except Exception as exc:                   # a page must never take the server down
@@ -154,11 +183,16 @@ class App:
 
     # -- reading ----------------------------------------------------------------------------
 
+    def health(self, **_) -> Response:
+        data = {"ok": self.root.is_dir(), "version": __version__, "schema": SCHEMA_VERSION,
+                "root": str(self.root), "read_only": self.read_only}
+        if not data["ok"]:
+            data["error"] = f"{self.root} isn't a folder: mount the group's folder there"
+        return Response.json(data, 200 if data["ok"] else 503)
+
     def board(self, **_) -> Response:
-        g = self.group()
-        data = group.board(g, self.clock())
-        data.update({"read_only": self.read_only, "version": __version__,
-                     "recent": group.activity(g, limit=8)["events"]})
+        data = group.board(self.group(), self.clock())
+        data.update({"read_only": self.read_only, "version": __version__})
         return Response.json(data)
 
     def activity(self, query, **_) -> Response:
@@ -246,8 +280,9 @@ class App:
         if not isinstance(data, dict):
             return Response.error(400, "the body must be a JSON object")
         m = self.member(self.group(), name)
+        m.check()                                     # a newer hopper: 409, and why
         action = data.pop("action", None)
-        for key in ("id", "by", "at"):
+        for key in ("id", "v", "by", "at"):           # the server's own
             data.pop(key, None)
         folder = m.data_dir / "requests"
         try:
@@ -277,19 +312,24 @@ class App:
 
 def handler_for(app: App):
     class Handler(BaseHTTPRequestHandler):
-        server_version = f"hopper/{__version__}"
+        server_version = f"hopper-web/{__version__}"
 
         def _respond(self, method: str) -> None:
-            length = int(self.headers.get("Content-Length") or 0)
-            body = self.rfile.read(min(length, MAX_BODY + 1)) if length else b""
-            headers = {k.lower(): v for k, v in self.headers.items()}
-            r = app.handle(method, self.path, headers, body)
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                length = -1
+            if length < 0:
+                r = Response.error(400, "a bad Content-Length")
+            else:
+                body = self.rfile.read(min(length, MAX_BODY + 1)) if length else b""
+                headers = {k.lower(): v for k, v in self.headers.items()}
+                r = app.handle(method, self.path, headers, body)
             self.send_response(r.status)
             self.send_header("Content-Type", r.type)
             self.send_header("Content-Length", str(len(r.body)))
-            self.send_header("Cache-Control", "no-store")
-            self.send_header("X-Content-Type-Options", "nosniff")
-            self.send_header("Referrer-Policy", "same-origin")
+            for name, value in HEADERS.items():
+                self.send_header(name, value)
             self.end_headers()
             self.wfile.write(r.body)
 
@@ -313,19 +353,34 @@ def make_server(root: Path, bind: str, port: int, read_only: bool = False) -> Tu
     return Server((bind, port), handler_for(app)), app
 
 
-def serve(root: Path, bind: str = "0.0.0.0", port: int = 8380, read_only: bool = False) -> int:
+def serve(root: Path, bind: str = "0.0.0.0", port: int = DEFAULT_PORT,
+          read_only: bool = False) -> int:
+    """Serve the group's UI until SIGTERM (docker stop) or SIGINT."""
     root = Path(root)
     if not root.is_dir():
         log.error("%s isn't a folder: mount the group's folder there (see docs/web.md)", root)
         return 2
-    server, _app = make_server(root, bind, port, read_only)
-    found = [m.name for m in group.load(root).members.values()]
-    log.info("hopper %s web UI on http://%s:%d for %s (%s)%s", __version__, bind, port, root,
-             ", ".join(found) or "no hoppers yet", " read-only" if read_only else "")
+    try:
+        server, _app = make_server(root, bind, port, read_only)
+    except OSError as exc:
+        log.error("can't listen on %s:%d: %s", bind, port, exc.strerror)
+        return 2
+
+    def stop(signum, frame) -> None:
+        # shutdown() waits for serve_forever, which runs in this (the main) thread.
+        threading.Thread(target=server.shutdown, daemon=True).start()
+
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
+    g = group.load(root)
+    found = [m.name for m in g.members.values()]
+    log.info("hopper-web %s on http://%s:%d for %s (%s)%s", __version__, bind, port, root,
+             ", ".join(found) or "no hoppers yet", ", read-only" if read_only else "")
+    for problem in g.problems:
+        log.warning("%s", problem["message"])
     try:
         server.serve_forever()
-    except KeyboardInterrupt:
-        pass
     finally:
         server.server_close()
+    log.info("stopped")
     return 0

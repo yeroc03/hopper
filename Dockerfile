@@ -1,21 +1,55 @@
-# hopper: one image for every hopper (a hopper is one container watching one folder).
+# hopper's two images, from one package:
 #
-#   docker build -t hopper:latest .
+#   docker build --target hopper -t hopper:latest .       a hopper (the default target)
+#   docker build --target web    -t hopper-web:latest .   a group's web UI
 #
-# Inside: the hopper command, Python's standard library (hopper needs
-# nothing else), bash and curl for scripts, git for HOPPER_PROCESS_REPO
-# (a module cloned from Gitea), the docker CLI (no daemon) so
-# modules can run tool containers through the NAS's own Docker, and the
-# library at /usr/share/hopper/scripts: process/ (move, which is also copy
-# and rename) and postprocess/ (gotify, jellyfin, webhook). Modules aren't in
-# the image: a hopper's module, a folder with a process.sh, is mounted at
-# /process (the examples in examples/modules, a clone of a module's repo, or
-# a copy of template/), or cloned by hopper itself (HOPPER_PROCESS_REPO).
+# Both hold the same Python package, so a hopper and the web UI built from one
+# commit always agree on the database and on requests. They differ in what's
+# around it:
 #
-# The container starts as root: `hopper run` makes /input, /output,
-# /unprocessed and /workspace, takes over its data folder, then runs as
-# PUID:PGID with the Docker socket's group (see hopper/user.py).
-FROM python:3.12-slim
+#   hopper      the `hopper` command, git (HOPPER_PROCESS_REPO), the docker
+#               CLI (no daemon: modules run tool containers through the NAS's
+#               own Docker), bash and curl for scripts, and the library at
+#               /usr/share/hopper/scripts: process/ (move, also copy and
+#               rename) and postprocess/ (gotify, jellyfin, webhook). Modules
+#               aren't in the image: one is mounted at /process (a folder with
+#               a process.sh) or cloned by hopper itself. It starts as root:
+#               `hopper run` makes its links, takes over its data folder, then
+#               runs as PUID:PGID with the Docker socket's group (hopper/user.py).
+#
+#   web         the `hopper-web` command and nothing else: no docker CLI, no
+#               git, no library, no shares. It's the part on the network, so
+#               it's the small one. It starts as root only to become PUID:PGID,
+#               and won't serve as root.
+#
+# Updating the web UI's image never restarts a hopper (a restart reruns the
+# job it cut off).
+
+# The Debian release is named so a base update can't change it underneath.
+ARG PYTHON_IMAGE=python:3.12-slim-trixie
+
+# -- what both have: Python and the package -------------------------------------------------
+FROM ${PYTHON_IMAGE} AS base
+ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+WORKDIR /src
+COPY pyproject.toml README.md LICENSE ./
+COPY hopper ./hopper
+RUN pip install --no-cache-dir . && rm -rf /src
+WORKDIR /
+LABEL org.opencontainers.image.source="https://github.com/yeroc03/hopper" \
+      org.opencontainers.image.licenses="MIT"
+
+# -- the web UI -------------------------------------------------------------------------------
+FROM base AS web
+LABEL org.opencontainers.image.title="hopper-web" \
+      org.opencontainers.image.description="hopper's web UI: one page for a group of hoppers"
+EXPOSE 8380
+HEALTHCHECK --interval=1m --timeout=15s --start-period=20s CMD ["hopper-web", "--health"]
+ENTRYPOINT ["hopper-web"]
+CMD ["--root", "/hoppers"]
+
+# -- a hopper (last: the default target) ------------------------------------------------------
+FROM base AS hopper
 
 # The docker CLI talks to the NAS's Docker through the mounted socket and
 # negotiates the API version down to it. DSM's Container Manager runs an
@@ -31,17 +65,12 @@ RUN apt-get update \
     | tar -xz --strip-components=1 -C /usr/local/bin docker/docker \
  && docker --version
 
-WORKDIR /src
-COPY pyproject.toml README.md ./
-COPY hopper ./hopper
-RUN pip install --no-cache-dir . && rm -rf /src
-
 COPY scripts /usr/share/hopper/scripts
 RUN chmod -R a+rX /usr/share/hopper \
  && find /usr/share/hopper -name '*.sh' -o -name '*.py' | xargs chmod a+x
 
-WORKDIR /
-ENV PYTHONUNBUFFERED=1
+LABEL org.opencontainers.image.title="hopper" \
+      org.opencontainers.image.description="a container that watches one folder and runs each batch through a module"
 
 # Healthy while the manager's loop keeps going (see `hopper health`).
 HEALTHCHECK --interval=1m --timeout=15s --start-period=1m CMD ["hopper", "health"]

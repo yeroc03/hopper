@@ -20,7 +20,7 @@ can do, the other can.
 ```
 data/
   hopper.db                    SQLite, rollback journal (no WAL), so it opens read-only
-  heartbeat                    {"at": 1795429563.0, "pid": 7, "version": "0.2.0", "name": "movies", "id": "3f9c0a1e"}
+  heartbeat                    {"at": 1795429563.0, "pid": 7, "version": "0.4.0", "name": "movies", "id": "3f9c0a1e"}
   logs/movies-0017.log         everything the job's module and steps printed
   changes/movies-0017.tsv      the job's CHANGES file
   dry-runs/movies-dry-0003.tsv a dry run's report
@@ -35,8 +35,7 @@ group's UI mounts the group folder once and finds them all:
 
 ```yaml
 ui:
-  image: hopper:latest
-  command: web                              # phase 2
+  image: hopper-web:latest                  # its own image (web.md has the whole service)
   environment:
     PUID: ${PUID}
     PGID: ${PGID}
@@ -47,14 +46,14 @@ ui:
 It needs write access only to each `requests/` folder. (A stricter setup
 mounts the group read-only and each `requests/` read-write on top; the
 database is opened read-only either way.) There's one UI per group, and no
-UI across groups. The UI that ships is `hopper web` ([web](web.md)); its
+UI across groups. The UI that ships is the `hopper-web` image ([web](web.md)); its
 reading of the whole group (lanes, trails, problems) is `hopper.group`,
 built on `view` alone, for anything else that wants it:
 
 ```python
 from hopper import group
 g = group.load(Path("/hoppers"))
-g.problems                  # [{"kind": "circle"|"duplicate"|"old"|"unreadable", "hoppers", "message"}]
+g.problems                  # [{"kind": "circle"|"duplicate"|"old"|"new"|"unreadable", "hoppers", "message"}]
 group.lanes(g)              # [{id, name, hoppers, nodes: [{id, type, depth, ...}], edges: [{from, to, kind}]}]
 group.trail(g, g.get("tv"), view_job_result)   # each file's one step up ("from") and down ("to")
 group.follow(g, "tv", "tv-0004", "Show/e1.mkv") # its whole way through the group, step by step
@@ -105,9 +104,9 @@ like `{"processed": 3, "unprocessed": 1, "extra processed": 1}`. `ok` is
 None until the job finishes. `progress` is the last line the module (or
 its `each_file`) wrote to `.progress`.
 
-`status` gives `process` and `postprocess` as set (`["filebot",
-"TheMovieDB", "{ny} {vf}"]`), or None when they're left to the defaults;
-`hopper scripts --json` says what they resolve to.
+`status` gives `process` and `postprocess` as set (`[".",
+"TheMovieDB", "{ny} {vf}"]`; `["none"]` for none), or None when they're left
+to the defaults; `hopper scripts --json` says what they resolve to.
 
 `reverted` is when `revert` took a file back out of the output folder
 (None if it hasn't), and `reverted_from` where it was there; such a file is
@@ -150,12 +149,14 @@ answer = inbox.wait(Path("/hoppers/movies/data/requests"), rid, seconds=10)
 | `revert` | `job`, `files`?, `extras`?, `check`? | take what the job placed back out of the output folder, raw, into its unprocessed folder ([design](design.md#revert)): everything, or the inputs named in `files` (paths where they arrived) and the files the module made named in `extras` (paths in `output/`). `check`: only say what would happen. The answer's `plan` has one `{kind, path, action, library, to, how, why}` per file: `action` is `revert`, `stuck` (can't be: `why`) or `skip` (nothing placed); `how` is `moved`, `fresh` (a fresh copy of the original) or `changed` (the module's changed copy) |
 
 `by` is a free word saying who asked (`cli`, `web`); it lands in the
-history. `start` and `revert` wait for the manager to have its lock and its
+history. `submit` also writes `v`, the request format (`inbox.VERSION`): a
+hopper refuses a request in a newer format than its own, saying to update
+it, and reads one without `v` as format 1. `start` and `revert` wait for the manager to have its lock and its
 folders: made while it's starting, they're carried out after its first turn,
 or refused with its status ("isn't ready: locked"). A request the manager can't carry out is answered `ok: false` with
-the reason, and changes nothing. Unknown actions or fields (0.1's
-`pipeline`, say) are refused when the request is made
-(`inbox.RequestError`), before anything is written.
+the reason, and changes nothing. Unknown actions or fields are refused when
+the request is made (`inbox.RequestError`), before anything is written, and
+again by the hopper if it's older than whatever wrote the file.
 
 ## Rules the interface keeps
 
@@ -165,6 +166,7 @@ the reason, and changes nothing. Unknown actions or fields (0.1's
   up, and a request made while it's down is carried out when it starts.
 - The schema can grow (new tables, new columns), so read through `view`
   rather than with SQL of your own.
-- `view`'s results only ever gain keys. 0.2 reshaped them once, before any
-  UI was built on them: one hopper per data folder, so `status` lost its
-  `pipelines` list and `instance`, and `waiting` its `pipelines`.
+- `view`'s results only ever gain keys: the web UI depends on them, and it
+  may be a version behind the hoppers.
+- A UI reads schemas up to its own `SCHEMA_VERSION`; `group.Member.newer`
+  says when a hopper's is newer, and `group` then reads only its settings.

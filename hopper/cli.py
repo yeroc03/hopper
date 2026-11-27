@@ -24,14 +24,14 @@ Inside a hopper container (``docker exec hopper-movies hopper status``):
     hopper post JOB                    run a job's postprocess steps again
     hopper dry-run [--source DIR] [--process ENTRY] [--limit N]
     hopper report DRY                  a dry run's report
-    hopper web [--root DIR] [--port N] the group's web UI (its container's command)
     hopper version
 
 A job is named in full (movies-0017), by its number (17), or as dry-3.
 
 Reading commands take --json and print exactly what ``hopper.view`` returns.
 Commands that change something leave a request for the manager (see
-``hopper.inbox``) and print its answer.
+``hopper.inbox``) and print its answer. The group's web UI is another image's
+command, ``hopper-web`` (``hopper.web.cli``), built on the same two modules.
 """
 from __future__ import annotations
 
@@ -108,13 +108,6 @@ def build_parser() -> argparse.ArgumentParser:
     p = cmd("report", cmd_report, "a dry run's report", True)
     p.add_argument("job")
     cmd("version", cmd_version, "print the version")
-    p = cmd("web", cmd_web, "serve the group's web UI")
-    p.add_argument("--root", type=Path, default=Path("/hoppers"),
-                   help="the group's folder: <hopper>/data/hopper.db inside (default /hoppers)")
-    p.add_argument("--port", type=int, default=8380)
-    p.add_argument("--bind", default="0.0.0.0", help="the address to listen on")
-    p.add_argument("--read-only", action="store_true",
-                   help="show everything, change nothing (no buttons, no requests)")
 
     for name, help in (("pause", "start no new jobs"), ("resume", "start jobs again")):
         cmd(name, cmd_request(name), help)
@@ -476,13 +469,6 @@ def cmd_revert(args) -> int:
         for line in _table(rows):
             print("  " + line)
     return 0 if answer["ok"] else 1
-
-
-def cmd_web(args) -> int:
-    logging.basicConfig(level=logging.INFO, stream=sys.stderr,
-                        format="%(asctime)s %(levelname)s %(message)s")
-    from .web import server
-    return server.serve(args.root, args.bind, args.port, read_only=args.read_only)
 
 
 def cmd_version(args) -> int:
