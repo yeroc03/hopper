@@ -117,9 +117,18 @@ your own branches, tags or remotes) and compares:
 | mounted, a different repo | error: no module |
 | mounted, at the pin, clean | runs it |
 | mounted, behind the pin, clean | fast-forwards it (`merge --ff-only`, as `git pull` would), runs it |
-| mounted, behind, can't be written (`:ro`) | runs it as it is, and says so |
+| mounted read-only (`:ro`), behind the pin | runs it as it is, and says so (it can't fetch or fast-forward) |
 | mounted, ahead, dirty or diverged | runs it as it is: **dev code** |
 | mounted, no network | runs it as it is, and says so |
+
+A mounted clone is compared **without writing to it**: hopper reads the
+pin's commit from the remote (`git ls-remote`) and checks it against what
+the clone already has. So a read-only mount, as the modules have always
+been mounted, works: at the pin or ahead of it there's nothing to write.
+hopper writes into your clone only to fetch a pin it doesn't have yet, or
+to fast-forward it. `/postprocess` is untouched by the setting: mount it
+as before, or not at all if all you used it for was the module's own
+steps ([below](#postprocess-steps)).
 
 "The same repo" means shared history, not the same URL: Gitea over HTTPS,
 an SSH URL and a `file:///volume1/git/...` mirror of it are one repo. A
@@ -387,12 +396,34 @@ SCRIPT UNPROCESSED OUTPUT CHANGES [arguments]
 ```
 
 `HOPPER_POSTPROCESS` lists the steps, in order: `cleanup *.nfo; gotify
-problems; delete`. Each is a built-in, a script in `/postprocess`, or one
-from the library. Process is one transformation, so it's one module;
+problems; delete`. Each is a built-in, a script in `/postprocess`, one of
+the module's own, or one from the library. Process is one transformation,
+so it's one module;
 postprocess is several reactions, so it's a folder you fill: without the
 setting, every script in `/postprocess` runs, in name order, like
 `run-parts` (`10-x.sh` before `90-y.sh`), and among named steps `*` stands
 for that whole folder (`cleanup; *; delete`). `none` means no steps.
+
+**A module's own steps.** A step that belongs with a module (books'
+`calibre-add`, which only makes sense after ebook-tools has run) lives in
+the module, in a `postprocess/` folder beside `process.sh`, and is
+versioned with it: the same repo, the same pin. A named step is looked for
+in this order:
+
+1. `/postprocess`: yours, so yours win (`hopper check` says when one of
+   yours hides one of the module's);
+2. the module's `postprocess/`;
+3. hopper's library.
+
+A module's steps run only when they're named: unset, or `*`, is still
+every script in `/postprocess`, so a module never adds a step you didn't
+ask for. They run from the job's own copy of the module, kept past
+publishing until the job is done (`data/steps/movies-0017/`), so a step is
+the same code as the process that ran, even if the module moved on in
+between (a new pin, a restart, an edit to a mounted clone). Postprocess run
+again later (`hopper post`) uses the module as it is then. Nothing needs
+mounting at `/postprocess` for them, so a module from git
+([above](#a-module-from-git)) brings its steps with it.
 
 **The built-ins**, `delete [globs]` (this job's originals, from the input
 folder) and `cleanup [globs]` (this job's junk leftovers, from the

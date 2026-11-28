@@ -96,6 +96,27 @@ class ScriptTests(unittest.TestCase):
         self.assertEqual(found[3].name, "_manual.sh")
         self.assertIsInstance(found[4], scripts.Missing)
 
+    def test_a_module_s_own_steps_are_found_by_name_after_yours(self):
+        self.make(self.module, "process.sh")
+        self.make(self.module, "postprocess/calibre-add.sh")
+        self.make(self.module, "postprocess/notify.sh")
+        self.make(self.post, "notify.sh")                     # yours: wins
+        self.make(self.library, "postprocess/gotify.sh")
+        found = scripts.postprocess_steps((("calibre-add",), ("notify",), ("gotify",)),
+                                          self.post, self.library, self.module)
+        self.assertEqual([s.path for s in found], [self.module / "postprocess" / "calibre-add.sh",
+                                                   self.post / "notify.sh",
+                                                   self.library / "postprocess" / "gotify.sh"])
+        self.assertFalse(found[0].from_library)
+
+    def test_a_module_s_steps_run_only_when_named(self):
+        self.make(self.module, "postprocess/calibre-add.sh")
+        self.assertEqual(scripts.postprocess_steps(None, self.post, self.library, self.module), [])
+        self.assertEqual(scripts.postprocess_steps((("*",),), self.post, self.library,
+                                                   self.module), [])
+        missing = scripts.postprocess_steps((("nope",),), self.post, self.library, self.module)[0]
+        self.assertIn("the module's postprocess/", missing.message)
+
     def test_checksum_follows_the_whole_module(self):
         a = self.make(self.module, "a.sh")
         first = scripts.checksum(self.module)

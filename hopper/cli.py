@@ -388,7 +388,8 @@ def cmd_scripts(args) -> int:
     except scripts.ScriptError as exc:
         data["process"] = {"error": str(exc)}
     post = []
-    for e in scripts.postprocess_steps(cfg.postprocess, cfg.postprocess_dir, cfg.library_dir):
+    for e in scripts.postprocess_steps(cfg.postprocess, cfg.postprocess_dir, cfg.library_dir,
+                                       repo.module_dir(cfg)):
         if isinstance(e, scripts.Missing):
             post.append({"name": e.name, "error": e.message})
         elif isinstance(e, scripts.Builtin):

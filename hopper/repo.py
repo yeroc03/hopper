@@ -17,7 +17,10 @@ of two places:
 "The same repo" means shared history (``git merge-base``), not the same
 URL: Gitea over HTTPS, an SSH URL and the NAS's file:// mirror are one repo.
 The setting's branches and tags are fetched by URL into ``refs/hopper/...``,
-so a mounted clone's own remotes, branches and tags are never touched.
+so a mounted clone's own remotes, branches and tags are never touched. A
+mounted clone is compared without writing to it (``ls-remote``, and the
+objects it already has), so a read-only mount works: it's written to only
+to fetch a pin it doesn't have yet, or to fast-forward it.
 
 ``sync`` is the check. The manager runs it when it starts, and again every
 scan until it succeeds. A tag or commit never moves; a branch is followed
@@ -32,6 +35,7 @@ from __future__ import annotations
 
 import base64
 import os
+import re
 import shutil
 import subprocess
 from dataclasses import dataclass, field
@@ -241,6 +245,10 @@ def _clone(folder: Path, url: str, ref: Optional[str], env: Dict[str, str]) -> N
 
 def _sync_mount(folder: Path, url: str, ref: Optional[str], pin: str,
                 env: Dict[str, str]) -> Sync:
+    """Your clone: compared without writing to it (the pin's commit read with ls-remote,
+    checked against the objects the clone already has), so a read-only mount works. Only a
+    pin the clone doesn't have yet is fetched into it (into refs/hopper/), and only a clean
+    clone that's behind is fast-forwarded."""
     if not is_repo(folder):
         raise RepoError(f"{folder} is mounted but isn't a git repo, and HOPPER_PROCESS_REPO "
                         f"is set: mount a clone of {url} there, or nothing")
@@ -249,15 +257,31 @@ def _sync_mount(folder: Path, url: str, ref: Optional[str], pin: str,
         raise RepoError(f"{folder} is a git repo without a commit")
     dirty = _dirty(folder, env)
     shown = head[:7] + ("+dirty" if dirty else "")
+    notes: List[str] = []
     try:
-        commit = _fetch(folder, url, ref, env)
+        commit = _remote_commit(folder, url, ref, env)
+        offline = None
     except RepoError as exc:
-        return Sync(folder, shown, [f"can't fetch {url} ({exc}): running your clone as it is"],
-                    dev=True)
+        commit, offline = None, f"can't reach {url} ({exc})"
+    if commit is None:
+        commit = _local_pin(folder, ref, env)       # a commit pin, or offline: what it has
+        if commit is None and offline is None and not _hexish(ref):
+            raise RepoError(f"{ref} isn't a branch or tag of {url}")
+    if offline:
+        if commit is None or not _has(folder, commit, env):
+            return Sync(folder, shown, [f"{offline}: running your clone as it is"], dev=True)
+        notes.append(f"{offline}: compared with what your clone already has")
+    elif commit is None or not _has(folder, commit, env):
+        try:
+            commit = _fetch(folder, url, ref, env)   # the one write a comparison may need
+        except RepoError as exc:
+            what = f"{pin} ({commit[:7]})" if commit else pin
+            return Sync(folder, shown, [f"{what} isn't in your clone and can't be fetched into it "
+                                        f"({exc}): it's behind, or a different repo; running it "
+                                        "as it is"], dev=True)
     if head != commit and not _related(folder, head, commit, env):
         raise RepoError(f"{folder} holds a different repo from {url} (no shared history): "
                         "mount a clone of it, or nothing")
-    notes: List[str] = []
     if head == commit:
         if dirty:
             notes.append(f"dev code: at {pin}, with uncommitted changes")
@@ -267,9 +291,10 @@ def _sync_mount(folder: Path, url: str, ref: Optional[str], pin: str,
     if behind and not dirty:
         problem = _fast_forward(folder, commit, env)
         if problem is None:
-            return Sync(folder, commit[:7], [f"fast-forwarded your clone to {pin}"])
-        return Sync(folder, shown, [f"behind {pin}, and can't fast-forward it ({problem}): "
-                                    "running your clone as it is"], dev=True)
+            return Sync(folder, commit[:7], notes + [f"fast-forwarded your clone to {pin}"])
+        return Sync(folder, shown, notes + [f"behind {pin}, and can't fast-forward it "
+                                            f"({problem}): running your clone as it is"],
+                    dev=True)
     if behind:
         notes.append(f"dev code: behind {pin}, with uncommitted changes")
     elif ahead:
@@ -281,6 +306,41 @@ def _sync_mount(folder: Path, url: str, ref: Optional[str], pin: str,
         notes.append(f"dev code: diverged from {pin}"
                      + (", with uncommitted changes" if dirty else ""))
     return Sync(folder, shown, notes, dev=True)
+
+
+def _remote_commit(folder: Path, url: str, ref: Optional[str], env: Dict[str, str]
+                   ) -> Optional[str]:
+    """The commit the pin names on the remote, read with ls-remote: nothing is written.
+    None when the remote has no branch or tag by that name (the pin may be a commit)."""
+    listed: Dict[str, str] = {}
+    for line in git(folder, "ls-remote", url, env=env).stdout.splitlines():
+        sha, _, name = line.partition("\t")
+        listed[name] = sha
+    names = (["HEAD"] if ref is None else
+             [f"refs/heads/{ref}", f"refs/tags/{ref}^{{}}", f"refs/tags/{ref}"])
+    return next((listed[n] for n in names if n in listed), None)
+
+
+def _local_pin(folder: Path, ref: Optional[str], env: Dict[str, str]) -> Optional[str]:
+    """The pin from what the clone already has: a commit, a tag, or what hopper fetched last
+    time. Never your own branches: a local main isn't the remote's."""
+    names = ([f"{NAMESPACE}/HEAD"] if ref is None else
+             [f"{NAMESPACE}/heads/{ref}", f"{NAMESPACE}/tags/{ref}", f"refs/tags/{ref}"]
+             + ([ref] if _hexish(ref) else []))
+    for name in names:
+        found = _out(folder, "rev-parse", "--verify", "--quiet", f"{name}^{{commit}}", env=env)
+        if found:
+            return found
+    return None
+
+
+def _hexish(ref: Optional[str]) -> bool:
+    return ref is not None and re.fullmatch(r"[0-9a-f]{4,40}", ref) is not None
+
+
+def _has(folder: Path, commit: str, env: Dict[str, str]) -> bool:
+    return git(folder, "cat-file", "-e", f"{commit}^{{commit}}", env=env,
+               check=False).returncode == 0
 
 
 def _fast_forward(folder: Path, commit: str, env: Dict[str, str]) -> Optional[str]:

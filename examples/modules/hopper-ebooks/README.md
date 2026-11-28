@@ -37,7 +37,6 @@ books:
     - /var/run/docker.sock:/var/run/docker.sock
     - /volume2/books:/volume2/books
     - /volume1/docker/hopper/modules/hopper-ebooks:/process:ro
-    - /volume1/docker/hopper/modules/hopper-ebooks/postprocess:/postprocess:ro
     - /volume1/docker/hopper/media/books/data:/data
 ```
 

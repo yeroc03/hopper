@@ -197,7 +197,9 @@ def check_postprocess(cfg: Config) -> List[Finding]:
         if scripts._matches(cfg.postprocess_dir, name):
             out.append(Finding(ERROR, "postprocess", f"{cfg.postprocess_dir} has a script called "
                                f"{name!r}, the name of a built-in step: rename it"))
-    steps = scripts.postprocess_steps(cfg.postprocess, cfg.postprocess_dir, cfg.library_dir)
+    module = repo.module_dir(cfg)
+    steps = scripts.postprocess_steps(cfg.postprocess, cfg.postprocess_dir, cfg.library_dir,
+                                      module)
     if not steps:
         out.append(Finding(OK, "postprocess", "none"))
     if cfg.postprocess and any(c[0] == scripts.ALL_STEPS for c in cfg.postprocess) and \
@@ -210,9 +212,14 @@ def check_postprocess(cfg: Config) -> List[Finding]:
         elif isinstance(step, scripts.Builtin):
             out.append(Finding(OK, "postprocess", f"{step.label} (built in)"))
         else:
-            out.append(Finding(OK, "postprocess", step.label))
+            whose = " (the module's)" if step.path.parent == module / scripts.POSTPROCESS else ""
+            out.append(Finding(OK, "postprocess", step.label + whose))
             out += check_interpreter("postprocess", step.path)
             out += check_arguments(cfg, step)
+            if not whose and not step.from_library and \
+                    scripts._matches(module / scripts.POSTPROCESS, step.name):
+                out.append(Finding(WARN, "postprocess", f"{step.name} in {cfg.postprocess_dir} "
+                                   "is used instead of the module's own step of that name"))
     names = {step.name for step in steps if isinstance(step, scripts.Builtin)}
     if {"delete", "cleanup"} <= names:
         out.append(Finding(OK, "postprocess", "delete with cleanup: a leftover cleanup throws "
@@ -228,7 +235,8 @@ def check_arguments(cfg: Config, step: scripts.Script) -> List[Finding]:
         known = arg in scripts.BUILTINS
         if not known:
             try:
-                scripts.find_postprocess(arg, cfg.postprocess_dir, cfg.library_dir)
+                scripts.find_postprocess(arg, cfg.postprocess_dir, cfg.library_dir,
+                                         module_dir=repo.module_dir(cfg))
                 known = True
             except scripts.ScriptError:
                 pass

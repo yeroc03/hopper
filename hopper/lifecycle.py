@@ -20,6 +20,10 @@ after a restart ``recover`` knows where every job was and carries on:
 - publishing, reporting: carried on where it stopped (each step can run twice);
 - post: the script that was cut off runs again, then the rest.
 
+A named postprocess step is looked for in /postprocess, then in the job's
+copy of its module's own ``postprocess/`` folder, then in hopper's library
+(see "the module's own steps" below).
+
 "Failed" means the process script didn't finish with exit code 0: nothing
 was published, and the job's files are in its unprocessed folder, raw.
 
@@ -32,6 +36,7 @@ from __future__ import annotations
 
 import logging
 import os
+import shutil
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
@@ -262,6 +267,7 @@ class Lifecycle:
         self.db.history.add("script finished", job.name, reason or f"{script} exited with 0")
 
     def publish(self, job: Job) -> None:
+        self.keep_steps(job)                        # before publishing removes the job folder
         counts = self.publisher.finish(job)
         self.post.write_changes(job)                # kept with the record, postprocess or not
         self.db.jobs.update(job.id, state=JobState.POST, post_index=0)
@@ -275,9 +281,43 @@ class Lifecycle:
         self.db.history.add("dry run reported", job.name,
                             f"{_counts_text(job.counts_dict)}; report: {path}")
 
-    def post_entries(self) -> List[scripts.Step]:
+    def post_entries(self, job: Optional[Job] = None) -> List[scripts.Step]:
         return scripts.postprocess_steps(self.cfg.postprocess, self.cfg.postprocess_dir,
-                                         self.cfg.library_dir)
+                                         self.cfg.library_dir, self.step_module(job))
+
+    # -- the module's own steps ------------------------------------------------------------------
+    #
+    # A module can carry postprocess steps in its postprocess/ folder (hopper-ebooks's
+    # calibre-add). A job runs them from its own copy of the module, so they're the same
+    # code as the process that ran, even if the module moves on (a new pin, a restart, an
+    # edit to a mounted clone) before postprocess. The job folder, and the copy with it, is
+    # removed at the end of publishing, so the copy's postprocess/ is kept first, in
+    # data/steps/<job>/postprocess, until the job is done. A job without it (published
+    # before this, or postprocessed again later with `post`) uses the module as it is now.
+
+    def steps_dir(self, job: Job) -> Path:
+        return self.cfg.data_dir / STEPS / job.name
+
+    def keep_steps(self, job: Job) -> None:
+        """Keep the job's copy of its module's postprocess/ past publishing. Every step can
+        run twice: a copy already kept stays, and a half-made one is made again."""
+        kept = self.steps_dir(job)
+        if kept.exists() or not job.folder:
+            return
+        source = jobs.Folder(Path(job.folder)).module / scripts.POSTPROCESS
+        if not source.is_dir():
+            return
+        tmp = kept.with_name(kept.name + ".tmp")
+        fsops.remove_tree(tmp)
+        shutil.copytree(source, tmp / scripts.POSTPROCESS, symlinks=True)
+        os.rename(tmp, kept)
+
+    def step_module(self, job: Optional[Job]) -> Optional[Path]:
+        """The module whose postprocess/ named steps are looked for in: the job's kept copy,
+        else the module as it is now."""
+        if job is not None and self.steps_dir(job).is_dir():
+            return self.steps_dir(job)
+        return repo.module_dir(self.cfg)
 
     def post_step(self, job: Job) -> None:
         child = self.children.get(job.id)
@@ -287,7 +327,7 @@ class Lifecycle:
                 return
             self.finish_post(job, child, code)
             return
-        entries = [] if job.id in self.skip_post else self.post_entries()
+        entries = [] if job.id in self.skip_post else self.post_entries(job)
         if job.post_index >= len(entries):
             self.finalize(job)
             return
@@ -353,6 +393,7 @@ class Lifecycle:
 
     def finalize(self, job: Job) -> None:
         self.skip_post.discard(job.id)
+        fsops.remove_tree(self.steps_dir(job))
         state = JobState.DONE if job.ok else JobState.FAILED
         self.db.jobs.update(job.id, state=state, finished_at=self.db.now())
         self.db.history.add("job done" if job.ok else "job failed", job.name,

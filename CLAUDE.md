@@ -322,6 +322,31 @@ shellcheck -x scripts/postprocess/*.sh template/*.sh examples/modules/*/*.sh exa
   finds `fpcalc` for chroma), wrtag's exit code for a refused match,
   reflinks on the media shares, an ffmpeg image with SVT-AV1 that runs as
   `--user`, that `hopper run` as root can chown its data folder on DSM
+  (Synology ACLs), and the Docker socket's group there.
+- 0.3.0 (branch `revert-and-web`): `revert` (whole job or named files,
+  `--check`; raw into the job's unprocessed folder; schema 3: `reverted`,
+  `reverted_from`, extras' identities, indexes for trails); `start` (a job
+  now, even when paused); `start`/`revert` deferred until the manager is
+  ready; `hopper web`, one per group: lanes drawn from the folders, trails
+  and follow by path and inode, problems (circle, duplicate name, old
+  schema), revert/retry/start/dry run from the page; `docs/web.md`.
+- Branch `process-repo`: modules from git. `HOPPER_PROCESS_REPO`
+  (`URL@ref`) and `HOPPER_GIT_TOKEN_FILE`; `hopper/repo.py`; the manager
+  syncs on its first turn and every scan until it works (alerts `module`,
+  `dev`); `/process` a link to `data/process` when nothing's mounted
+  (`user.process_link`); each job's "job started" history line names the
+  commit (`at 3f9c2a1+dirty`) for any module that's a git clone; git in the
+  image. No schema change: the commit is in the history, not a column yet.
+  A mounted clone is compared read-only (`ls-remote`), so `:ro` works.
+  A module's own steps: a named step is looked for in `/postprocess`, the
+  module's `postprocess/`, then the library (`scripts.step_folders`); the
+  job's copy of the module's `postprocess/` is kept past publishing in
+  `data/steps/<job>` (`Lifecycle.keep_steps`) until the job is done. No
+  `HOPPER_POSTPROCESS_REPO`: decided against (library, module and a
+  mounted `/postprocess` cover every kind of step).
+  Design: the Claude project doc `claude/hopper/module-git.md`.
+- Next: hints for leftovers (design.md's open questions), and confirming on
+  the NAS that the UI's container reads the data folders as PUID.
   (Synology ACLs), the Docker socket's group there, and that DSM's Docker
   takes the web UI's `cap_drop`, `read_only` and `no-new-privileges`.
 - Next: hints for leftovers (design.md's open questions); building and

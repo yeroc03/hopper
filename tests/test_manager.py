@@ -12,6 +12,47 @@ MOVE_ALL = 'cd "$1" && find . -type f -print0 | while IFS= read -r -d "" f; do '
            'mkdir -p "$2/$(dirname "$f")"; mv "$f" "$2/$f"; done'
 
 
+class ModuleStepTests(unittest.TestCase):
+    """A module's own postprocess steps (its postprocess/ folder), named in HOPPER_POSTPROCESS."""
+
+    def test_a_module_s_step_runs_from_the_job_s_copy(self):
+        env = Env(self, postprocess="notify")
+        env.script("process", "x.sh", MOVE_ALL)
+        step = env.module / "postprocess" / "notify.sh"
+        step.parent.mkdir()
+        out = env.root / "ran"
+        step.write_text(f'#!/bin/bash\necho "v1 $HOPPER_SCRIPT_DIR" >> {out}\n')
+        env.start()
+        env.tick()
+        env.drop("Rel/a.mkv", "a")
+        env.settle()                                  # the job has started: its copy is taken
+        step.write_text(f'#!/bin/bash\necho "v2" >> {out}\n')     # the module moves on
+        env.finish()
+        job = env.db.jobs.recent(kind="job", limit=1)[0]
+        self.assertEqual(job.state, JobState.DONE)
+        version, folder = out.read_text().split()
+        self.assertEqual(version, "v1")               # the code the process ran with
+        self.assertEqual(folder, str(env.data / "steps" / job.name / "postprocess"))
+        self.assertFalse((env.data / "steps" / job.name).exists())  # tidied when done
+
+    def test_without_a_kept_copy_the_module_as_it_is_runs(self):
+        env = Env(self, postprocess="notify")
+        env.script("process", "x.sh", MOVE_ALL)
+        step = env.module / "postprocess" / "notify.sh"
+        step.parent.mkdir()
+        out = env.root / "ran"
+        step.write_text(f'#!/bin/bash\necho "$HOPPER_SCRIPT_DIR" >> {out}\n')
+        env.start()
+        env.tick()
+        env.drop("Rel/a.mkv", "a")
+        job = env.process()
+        out.unlink()
+        inbox.submit(env.data / "requests", "post", job=job.name)   # postprocess again, later
+        env.run_until(out.exists)
+        env.finish()
+        self.assertEqual(out.read_text().strip(), str(env.module / "postprocess"))
+
+
 class CopyTests(unittest.TestCase):
     def test_copy_places_every_file_and_records_it(self):
         env = Env(self, process="copy")

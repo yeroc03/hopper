@@ -2,8 +2,8 @@
 # calibre-add: add the books a job placed to a Calibre library (Calibre-Web's).
 #
 # An action around files, so a postprocess script: the books in processed
-# stay as they are; calibredb copies them into its own library. Mount this
-# module's postprocess/ folder at /postprocess and name it:
+# stay as they are; calibredb copies them into its own library. It's this
+# module's own step: hopper finds it here when it's named (no mount needed):
 #
 #   HOPPER_POSTPROCESS: cleanup; calibre-add; gotify
 #
