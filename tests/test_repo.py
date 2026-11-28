@@ -251,6 +251,29 @@ class RepoTests(unittest.TestCase):
         self.assertTrue(found.dev)
         self.assertIn("diverged", found.notes[0])
 
+    @unittest.skipUnless(os.getuid() == 0 and shutil.which("mount"), "needs root to bind-mount")
+    def test_a_read_only_mount_is_compared_without_writing_to_it(self):
+        clone = self.root / "nas-clone"
+        subprocess.run(["git", "clone", "--quiet", str(self.origin.bare), str(clone)], check=True)
+        self.process.mkdir()
+        if subprocess.run(["mount", "--bind", str(clone), str(self.process)]).returncode != 0:
+            self.skipTest("can't bind-mount here")
+        self.addCleanup(subprocess.run, ["umount", str(self.process)])
+        subprocess.run(["mount", "-o", "remount,bind,ro", str(self.process)], check=True)
+        at_pin = repo.sync(self.cfg(f"{self.origin.url}@v1"))           # :ro, at the pin
+        self.assertEqual((at_pin.commit, at_pin.notes, at_pin.dev), (self.v1[:7], [], False))
+        self.origin.commit("helper.sh", "echo 2\n", tag="v2")
+        behind = repo.sync(self.cfg(f"{self.origin.url}@v2"))           # :ro, behind
+        self.assertTrue(behind.dev)
+        self.assertIn("isn't in your clone", behind.notes[0])
+        self.assertEqual(behind.commit, self.v1[:7])
+
+    def test_a_mount_that_already_has_the_pin_is_not_fetched_into(self):
+        self.mount()
+        found = repo.sync(self.cfg(f"{self.origin.url}@v1"))
+        self.assertFalse(found.dev)
+        self.assertEqual(run(self.process, "for-each-ref", "refs/hopper"), "")   # nothing written
+
     def test_describe_names_the_commit_and_uncommitted_changes(self):
         self.mount()
         self.assertEqual(repo.describe(self.process), self.v1[:7])

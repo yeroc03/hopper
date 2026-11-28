@@ -117,9 +117,17 @@ your own branches, tags or remotes) and compares:
 | mounted, a different repo | error: no module |
 | mounted, at the pin, clean | runs it |
 | mounted, behind the pin, clean | fast-forwards it (`merge --ff-only`, as `git pull` would), runs it |
-| mounted, behind, can't be written (`:ro`) | runs it as it is, and says so |
+| mounted read-only (`:ro`), behind the pin | runs it as it is, and says so (it can't fetch or fast-forward) |
 | mounted, ahead, dirty or diverged | runs it as it is: **dev code** |
 | mounted, no network | runs it as it is, and says so |
+
+A mounted clone is compared **without writing to it**: hopper reads the
+pin's commit from the remote (`git ls-remote`) and checks it against what
+the clone already has. So a read-only mount, as the modules have always
+been mounted, works: at the pin or ahead of it there's nothing to write.
+hopper writes into your clone only to fetch a pin it doesn't have yet, or
+to fast-forward it. `/postprocess` is untouched by the setting: mount it
+as before.
 
 "The same repo" means shared history, not the same URL: Gitea over HTTPS,
 an SSH URL and a `file:///volume1/git/...` mirror of it are one repo. A
