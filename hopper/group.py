@@ -465,6 +465,36 @@ def activity(group: Group, limit: int = 60, hopper: Optional[str] = None) -> Dat
     return {"events": _newest(events, limit)}
 
 
+def unprocessed(group: Group, hopper: Optional[str] = None, limit: int = 200) -> Data:
+    """What waits for you in each hopper's unprocessed folder, hopper by hopper (in name
+    order), job by job (newest first): ``view.unprocessed`` for the whole group. A hopper
+    that can't be read is listed with why, so a count never quietly leaves it out."""
+    hoppers: List[Data] = []
+    for name in sorted(group.members):
+        m = group.members[name]
+        if hopper and name != hopper:
+            continue
+        entry: Data = {"name": name, "folder": m.unprocessed, "jobs": []}
+        try:
+            with m.open() as h:
+                entry["jobs"] = view.unprocessed(h, limit=limit)["jobs"]
+                entry["leftovers"] = view.leftovers(h)
+        except (DatabaseError, sqlite3.Error, OSError) as exc:
+            entry["error"] = str(exc)
+        hoppers.append(entry)
+    return {"hoppers": hoppers}
+
+
+def unprocessed_count(group: Group) -> Data:
+    """How many files wait for you across the group, and in how many hoppers' folders."""
+    files = hoppers = 0
+    for m in group.members.values():
+        n = sum(_safely(m, lambda h: [view.leftovers(h)["files"]]))
+        files += n
+        hoppers += bool(n)
+    return {"files": files, "hoppers": hoppers}
+
+
 def _newest(events: List[Data], limit: int) -> List[Data]:
     """Several hoppers' events as one timeline, newest first."""
     return sorted(events, key=lambda e: (_when(e["at"]), e["id"]), reverse=True)[:limit]

@@ -427,9 +427,11 @@ so the hand-off folder empties as it goes.
   Statuses: `processed`, `duplicate` (an identical file was already in the
   output folder), `unprocessed`, `consumed`, `lost` (couldn't be put back:
   the original had left the input folder), `trashed` (deleted by an
-  earlier step), `retried`, and for files the module made: `extra`,
-  `extra-duplicate`, `extra-unprocessed` (its name was taken by a different
-  file, so it's kept in `UNPROCESSED/_extras/`) and `extra-trashed`.
+  earlier step), `cleared` (taken out of `UNPROCESSED` by hand since: only
+  when the postprocess runs again later), `retried`, and for files the
+  module made: `extra`, `extra-duplicate`, `extra-unprocessed` (its name
+  was taken by a different file, so it's kept in `UNPROCESSED/_extras/`),
+  `extra-trashed` and `extra-cleared`.
 
 Its environment: as for `process.sh` (without `HOPPER_JOB_DIR` and `TMPDIR`),
 plus `HOPPER_RESULT` (`ok` or `failed`) and `HOPPER_REASON` (why it

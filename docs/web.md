@@ -2,8 +2,9 @@
 
 One page per group (media, documents ...) that shows every pipeline in the
 group side by side, what each hopper is doing, what each job did with each
-file, and what's waiting for you. It can also start jobs, pause, stop, run
-dry runs, retry leftovers and **revert** a job. It's the CLI's twin: the
+file, and what's waiting for you (what a job left in its hopper's
+unprocessed folder). It can also start jobs, pause, stop, run dry runs,
+retry what's unprocessed and **revert** a job. It's the CLI's twin: the
 same reading (`hopper.view`) and the same requests (`hopper.inbox`), so
 anything one can do, the other can.
 
@@ -26,8 +27,9 @@ In the group's compose file (it's in `compose.yaml` already):
       PGID: ${PGID}
       TZ: ${TZ:-America/New_York}
     ports: ["8380:8380"]
+    command: ["--root", "${HOPPERS}/media"]      # add "--read-only" to only look
     volumes:
-      - ${HOPPERS}/media:/hoppers                # finds /hoppers/<name>/data/hopper.db
+      - ${HOPPERS}/media:${HOPPERS}/media         # finds <name>/data/hopper.db inside
     read_only: true                              # it writes nothing in its own container
     tmpfs: [/tmp]
     cap_drop: [ALL]
@@ -42,6 +44,16 @@ restarts. Then `http://<nas>:8380`, or a proxy host in Nginx Proxy Manager
 the proxy host if anyone else is on your network, or start it with
 `--read-only` to look without being able to change anything.
 
+**Its name.** The page is titled after the group's folder: mounted at the
+path it has on the NAS (`/volume1/docker/hopper/media`, as above), the
+title is **hopper (media)**, and the browser's tab says what you're looking
+at first ("movies-0017 · hopper (media)"). The UI knows nothing else about
+its group (not the compose project, not its container's name: it has no
+Docker socket), so the folder's name is the group's name. Mounted at the
+default `/hoppers`, the title is just "hopper". The same path inside and out
+also means every path the page shows, and every path its **Copy path**
+buttons copy, is the one you'd type on the NAS.
+
 The container starts as root only to become `PUID:PGID`, the user the
 hoppers run as, so the requests it leaves in their data folders are theirs.
 Without `PUID` it refuses to start ("won't serve as root"). The image has
@@ -52,7 +64,7 @@ The command is `hopper-web`, and these are its options (as `command:`):
 
 | Option | Default | |
 |---|---|---|
-| `--root DIR` | `/hoppers` | the group's folder: each hopper's data folder is `DIR/<name>/data` (or `DIR/<name>`) |
+| `--root DIR` | `/hoppers` | the group's folder: each hopper's data folder is `DIR/<name>/data` (or `DIR/<name>`). Its name is the group's, in the title |
 | `--port N` | `8380` | inside the container: to reach it on another port, publish it there (`"9000:8380"`), because the healthcheck asks 8380 |
 | `--bind ADDR` | `0.0.0.0` | |
 | `--read-only` | off | no buttons, and every request refused |
@@ -108,9 +120,12 @@ streams that merge into one output folder, a splitter and what follows it.
 Each is named after where it ends up (`movies/sorted`). Folders are drawn
 by what they're for: where files arrive (dashed), a hand-off between
 hoppers, and an output nothing in the group reads (the library). A
-hopper is drawn as a funnel. Its exits are the output wire and the count of
-files left in the unprocessed folder. Wires into and out of a running
-hopper move.
+hopper is a funnel on its side, the wire from its input folder going into
+its mouth, then a box: its name, its status, the running job (how long it
+has been going, and its progress), the last job (what it did, and when:
+hover for the exact time), and a badge with how many files are
+unprocessed, which opens the Unprocessed tab for that hopper. The output wire leaves from
+the box's far side. Wires into and out of a running hopper move.
 
 **Problems it points out**, at the top of the board:
 
@@ -142,12 +157,26 @@ that never knew about each other line up afterwards.
 
 ## The pages
 
+Four tabs along the top (Board, Hoppers, Activity, Unprocessed), with the
+number of unprocessed files on the last one; a hopper's page and its jobs' are
+under Hoppers, with breadcrumbs (Hoppers › movies › movies-0017). The top
+right says the version (hover: the group's folder).
+
 | Page | Shows | Can |
 |---|---|---|
-| **Board** `#/` | each lane: folders, hoppers (status, the running job and its progress, the last job, leftovers), problems; the latest events | open a hopper |
-| **A hopper** `#/h/movies` | what it's doing, files waiting, what's left for you in its unprocessed folder and why, its settings, its jobs and dry runs, what feeds it and what it feeds | **Start now**, pause or resume, stop the running job, start a dry run (another process, folder or limit), reset |
-| **A job** `#/h/movies/j/movies-0017` | what happened to every file (one bar of outcomes; filter by outcome), where each is now and why, each file's trail, its postprocess steps, its log (live while it runs), its history; a dry run's report | **revert** the job or the files you pick, retry its leftovers, run its postprocess again, stop it, follow a file |
-| **Activity** `#/activity` | every hopper's history, merged, newest first | filter by hopper |
+| **Board** `#/` | each lane: folders and hoppers, as above; problems; the latest events | open a hopper; its unprocessed badge opens the Unprocessed tab for it |
+| **Hoppers** `#/hoppers` | every hopper in one table: status, what it's doing (and for how long), files waiting, its last job and when, how many unprocessed, which folder it reads and which it files into | open a hopper, a job, or its unprocessed files |
+| **A hopper** `#/h/movies` | what it's doing, files waiting, what's unprocessed and why, its settings, its jobs and dry runs, what feeds it and what it feeds | **Start now**, pause or resume, stop the running job, start a dry run (another process, folder or limit), reset |
+| **A job** `#/h/movies/j/movies-0017` | what happened to every file (one bar of outcomes; filter by outcome), where each is now and why, each file's trail, its postprocess steps, its log (live while it runs), its history; a dry run's report | **revert** the job or the files you pick, retry what's unprocessed, run its postprocess again, stop it, follow a file |
+| **Activity** `#/activity` | every hopper's history, merged, newest first, one line an event | filter by hopper |
+| **Unprocessed** `#/unprocessed` | every file waiting in an unprocessed folder, across the group: by hopper, then by job, each with why it was left (files the module made and couldn't place too) | show one hopper (`#/unprocessed?hopper=movies`); **Copy path** for a file, **Copy folder path** for a job's folder |
+
+Sort a file by hand (move it where it belongs, or delete it) and it drops
+off the Unprocessed tab within five minutes: the hopper notices it's gone
+and records it as **cleared** (see [design](design.md#how-a-file-moves)).
+
+The copy buttons use the clipboard where the browser allows it (https or
+localhost) and an older way where it doesn't (plain http on the LAN).
 
 **Start now** starts the next job with what's waiting, without waiting for
 the folder to be quiet (and even when the hopper is paused, which it stays).
@@ -167,15 +196,17 @@ survives.
 - `hopper/web/cli.py`: the `hopper-web` command: becomes `PUID:PGID`, then
   serves until `SIGTERM`.
 - `hopper/web/server.py`: the standard library's threading HTTP server; a
-  JSON API (`/api/health`, `/api/board`, `/api/hoppers/NAME`,
-  `/api/hoppers/NAME/jobs/JOB`, `.../log`, `.../follow`, `/api/activity`;
-  `POST /api/hoppers/NAME/requests`) and the page. Every request opens what
+  JSON API (`/api/health`, `/api/summary` (the bar along the top: title,
+  version, hoppers, the unprocessed count), `/api/board`, `/api/hoppers/NAME`,
+  `/api/hoppers/NAME/jobs/JOB`, `.../log`, `.../follow`, `/api/activity`,
+  `/api/unprocessed[?hopper=NAME]`; `POST /api/hoppers/NAME/requests`) and the
+  page. Every request opens what
   it reads afresh: nothing is shared between threads, and nothing is cached
   that could go stale. The board reads each hopper's database once per
   refresh, and a log is read from its end, so polling a big encode's log
   stays cheap.
 - `hopper/group.py`: the group read together: lanes, trails, problems,
-  merged history. Built only on `hopper.view` (a test checks the web UI and
+  merged history, every unprocessed file. Built only on `hopper.view` (a test checks the web UI and
   the group import nothing else of hopper's but `inbox`, and that the
   command uses only `hopper.user`'s `wanted` and `become`).
 - `hopper/web/static/`: one HTML file, one stylesheet, one script, no build
@@ -193,7 +224,7 @@ a hopper that's down gets the request when it starts, and the page says so.
 
 ## Not yet
 
-- **Hints**: "sort this leftover as *Title (Year)*" needs a way to hand a
+- **Hints**: "sort this file as *Title (Year)*" needs a way to hand a
   module a hint per file (see [design](design.md#open-questions)).
 - **Reverting along a pipeline.** Revert works on one hopper's job, and
   takes back only what's still where that job put it. A file the next hopper

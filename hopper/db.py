@@ -351,11 +351,13 @@ class Jobs(Table):
         return [Job.from_row(r) for r in rows]
 
     def with_leftovers(self, limit: int = 50) -> List[Job]:
-        """Finished real jobs that sent files to the unprocessed folder, newest first."""
+        """Real jobs with files still waiting in the unprocessed folder (inputs, or files
+        their module made), newest first."""
         rows = self.db.all(
-            "SELECT DISTINCT j.* FROM jobs j JOIN job_files f ON f.job_id = j.id "
-            "WHERE j.kind = 'job' AND f.outcome = 'unprocessed' ORDER BY j.id DESC LIMIT ?",
-            (limit,))
+            "SELECT * FROM jobs WHERE kind = ? AND id IN (SELECT job_id FROM job_files "
+            "WHERE outcome = ? UNION SELECT job_id FROM job_extras WHERE outcome = ?) "
+            "ORDER BY id DESC LIMIT ?",
+            (KIND_JOB, Outcome.UNPROCESSED, Outcome.UNPROCESSED, limit))
         return [Job.from_row(r) for r in rows]
 
     def reverting(self) -> List[Job]:
@@ -429,10 +431,27 @@ class JobFiles(Table):
             (inode, final_path, Outcome.PROCESSED, final_path))
         return _with_jobs(self.db, rows, JobFile)
 
+    def waiting(self) -> List[JobFile]:
+        """Inputs of finished real jobs still recorded in the unprocessed folder, oldest
+        job first. (Not a running job's: it's still deciding, and its postprocess steps
+        may yet delete some.)"""
+        rows = self.db.all(
+            "SELECT f.* FROM job_files f JOIN jobs j ON j.id = f.job_id "
+            "WHERE f.outcome = ? AND f.final_path IS NOT NULL AND j.kind = ? "
+            "AND j.state IN (?, ?) ORDER BY f.job_id, f.path",
+            (Outcome.UNPROCESSED, KIND_JOB, *JobState.FINISHED))
+        return [JobFile.from_row(r) for r in rows]
+
     def leftovers(self) -> Tuple[int, int]:
-        """How many files are waiting in the unprocessed folder, and from how many jobs."""
-        row = self.db.one("SELECT COUNT(*) AS files, COUNT(DISTINCT job_id) AS jobs "
-                          "FROM job_files WHERE outcome = ?", (Outcome.UNPROCESSED,))
+        """How many files are waiting in the unprocessed folder (inputs, and files modules
+        made, in _extras/), and from how many jobs. Real jobs only: a dry run's
+        "unprocessed" is what it would have left."""
+        row = self.db.one(
+            "SELECT COUNT(*) AS files, COUNT(DISTINCT w.job_id) AS jobs FROM ("
+            "SELECT job_id FROM job_files WHERE outcome = ? UNION ALL "
+            "SELECT job_id FROM job_extras WHERE outcome = ?) w "
+            "JOIN jobs j ON j.id = w.job_id WHERE j.kind = ?",
+            (Outcome.UNPROCESSED, Outcome.UNPROCESSED, KIND_JOB))
         return row["files"], row["jobs"]
 
     def clear_outcomes(self, job_id: int) -> None:
@@ -470,6 +489,16 @@ class Extras(Table):
         self.db.execute("UPDATE job_extras SET outcome = ?, final_path = ?, reverted_from = NULL "
                         "WHERE job_id = ? AND path = ?",
                         (Outcome.PROCESSED, final_path, job_id, path))
+
+    def waiting(self) -> List[Extra]:
+        """Files modules made that wait in the unprocessed folder (_extras/), as
+        ``JobFiles.waiting`` has it for inputs."""
+        rows = self.db.all(
+            "SELECT x.* FROM job_extras x JOIN jobs j ON j.id = x.job_id "
+            "WHERE x.outcome = ? AND x.final_path IS NOT NULL AND j.kind = ? "
+            "AND j.state IN (?, ?) ORDER BY x.job_id, x.path",
+            (Outcome.UNPROCESSED, KIND_JOB, *JobState.FINISHED))
+        return [Extra.from_row(r) for r in rows]
 
     def placing(self, final_path: str, inode: int) -> List[Tuple[Job, Extra]]:
         """The jobs whose script made this file and placed it as final_path."""

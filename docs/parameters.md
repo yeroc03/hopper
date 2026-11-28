@@ -458,9 +458,9 @@ The group's web UI is its own image, `hopper-web`, with the hoppers' tag
 |---|---|---|
 | `image:` | `hopper-web:<the hoppers' tag>` | built with them (`docker compose --profile build build`), so the two agree |
 | `environment:` | `PUID`, `PGID` | required: the hoppers' user, so its requests are theirs. It won't serve as root |
-| `volumes:` | the group's folder at `/hoppers` | `.../hopper/media`: each hopper's data folder is `<name>/data` inside |
+| `volumes:` | the group's folder, at the path it has on the NAS | `${HOPPERS}/media:${HOPPERS}/media`: each hopper's data folder is `<name>/data` inside. The same path in and out means the paths the page shows (and copies) are the NAS's |
 | `ports:` | `"8380:8380"` | another port outside: `"9000:8380"`; the port inside stays 8380 (the healthcheck asks it) |
-| `command:` | `["--root", "/hoppers", "--read-only"]` | to look and never change anything; `--root`, `--port`, `--bind` as in [web](web.md) |
+| `command:` | `["--root", "${HOPPERS}/media"]` | where the group's folder is mounted; its name names the group, so the page is titled "hopper (media)" (at the default `/hoppers`, just "hopper"). Add `"--read-only"` to look and never change anything; `--port`, `--bind` as in [web](web.md) |
 | `read_only`, `tmpfs`, `cap_drop`, `cap_add`, `security_opt` | as in `compose.yaml` | it writes nothing in its own container, and needs only `SETUID` and `SETGID`, once |
 
 It needs no Docker socket, no share and no module.

@@ -259,6 +259,18 @@ job folder". They gather inside the job folder first and move with one
 rename, so a folder in the unprocessed folder is always complete. Job names
 carry the hopper's name, so hoppers can share an unprocessed folder.
 
+**Sorting by hand is noticed.** The unprocessed folder is yours: you sort
+what's there by hand, by moving a file where it belongs or deleting it.
+Every five minutes the hopper looks for the files its finished jobs left
+there, and records each one that's gone as **cleared** (a file the module
+made, `extra-cleared`), rewrites the job's `why.txt` and removes the job's
+folder once it's empty. So the list of what's waiting for you (the web UI's
+Unprocessed tab) stays true without your telling hopper anything. It doesn't
+look while the unprocessed folder itself is missing (a share not mounted):
+then every file would look gone. A cleared file is like a trashed one:
+gone from where hopper put it, by someone's decision, and recorded; revert
+and retry skip it.
+
 **Deleting is hopper's job.** Removing files is done by two built-in steps,
 because only hopper knows each file's identity. They're one operation on
 two folders, with globs naming what they act on: `delete` removes this

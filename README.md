@@ -204,10 +204,14 @@ reports: `/volume1/docker/hopper/media/movies/data/`.
 1982's): `hopper movies revert 17` (or only the file: `hopper movies revert
 17 'The.Thing.1982.1080p/The.Thing.1982.1080p.mkv'`). It leaves `sorted/`
 and waits raw in `_unsorted/movies-0017/`, why.txt saying where it was. Sort
-it by hand, or fix the module's arguments and `hopper movies retry 17`.
+it by hand (hopper notices within five minutes that it's gone, and records
+it as cleared), or fix the module's arguments and `hopper movies retry 17`.
 
-**The web UI**: `http://<nas>:8380` ([web](docs/web.md)): the group's
-pipelines side by side, every job's changes, revert and retry with a click.
+**The web UI**: `http://<nas>:8380` ([web](docs/web.md)), titled after the
+group ("hopper (media)"): the group's pipelines side by side, every hopper
+in one table, every job's changes, revert and retry with a click, and an
+**Unprocessed** tab listing every file waiting for you across the group, with
+its path to copy.
 
 **When a job fails** (the module exits non-zero), nothing is placed and
 everything goes to `_unsorted/movies-NNNN/` raw; `hopper movies job NNNN`

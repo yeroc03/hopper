@@ -139,14 +139,16 @@ services:
     pull_policy: ${PULL_POLICY:-never}
     container_name: hopper-media-ui
     restart: unless-stopped         # no init: it starts no processes, and stops on SIGTERM itself
-    # command: ["--root", "/hoppers", "--read-only"]   # to only look
+    # The group's folder, at the path it has on the NAS: its name names the group, so the
+    # page's title is "hopper (media)". Add "--read-only" to only look.
+    command: ["--root", "${HOPPERS}/media"]
     environment:
       PUID: ${PUID}               # requests are written as the hoppers' user
       PGID: ${PGID}
       TZ: ${TZ:-America/New_York}
     ports: ["8380:8380"]          # or leave out and reach it through NPM; another port: "9000:8380"
     volumes:
-      - ${HOPPERS}/media:/hoppers                 # finds /hoppers/<name>/data/hopper.db
+      - ${HOPPERS}/media:${HOPPERS}/media         # finds <name>/data/hopper.db inside
     read_only: true               # it writes nothing in its own container
     tmpfs: [/tmp]
     cap_drop: [ALL]

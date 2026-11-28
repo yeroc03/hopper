@@ -125,9 +125,14 @@ def status(h: Hopper, now: Optional[float] = None) -> Data:
         "postprocess": _as_written(cfg.get("postprocess")),
         "active_job": job_summary(active) if active else None,
         "last_job": job_summary(last) if last else None,
-        "leftovers": dict(zip(("files", "jobs"), h.db.job_files.leftovers())),
+        "leftovers": leftovers(h),
         "schema": h.db.version(),
     }
+
+
+def leftovers(h: Hopper) -> Data:
+    """How many files wait in the unprocessed folder for you, and from how many jobs."""
+    return dict(zip(("files", "jobs"), h.db.job_files.leftovers()))
 
 
 def _as_written(setting):
@@ -199,18 +204,26 @@ def job(h: Hopper, name: str) -> Optional[Data]:
 
 
 def unprocessed(h: Hopper, limit: int = 50) -> Data:
-    """Jobs that left files in their unprocessed folder, newest first, with those files."""
+    """Jobs with files waiting in the unprocessed folder, newest first, with those files:
+    the inputs it left, and the files its module made that it couldn't place (extras,
+    kept under _extras/). Each file's location is its full path there."""
     result = []
     for j in h.db.jobs.with_leftovers(limit=limit):
         files = [f for f in h.db.job_files.for_job(j.id) if f.outcome == Outcome.UNPROCESSED]
-        folder = files[0].final_path.split("/", 1)[0] if files and files[0].final_path else None
+        made = [x for x in h.db.extras.for_job(j.id) if x.outcome == Outcome.UNPROCESSED]
+        first = next((r.final_path for r in files + made if r.final_path), None)
+        folder = first.split("/", 1)[0] if first else None
         base = h.config.get("unprocessed_dir")
         result.append({
             **job_summary(j),
             "folder": str(Path(base) / folder) if folder and base else None,
             "files": [{"path": f.path, "reason": f.reason, "final_path": f.final_path,
+                       "location": _location(h, f.outcome, f.final_path, j.kind),
                        "reverted": f.reverted, "reverted_from": f.reverted_from}
                       for f in files],
+            "extras": [{"path": x.path, "reason": x.reason, "final_path": x.final_path,
+                        "location": _location(h, x.outcome, x.final_path, j.kind)}
+                       for x in made],
         })
     return {"jobs": result}
 

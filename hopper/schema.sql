@@ -77,7 +77,7 @@ CREATE TABLE job_files (
     mtime_ns     INTEGER NOT NULL,
     staged_inode INTEGER,                        -- the copy in the job folder: how it's followed
     staged_gen   INTEGER,                        -- its inode's generation (inode numbers get reused)
-    outcome      TEXT,                           -- processed | duplicate | unprocessed | trashed | consumed | lost | retried
+    outcome      TEXT,                           -- processed | duplicate | unprocessed | trashed | cleared | consumed | lost | retried | reverting
                                                  -- (reverting: while revert moves it)
     final_path   TEXT,                           -- where it is now, relative to the folder its outcome names
     reason       TEXT,
@@ -95,7 +95,7 @@ CREATE INDEX job_files_final ON job_files (final_path);
 CREATE TABLE job_extras (
     job_id     INTEGER NOT NULL,
     path       TEXT NOT NULL,                    -- relative to output/
-    outcome    TEXT NOT NULL,                    -- processed | duplicate | unprocessed | trashed
+    outcome    TEXT NOT NULL,                    -- processed | duplicate | unprocessed | trashed | cleared | reverting
     final_path TEXT,                             -- as in job_files
     reason     TEXT,
     inode      INTEGER,                          -- its identity, as placed (revert checks it)
