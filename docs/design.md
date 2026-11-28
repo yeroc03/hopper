@@ -222,6 +222,15 @@ means shared history, not the same URL. The check runs when the hopper
 starts, so a branch pin moves on a restart and a tag never does. See
 [scripts](scripts.md#a-module-from-git).
 
+**A module carries its own steps.** A postprocess step that belongs with a
+module (books' `calibre-add`) lives in the module's `postprocess/` folder,
+versioned with it, and is found when it's named: after `/postprocess`, so
+yours win, and before the library. It runs from the job's copy of the
+module, so it's the same code as the process that ran. So every kind of
+step has a versioned home (general ones in the library, a module's in the
+module, local glue in a mounted `/postprocess`), and there's no repo
+setting for postprocess.
+
 **Follow files by inode and generation.** A move or rename inside the job
 folder keeps a file's inode, so hopper knows which output came from which
 input whatever the module named it. The generation number is checked too,

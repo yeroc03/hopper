@@ -330,6 +330,13 @@ shellcheck -x scripts/postprocess/*.sh template/*.sh examples/modules/*/*.sh exa
   (`user.process_link`); each job's "job started" history line names the
   commit (`at 3f9c2a1+dirty`) for any module that's a git clone; git in the
   image. No schema change: the commit is in the history, not a column yet.
+  A mounted clone is compared read-only (`ls-remote`), so `:ro` works.
+  A module's own steps: a named step is looked for in `/postprocess`, the
+  module's `postprocess/`, then the library (`scripts.step_folders`); the
+  job's copy of the module's `postprocess/` is kept past publishing in
+  `data/steps/<job>` (`Lifecycle.keep_steps`) until the job is done. No
+  `HOPPER_POSTPROCESS_REPO`: decided against (library, module and a
+  mounted `/postprocess` cover every kind of step).
   Design: the Claude project doc `claude/hopper/module-git.md`.
 - Next: hints for leftovers (design.md's open questions), and confirming on
   the NAS that the UI's container reads the data folders as PUID.

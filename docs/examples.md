@@ -576,8 +576,11 @@ To use wrtag instead (stricter), mount `hopper-wrtag` at `/process`.
 
 ## 8. Books with ebook-tools, into Calibre
 
-The module's `postprocess/` folder holds `calibre-add`, mounted at
-`/postprocess` and named as a step.
+The module's `postprocess/` folder holds `calibre-add`: named as a step,
+it's found in the module, so there's no `/postprocess` to mount. From git,
+there's no `/process` either: `HOPPER_PROCESS_REPO:
+https://gitea.home.lan/doug/hopper-ebooks.git@v1.0` in place of the
+module's mount.
 
 ```yaml
   books:
@@ -599,7 +602,6 @@ The module's `postprocess/` folder holds `calibre-add`, mounted at
       - /var/run/docker.sock:/var/run/docker.sock
       - /volume2/books:/volume2/books
       - /volume1/docker/hopper/modules/hopper-ebooks:/process:ro
-      - /volume1/docker/hopper/modules/hopper-ebooks/postprocess:/postprocess:ro
       - /volume1/docker/hopper/media/books/data:/data
 ```
 

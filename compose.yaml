@@ -121,8 +121,7 @@ services:
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - /volume2/books:/volume2/books
-      - ./examples/modules/hopper-ebooks:/process:ro
-      - ./examples/modules/hopper-ebooks/postprocess:/postprocess:ro   # calibre-add
+      - ./examples/modules/hopper-ebooks:/process:ro   # calibre-add: the module's own step
       - ${HOPPERS}/media/books/data:/data
 
   # -- the image, built here, never started as a service ------------------------------

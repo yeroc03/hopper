@@ -21,8 +21,10 @@ hopper's ``template/`` gives it the means.
 
 **Postprocess.** ``HOPPER_POSTPROCESS`` lists the steps, in order, each with
 its arguments: built-ins (``delete``, ``cleanup``), your scripts in
-``/postprocess`` and the library's. Without it, every script in
-``/postprocess`` runs, in name order, like run-parts.
+``/postprocess``, the module's own (its ``postprocess/`` folder) and the
+library's, looked for in that order, so yours win. Without it, every script
+in ``/postprocess`` runs, in name order, like run-parts; a module's steps
+run only when they're named.
 
 Dotfiles, editor backups (``*~``) and ``*.disabled``, ``*.md``, ``*.txt`` files
 are never scripts, nor are names starting with ``_`` (helpers). A script runs
@@ -36,7 +38,7 @@ import hashlib
 import shlex
 from dataclasses import dataclass
 from pathlib import Path
-from typing import List, Optional, Sequence, Union
+from typing import List, Optional, Sequence, Tuple, Union
 
 PROCESS = "process"               # the module's process script: process.sh, process.py ...
 POSTPROCESS = "postprocess"
@@ -175,22 +177,39 @@ def find_process(named: Optional[Sequence[str]], process_dir: Path, library_dir:
                       f"the module at {process_dir}, write . as the first word")
 
 
+def step_folders(postprocess_dir: Path, library_dir: Path,
+                 module_dir: Optional[Path] = None) -> List[Tuple[Path, bool]]:
+    """Where a named step is looked for, in order, each with "is it the library's": yours
+    (/postprocess), the module's own postprocess/ folder, then hopper's library."""
+    folders = [(postprocess_dir, False)]
+    if module_dir is not None:
+        folders.append((module_dir / POSTPROCESS, False))
+    folders.append((library_dir / POSTPROCESS, True))
+    return folders
+
+
 def find_postprocess(name: str, postprocess_dir: Path, library_dir: Path,
-                     args: Sequence[str] = ()) -> Script:
-    for folder, library in ((postprocess_dir, False), (library_dir / POSTPROCESS, True)):
+                     args: Sequence[str] = (), module_dir: Optional[Path] = None) -> Script:
+    folders = step_folders(postprocess_dir, library_dir, module_dir)
+    for folder, library in folders:
         found = _matches(folder, name)
         if len(found) > 1:
             raise ScriptError(f"postprocess script {name!r} matches more than one file in "
                               f"{folder}: " + ", ".join(p.name for p in found))
         if found:
             return Script(found[0].name, found[0], tuple(args), library)
-    raise ScriptError(f"no postprocess script named {name!r} in {postprocess_dir} "
-                      f"or in hopper's library ({library_dir / POSTPROCESS})")
+    places = [str(postprocess_dir)]
+    if module_dir is not None:
+        places.append(f"the module's {POSTPROCESS}/")
+    places.append(f"hopper's library ({library_dir / POSTPROCESS})")
+    raise ScriptError(f"no postprocess script named {name!r} in "
+                      + ", ".join(places[:-1]) + f" or {places[-1]}")
 
 
 def postprocess_steps(named: Optional[Sequence[Sequence[str]]], postprocess_dir: Path,
-                      library_dir: Path) -> List[Step]:
-    """The postprocess steps, in the order they run."""
+                      library_dir: Path, module_dir: Optional[Path] = None) -> List[Step]:
+    """The postprocess steps, in the order they run. module_dir: the module whose own
+    postprocess/ folder named steps are also looked for in (the job's copy of it)."""
     if named is None:
         return [Script(p.name, p) for p in entries(postprocess_dir)]
     found: List[Step] = []
@@ -202,7 +221,8 @@ def postprocess_steps(named: Optional[Sequence[Sequence[str]]], postprocess_dir:
             found.append(Builtin(entry[0], tuple(entry[1:])))
             continue
         try:
-            found.append(find_postprocess(entry[0], postprocess_dir, library_dir, entry[1:]))
+            found.append(find_postprocess(entry[0], postprocess_dir, library_dir, entry[1:],
+                                          module_dir))
         except ScriptError as exc:
             found.append(Missing(entry[0], str(exc)))
     return found

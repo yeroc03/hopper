@@ -100,6 +100,18 @@ class CheckTests(unittest.TestCase):
         self.assertTrue(any("no-such-language" in m for m in messages))
         self.assertTrue(any("nosuch" in m for m in messages))
 
+    def test_a_module_s_own_step_and_yours_overriding_it(self):
+        env = Env(self, process=".", postprocess="calibre-add; notify")
+        env.script("process", "x.sh", "true")
+        for name in ("calibre-add.sh", "notify.sh"):
+            (env.module / "postprocess").mkdir(exist_ok=True)
+            (env.module / "postprocess" / name).write_text("#!/bin/bash\ntrue\n")
+        (env.post_dir / "notify.sh").write_text("#!/bin/bash\ntrue\n")
+        found = levels(checks.run(env.config(), use_docker=False))
+        self.assertIn((checks.OK, "calibre-add.sh (the module's)"), found)
+        self.assertTrue(any(lvl == checks.WARN and "instead of the module's own" in m
+                            for lvl, m in found))
+
 
 if __name__ == "__main__":
     unittest.main()
