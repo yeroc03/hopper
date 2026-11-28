@@ -112,6 +112,22 @@ class StageAndPlaceTests(FolderTests):
         self.assertEqual(jobs.preview(copy, lib, "b")[0], jobs.PLACED)
         self.assertTrue(copy.exists())                     # nothing moved
 
+    def test_a_case_index_lists_each_folder_once_and_keeps_up(self):
+        lib = self.root / "lib"
+        self.make("lib/Show/e1.mkv")
+        names = fsops.CaseIndex()
+        self.assertEqual(names.twin(lib / "show"), lib / "Show")
+        self.assertIsNone(names.twin(lib / "Show"))                  # itself isn't a twin
+        self.assertIsNone(names.twin(lib / "Other" / "x"))           # a folder not there yet
+        self.make("job/output/Other/x", "x")
+        self.assertEqual(jobs.place(self.root / "job/output/Other/x", lib, "Other/x",
+                                    names=names), (jobs.PLACED, None))
+        self.assertEqual(names.twin(lib / "OTHER"), lib / "Other")    # added as placed
+        self.make("job/output/other/y", "y")
+        self.assertEqual(jobs.place(self.root / "job/output/other/y", lib, "other/y",
+                                    names=names)[0], jobs.CLASH)
+        self.assertEqual(fsops.case_twin(lib / "show"), lib / "Show")  # without an index
+
     def test_unique_path(self):
         self.make("movies-0001/x")
         self.assertEqual(fsops.unique_path(self.root / "movies-0001").name, "movies-0001-2")

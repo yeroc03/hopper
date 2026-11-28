@@ -35,6 +35,7 @@ script without one runs with bash.
 from __future__ import annotations
 
 import hashlib
+import json
 import shlex
 from dataclasses import dataclass
 from pathlib import Path
@@ -77,6 +78,11 @@ class Script:
     @property
     def is_none(self) -> bool:
         return self.path is None
+
+    @property
+    def args_json(self) -> Optional[str]:
+        """Its arguments as the jobs table keeps them (None for none)."""
+        return json.dumps(list(self.args)) if self.args else None
 
 
 NOTHING = Script(NONE, None, from_library=True)
@@ -145,12 +151,7 @@ def module_script(process_dir: Path) -> Path:
                           + ", ".join(p.name for p in found) + "): a module has one")
     if found:
         return found[0]
-    hint = ""
-    if (process_dir / "dir").is_dir() or (process_dir / "file").is_dir():
-        hint = (": a module now has one process.sh at its top, in place of dir/ or file/ "
-                "(see docs/scripts.md)")
-    elif not process_dir.is_dir():
-        hint = " (nothing is mounted there)"
+    hint = " (nothing is mounted there)" if not process_dir.is_dir() else ""
     raise ScriptError(f"no process script in {process_dir}{hint}")
 
 

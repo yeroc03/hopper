@@ -12,8 +12,8 @@ that can be revisited.
    matters for files whose group is root with group permissions, but it's
    broader than needed. Options: (a) accept it; (b) a DSM boot task that
    makes a `docker` group and `chgrp`s the socket. *Suggested: (b) if you
-   want it tight; (a) is what swatch does today.* A hopper whose module
-   runs no tool containers gets no socket at all.
+   want it tight; (a) works.* A hopper whose module runs no tool containers
+   gets no socket at all, nor does the web UI.
 
 2. **The docker CLI version against DSM's Docker.** The image carries the
    docker CLI 27.5.1, which negotiates the API down to the NAS's Docker.
@@ -77,8 +77,7 @@ that can be revisited.
   Its helpers are found beside `process.sh` (`HOPPER_SCRIPT_DIR`).
 - *A module with two `process` files* (`process.sh` and `process.py`) is an
   error (`hopper check`, and the hopper waits with "no script"): which one
-  runs is never a guess. So is a module still laid out as 0.2's drafts had
-  it (`dir/`, `file/`): the error says to put one `process.sh` at the top.
+  runs is never a guess.
 - *`HOPPER_PROCESS` names a library script while a module is mounted*:
   the library script runs, and `hopper check` warns that the module isn't
   used (write `.` to use it).
@@ -135,6 +134,19 @@ that can be revisited.
 - *A release folder emptied by `delete`* is removed with its last file.
 - *A script named `delete` or `cleanup`* in `/postprocess`: an error; the
   names are the built-ins'.
+- *Sorting the unprocessed folder by hand*: moving a file out (into the
+  library, say) or deleting it is how leftovers get sorted, so it's not an
+  error. Every five minutes the hopper looks for what its finished jobs
+  left there, records each file that's gone as `cleared` (with one history
+  line per job), rewrites `why.txt` and removes the job's folder once it's
+  empty. Only finished real jobs are looked at: a postprocess step deleting
+  a leftover is still `trashed`, and a dry run leaves nothing there.
+- *The unprocessed folder missing* (a share not mounted, a folder renamed):
+  the hopper doesn't look, since every file would seem gone. It records
+  nothing until the folder is back.
+- *A file renamed inside its job's unprocessed folder*: it's not where it
+  was put, so it counts as cleared. (Following it by inode would be possible;
+  a rename by hand there reads as "I've dealt with this".)
 
 **Restarts and requests**
 
@@ -172,9 +184,9 @@ that can be revisited.
 - *An input the module consumed*: a fresh copy of its original if it's still
   there (beside the extra it became, under `_extras/`); else nothing to
   revert, said so.
-- *Duplicates, leftovers, trashed and retried files*: nothing was placed, so
-  nothing to revert; named explicitly, the plan says why.
-- *Extras placed by 0.2* (no identity recorded): left, "move it by hand".
+- *Duplicates, leftovers, trashed, cleared and retried files*: nothing was
+  placed, so nothing to revert; named explicitly, the plan says why.
+- *Extras placed before schema 3* (no identity recorded): left, "move it by hand".
 - *Cut off part way* (a restart, a full disk, a permission): each file is
   recorded as `reverting` before it moves; on restart the manager (or the
   request's replay) finishes it, recognising a move that happened, a fresh
@@ -201,8 +213,22 @@ that can be revisited.
   open question; this was the suggestion). It refuses nothing: it only asks.
 - *Two hoppers with one name in a group*: the second is left out of the UI
   until it's renamed, and the board says why.
-- *A hopper still running an older version*: shown, with a note; its jobs
-  can't be reverted or followed until it restarts with this one.
+- *A hopper still running an older version* (its database is an older
+  schema): shown, with a note; its jobs can't be reverted or followed until
+  it restarts with this one.
+- *A hopper running a newer version than the UI* (the UI's image wasn't
+  updated): drawn in its lane from its settings, and nothing else of it is
+  read, since the UI doesn't know its schema. Its node says "newer than this
+  web UI", and its page and requests answer 409 with the reason.
+- *A request in a newer format than the hopper knows* (requests carry `v`):
+  refused, saying to update the hopper. Unknown actions and fields are
+  refused too, whatever the version.
+- *Its name*: the group's folder's name ("hopper (media)"), since the UI has
+  no Docker socket to ask its container's or compose project's name. Mount
+  the group at its NAS path and pass `--root` (as `compose.yaml` does);
+  mounted at the default `/hoppers`, the title is just "hopper".
+- *The UI started without `PUID`*: it refuses to start rather than serve as
+  root and leave root's request files in the hoppers' data folders.
 - *A file followed across hoppers*: matched by path and inode (the next
   hopper records the inode of the file it took, which is the placed file's).
   Nothing is guessed from names.
@@ -213,8 +239,8 @@ that can be revisited.
   name (`movies-0017`, `dated-0003`), so their folders don't collide.
 - *A hopper called `job` or `dry`, or ending in `-dry`*: refused, because
   `hopper job dry-3` and `movies-dry-0003` would read two ways.
-- *0.1's jobs* keep their names (`job-0017`) after the upgrade, matching
-  the folders they left.
+- *Jobs from the first version* keep their names (`job-0017`) after the
+  upgrade, matching the folders they left.
 - *Two hoppers with one name* on one share would share a workspace: the
   second finds the lock held and says "locked".
 

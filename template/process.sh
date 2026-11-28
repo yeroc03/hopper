@@ -1,5 +1,5 @@
 #!/bin/bash
-# process.sh: a hopper module's one entry. hopper runs it as
+# process.sh: a hopper module's one script. hopper runs it as
 #
 #   process.sh INPUT OUTPUT [arguments]
 #

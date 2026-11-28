@@ -1,15 +1,18 @@
 #!/bin/bash
-# run.sh: hopper in a real container, against a real Docker daemon.
+# run.sh: hopper and its web UI in real containers, against a real Docker daemon.
 #
-#   sudo tests/container/run.sh [--image IMAGE] [--base BASE] [WORK_FOLDER]
+#   sudo tests/container/run.sh [--image IMAGE --web-image IMAGE] [--base BASE] [WORK_FOLDER]
 #
-#   --image IMAGE  test this hopper image, e.g. one built from the Dockerfile
-#                  (`docker build -t hopper:test .`)
-#   --base BASE    the image the tool containers run (it needs tar and gzip;
-#                  default python:3.12-slim). Without --image, a test image
-#                  is built on it instead: BASE plus hopper and this
-#                  machine's docker CLI (for machines that can't build the
-#                  real Dockerfile, like the Claude workspace).
+#   --image IMAGE      test this hopper image, and
+#   --web-image IMAGE  this web UI image, e.g. both built from the Dockerfile
+#                      (`docker build --target hopper -t hopper:test .`, and
+#                      `--target web -t hopper-web:test`)
+#   --base BASE        the image the tool containers run (it needs tar and gzip;
+#                      default python:3.12-slim-trixie). Without --image, test
+#                      images are built on it instead: BASE plus hopper (and,
+#                      for the hopper, this machine's docker CLI), for machines
+#                      that can't build the real Dockerfile, like the Claude
+#                      workspace.
 #
 # hopper runs the way compose.yaml runs it: started as root with PUID and
 # PGID, the share mounted at its own path, a module at /process, the Docker
@@ -21,25 +24,37 @@
 #      `docker run`;
 #   3. a container a script leaves running is removed by its job's label;
 #   4. `docker stop` mid-job, then start: the job runs again from the start,
-#      and the clean stop doesn't count as an attempt.
+#      and the clean stop doesn't count as an attempt;
+#   5. the web UI, from its own image and hardened as compose.yaml runs it
+#      (read-only, every capability dropped but the two it needs to become
+#      PUID): it runs as PUID, reads the hopper, and its request is answered;
+#      it has no docker CLI, refuses to serve as root, and stops at once.
 #
 # WORK_FOLDER should be on btrfs to exercise reflinks. Needs root (or the
 # docker group) and a running dockerd.
 set -euo pipefail
 image=
-base=python:3.12-slim
+web_image=
+base=python:3.12-slim-trixie
 work=
+usage="usage: $0 [--image IMAGE --web-image IMAGE] [--base BASE] [WORK_FOLDER]"
 while (( $# > 0 )); do
     case $1 in
-        --image) image=$2; shift 2 ;;
-        --base)  base=$2; shift 2 ;;
-        -*)      echo "usage: $0 [--image IMAGE] [--base BASE] [WORK_FOLDER]" >&2; exit 2 ;;
-        *)       work=$1; shift ;;
+        --image)     image=$2; shift 2 ;;
+        --web-image) web_image=$2; shift 2 ;;
+        --base)      base=$2; shift 2 ;;
+        -*)          echo "$usage" >&2; exit 2 ;;
+        *)           work=$1; shift ;;
     esac
 done
+if [[ -n $image && -z $web_image || -z $image && -n $web_image ]]; then
+    echo "give both --image and --web-image, or neither" >&2
+    exit 2
+fi
 work=${work:-$(mktemp -d)}
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 name=hopper-container-test
+web=hopper-web-container-test
 uid=1000
 
 say() { printf '\n== %s\n' "$*"; }
@@ -59,19 +74,50 @@ wait_for() {       # wait_for SECONDS COMMAND...
     done
 }
 job_is() { [[ $(job_field "$1" state) == "$2" ]]; }
-cleanup() { docker rm -f "$name" >/dev/null 2>&1 || true; }
+in_web() {         # in_web PYTHON [ARG...]: run python in the web UI's container
+    docker exec "$web" python3 -c "$@"
+}
+web_get() {        # web_get PATH: GET it from the web UI, inside its container
+    in_web "import sys, urllib.request
+print(urllib.request.urlopen('http://127.0.0.1:8380' + sys.argv[1], timeout=5).read().decode())" "$1"
+}
+uid_of() {         # uid_of CONTAINER WORD: the uid of its process with WORD in its command line
+    docker exec "$1" python3 -c '
+import os, sys
+for pid in os.listdir("/proc"):
+    if not pid.isdigit():
+        continue
+    try:
+        cmd = open(f"/proc/{pid}/cmdline", "rb").read().split(b"\0")
+        status = open(f"/proc/{pid}/status").read().splitlines()
+    except OSError:
+        continue
+    if cmd[0].endswith((b"docker-init", b"tini")) or b"-c" in cmd:   # init, or this probe
+        continue
+    if any(sys.argv[1].encode() in c for c in cmd):
+        print(next(line.split()[1] for line in status if line.startswith("Uid:")))
+        break
+' "$2"
+}
+cleanup() { docker rm -f "$name" "$web" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 
 if [[ -z $image ]]; then
     image=hopper:container-test
-    say "building $image on $base"
+    web_image=hopper-web:container-test
+    say "building $image and $web_image on $base"
     context=$(mktemp -d)
     cp -r "$repo/hopper" "$repo/scripts" "$context/"
     cp "$(command -v docker)" "$context/docker"
-    docker build -q -t "$image" --build-arg BASE="$base" -f "$repo/tests/container/Dockerfile" "$context"
+    for target in hopper web; do
+        tag=$image
+        [[ $target == web ]] && tag=$web_image
+        docker build -q -t "$tag" --target "$target" --build-arg BASE="$base" \
+            -f "$repo/tests/container/Dockerfile" "$context"
+    done
     rm -rf "$context"
 else
-    say "testing $image"
+    say "testing $image and $web_image"
 fi
 docker image inspect "$base" > /dev/null 2>&1 || docker pull -q "$base"
 
@@ -118,20 +164,7 @@ say "0. links, and the user it runs as"
     || fail "no /workspace link"
 [[ $(stat -c %u "$work/data") == "$uid" && $(stat -c %u "$work/data/hopper.db") == "$uid" ]] \
     || fail "the data folder isn't the user's"
-owner=$(docker exec "$name" python3 -c '
-import os
-for pid in os.listdir("/proc"):
-    if not pid.isdigit() or pid == "1":            # 1 is docker-init, root
-        continue
-    try:
-        cmd = open(f"/proc/{pid}/cmdline", "rb").read().split(b"\0")
-        status = open(f"/proc/{pid}/status").read().splitlines()
-    except OSError:
-        continue
-    if b"run" in cmd and any(c.endswith(b"hopper") for c in cmd):
-        print(next(line.split()[1] for line in status if line.startswith("Uid:")))
-        break
-')
+owner=$(uid_of "$name" hopper)
 [[ $owner == "$uid" ]] || fail "the manager runs as ${owner:-?}, not $uid"
 id=$(in_hopper status --json | python3 -c "import json, sys; print(json.load(sys.stdin)['id'])")
 
@@ -169,6 +202,33 @@ docker start "$name" > /dev/null
 wait_for 90 job_is test-0003 "done" || fail "test-0003 didn't finish after the restart"
 [[ $(job_field test-0003 attempt) == 1 ]] || fail "the clean stop counted as an attempt"
 [[ -f $work/share/processed/3.txt.tar.gz ]] || fail "test-0003's archive is missing"
+
+say "5. the web UI, from its own image"
+docker run --rm --entrypoint sh "$web_image" -c 'command -v docker || command -v git' > /dev/null 2>&1 \
+    && fail "the web UI's image has docker or git in it"
+refusal=$(docker run --rm -v "$work:/hoppers:ro" "$web_image" 2>&1) && fail "it served as root"
+[[ $refusal == *"won't serve as root"* ]] || fail "without PUID it said: $refusal"
+docker run -d --name "$web" -e PUID="$uid" -e PGID="$uid" \
+    --read-only --tmpfs /tmp --cap-drop ALL --cap-add SETUID --cap-add SETGID \
+    --security-opt no-new-privileges:true \
+    -v "$work:/hoppers" "$web_image" > /dev/null
+wait_for 30 docker exec "$web" hopper-web --health || fail "the web UI never became healthy"
+[[ $(uid_of "$web" hopper) == "$uid" ]] || fail "the web UI doesn't run as $uid"
+board=$(web_get /api/board)
+python3 -c 'import json, sys; b = json.loads(sys.argv[1]); assert list(b["hoppers"]) == ["test"], b["hoppers"]; assert not b["problems"], b["problems"]' "$board" \
+    || fail "the board doesn't show the hopper: $board"
+answer=$(in_web "import json, urllib.request
+req = urllib.request.Request('http://127.0.0.1:8380/api/hoppers/test/requests', method='POST',
+    data=json.dumps({'action': 'pause'}).encode(), headers={'X-Hopper': 'web'})
+print(json.load(urllib.request.urlopen(req, timeout=20))['ok'])")
+[[ $answer == True ]] || fail "the hopper didn't carry out the web UI's request: $answer"
+[[ $(in_hopper status --json | python3 -c "import json, sys; print(json.load(sys.stdin)['paused'])") == True ]] \
+    || fail "the hopper isn't paused"
+in_hopper resume > /dev/null
+started=$SECONDS
+docker stop -t 20 "$web" > /dev/null
+(( SECONDS - started < 10 )) || fail "the web UI took $((SECONDS - started)) seconds to stop"
+[[ $(docker inspect -f '{{.State.ExitCode}}' "$web") == 0 ]] || fail "the web UI didn't stop cleanly"
 
 say "history"
 in_hopper history --limit 30

@@ -1,16 +1,23 @@
 """The group (lanes, trails, problems) and the web UI's server."""
 import ast
+import contextlib
+import io
 import json
+import os
+import re
 import shutil
 import subprocess
 import threading
 import time
 import unittest
+from pathlib import Path
 import urllib.request
 
 from helpers import REPO, Env, temp_root
 
-from hopper import fsops, group
+from hopper import fsops, group, inbox
+from hopper.db import SCHEMA_VERSION
+from hopper.web import cli as web_cli
 from hopper.web import server
 
 
@@ -113,6 +120,30 @@ class GroupTests(unittest.TestCase):
         self.assertEqual(len(lanes), 1)
 
 
+    def test_a_hopper_newer_than_the_ui_is_drawn_and_not_read(self):
+        root, encode, tv = series(self)
+        tv.db.kv.set("schema_version", str(SCHEMA_VERSION + 1))
+        g = group.load(root)
+        self.assertEqual([p["kind"] for p in g.problems], ["new"])
+        self.assertTrue(g.get("tv").newer)
+        self.assertEqual(group.lanes(g)[0]["hoppers"], ["encode", "tv"])    # still drawn
+        b = group.board(g)
+        self.assertTrue(b["hoppers"]["tv"]["newer"])
+        self.assertNotIn("status", b["hoppers"]["tv"])
+        self.assertEqual({e["hopper"] for e in b["recent"]}, {"encode"})
+        with self.assertRaises(group.NewerError):
+            g.get("tv").open()
+        job = view_job(encode, "encode-0001")
+        self.assertEqual(group.trail(g, g.get("encode"), job)["files"]["Show/S01/e1.mkv"]["to"],
+                         [])                                                 # not followed
+
+
+def view_job(env, name):
+    from hopper import view
+    with view.Hopper(env.data) as h:
+        return view.job(h, name)
+
+
 class AppTests(unittest.TestCase):
     def setUp(self):
         self.root, self.encode, self.tv = series(self)
@@ -147,6 +178,65 @@ class AppTests(unittest.TestCase):
         self.assertEqual(self.get("/api/hoppers/tv/jobs?kind=dry")[1]["jobs"], [])
         self.assertEqual(self.get("/api/hoppers/tv/history?limit=2")[0], 200)
 
+    def joined(self, name, **kw):
+        """Another hopper in this group (a stream of its own)."""
+        env = Env(self, name=name, **kw)
+        (self.root / name).mkdir()
+        env.env["HOPPER_DATA_DIR"] = str(self.root / name / "data")
+        env.data = self.root / name / "data"
+        env.start()
+        env.tick()
+        return env
+
+    def test_the_title_is_the_group_s_folder(self):
+        status, s = self.get("/api/summary")
+        self.assertEqual((status, s["title"]), (200, f"hopper ({self.root.name})"))
+        self.assertEqual(s["hoppers"], ["encode", "tv"])
+        self.assertEqual(s["unprocessed"], {"files": 0, "hoppers": 0})
+        self.assertEqual(self.get("/api/board")[1]["title"], s["title"])
+        self.assertEqual(server.App(Path("/hoppers")).title, "hopper")   # the image's default
+        self.assertEqual(server.App(Path("/volume1/docker/hopper/media")).title, "hopper (media)")
+
+    def test_unprocessed_lists_every_waiting_file_with_its_path(self):
+        music = self.joined("music", process="none", postprocess="none")
+        music.drop("Album/01.flac", "1")
+        music.drop("Album/02.flac", "2")
+        job = music.process()
+        status, s = self.get("/api/summary")
+        self.assertEqual(s["unprocessed"], {"files": 2, "hoppers": 1})
+        status, u = self.get("/api/unprocessed")
+        self.assertEqual([h["name"] for h in u["hoppers"]], ["encode", "music", "tv"])
+        mine = next(h for h in u["hoppers"] if h["name"] == "music")
+        self.assertEqual(mine["leftovers"], {"files": 2, "jobs": 1})
+        self.assertEqual([j["name"] for j in mine["jobs"]], [job.name])
+        files = mine["jobs"][0]["files"]
+        self.assertEqual([f["path"] for f in files], ["Album/01.flac", "Album/02.flac"])
+        self.assertEqual(files[0]["location"],
+                         str(music.unprocessed / "music-0001" / "Album/01.flac"))
+        self.assertTrue(Path(files[0]["location"]).is_file())
+        status, only = self.get("/api/unprocessed?hopper=music")
+        self.assertEqual([h["name"] for h in only["hoppers"]], ["music"])
+        self.assertEqual(self.get("/api/unprocessed?hopper=nobody")[0], 404)
+
+    def test_health_reads_no_database(self):
+        status, h = self.get("/api/health")
+        self.assertEqual((status, h["ok"], h["schema"]), (200, True, SCHEMA_VERSION))
+        missing = server.App(self.root / "nope", wait_seconds=0)
+        r = missing.handle("GET", "/api/health", {})
+        self.assertEqual(r.status, 503)
+        self.assertIn("isn't a folder", json.loads(r.body)["error"])
+
+    def test_a_newer_hopper_is_answered_409_with_the_reason(self):
+        self.tv.db.kv.set("schema_version", str(SCHEMA_VERSION + 1))
+        status, body = self.get("/api/hoppers/tv")
+        self.assertEqual(status, 409)
+        self.assertIn("update the web UI", body["error"])
+        status, body = self.post("/api/hoppers/tv/requests", {"action": "pause"})
+        self.assertEqual(status, 409)
+        self.assertFalse(list((self.tv.data / "requests").glob("*.json")))   # nothing asked
+        self.assertEqual(self.get("/api/hoppers/encode")[0], 200)            # the rest reads
+        self.assertEqual(self.get("/api/board")[0], 200)
+
     def test_not_found(self):
         self.assertEqual(self.get("/api/hoppers/nope")[0], 404)
         self.assertEqual(self.get("/api/hoppers/tv/jobs/tv-0099")[0], 404)
@@ -171,7 +261,8 @@ class AppTests(unittest.TestCase):
         self.assertEqual(status, 202)                     # no manager ticking: pending
         rid = answer["id"]
         request = json.loads((folder / f"{rid}.json").read_text())
-        self.assertEqual((request["action"], request["by"]), ("revert", "web"))
+        self.assertEqual((request["action"], request["by"], request["v"]),
+                         ("revert", "web", inbox.VERSION))
         self.assertEqual(self.get(f"/api/hoppers/tv/requests/{rid}")[0], 202)
         self.tv.tick()
         status, answer = self.get(f"/api/hoppers/tv/requests/{rid}")
@@ -188,8 +279,8 @@ class AppTests(unittest.TestCase):
         self.assertEqual(status, 400)
         self.assertIn("unknown action", answer["error"])
         status, _ = self.post("/api/hoppers/tv/requests", {"action": "pause", "by": "someone",
-                                                           "id": "../../x"})
-        self.assertEqual(status, 202)                     # by and id are the server's own
+                                                           "id": "../../x", "v": 99})
+        self.assertEqual(status, 202)                     # by, id and v are the server's own
         ro = server.App(self.root, read_only=True, wait_seconds=0)
         self.assertEqual(ro.handle("POST", "/api/hoppers/tv/requests", {"x-hopper": "web"},
                                    b'{"action": "pause"}').status, 403)
@@ -206,6 +297,12 @@ class AppTests(unittest.TestCase):
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/board", timeout=5) as r:
             self.assertEqual(r.headers["Cache-Control"], "no-store")
             self.assertEqual(sorted(json.loads(r.read())["hoppers"]), ["encode", "tv"])
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=5) as r:
+            self.assertEqual(r.headers["X-Frame-Options"], "DENY")
+            policy = r.headers["Content-Security-Policy"]
+            self.assertIn("script-src 'self';", policy)
+            self.assertIn("frame-ancestors 'none'", policy)
+        self.assertEqual(web_cli.main(["--health", "--port", str(port)]), 0)
         req = urllib.request.Request(f"http://127.0.0.1:{port}/api/hoppers/tv/requests",
                                      data=b'{"action": "pause"}', method="POST",
                                      headers={"X-Hopper": "web", "Content-Type": "application/json"})
@@ -213,17 +310,51 @@ class AppTests(unittest.TestCase):
             self.assertEqual(r.status, 202)
 
 
+class CommandTests(unittest.TestCase):
+    """hopper-web, the web UI image's command."""
+
+    def test_health_says_so_when_nothing_answers(self):
+        import socket
+        with socket.socket() as s:                        # a port nothing listens on
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(web_cli.main(["--health", "--port", str(port)]), 1)
+        self.assertIn("isn't answering", err.getvalue())
+
+    @unittest.skipUnless(os.getuid() == 0, "needs root")
+    def test_it_won_t_serve_as_root_without_puid(self):
+        saved = os.environ.pop("PUID", None)
+        self.addCleanup(lambda: saved is None or os.environ.__setitem__("PUID", saved))
+        self.assertIn("won't serve as root", web_cli.become_user())
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(web_cli.main(["--root", "/nonexistent"]), 2)
+        self.assertIn("PUID", err.getvalue())
+
+
 class BoundaryTests(unittest.TestCase):
     def test_the_web_ui_reads_through_view_and_asks_through_inbox(self):
         """Rule 4: the web UI (and the group it reads) never opens the database for writing,
-        nor touches files, Docker or the manager's parts."""
+        nor touches files, Docker or the manager's parts. Its command only becomes PUID:PGID
+        (hopper.user's wanted and become) before it serves."""
         allowed = {"view", "group", "inbox", "__version__", "DatabaseError", "SCHEMA_VERSION"}
-        for path in (REPO / "hopper" / "group.py", REPO / "hopper" / "web" / "server.py"):
+        for path, extra in ((REPO / "hopper" / "group.py", set()),
+                            (REPO / "hopper" / "web" / "server.py", set()),
+                            (REPO / "hopper" / "web" / "cli.py", {"user", "server"})):
             tree = ast.parse(path.read_text())
             for node in ast.walk(tree):
                 if isinstance(node, ast.ImportFrom) and node.level:
                     names = {a.name for a in node.names}
-                    self.assertLessEqual(names, allowed, f"{path.name}: {node.module} {names}")
+                    self.assertLessEqual(names, allowed | extra,
+                                         f"{path.name}: {node.module} {names}")
+        uses = set(re.findall(r"\buser\.(\w+)", (REPO / "hopper" / "web" / "cli.py").read_text()))
+        self.assertEqual(uses, {"wanted", "become", "UserError"})
+
+    def test_the_hopper_command_has_one_shape(self):
+        from hopper import cli
+        self.assertNotIn("web", cli.build_parser()._subparsers._group_actions[0].choices)
 
     @unittest.skipUnless(shutil.which("node"), "needs node")
     def test_the_page_s_script_parses(self):

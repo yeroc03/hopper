@@ -61,12 +61,9 @@ class EnvTests(unittest.TestCase):
         with self.assertRaisesRegex(ConfigError, "did you mean HOPPER_OUTPUT"):
             load({**BASE, "HOPPER_OUTPT": "x"})
 
-    def test_settings_from_0_1_say_what_they_became(self):
-        with self.assertRaisesRegex(ConfigError, "renamed in 0.2: use HOPPER_INPUT"):
-            load({"HOPPER_NAME": "a", "HOPPER_WATCH_DIR": "/a"})
-        for old in ("HOPPER_CONFIG", "HOPPER_INSTANCE", "HOPPER_SCRIPTS_DIR"):
-            with self.subTest(old=old), self.assertRaisesRegex(ConfigError, "removed in 0.2"):
-                load({**BASE, old: "x"})
+    def test_an_unknown_setting_with_nothing_close_points_to_the_list(self):
+        with self.assertRaisesRegex(ConfigError, "every setting is in docs/parameters.md"):
+            load({**BASE, "HOPPER_QQQQQQQQQQQQQQQQQQ": "x"})
 
     def test_variables_hopper_sets_for_scripts_are_not_typos(self):
         load({**BASE, "HOPPER_JOB": "movies-0001", "HOPPER_JOB_DIR": "/x", "HOPPER_LABEL": "l",
@@ -84,7 +81,7 @@ class EnvTests(unittest.TestCase):
                 ({"HOPPER_INPUT": "/a"}, "HOPPER_NAME is required"),
                 ({**BASE, "HOPPER_STAGING": "teleport"}, "HOPPER_STAGING must be"),
                 ({**BASE, "HOPPER_FIRST_SCAN": "later"}, "HOPPER_FIRST_SCAN"),
-                ({**BASE, "HOPPER_FIRST_SCAN": "null"}, 'called "all" now'),
+                ({**BASE, "HOPPER_FIRST_SCAN": "null"}, 'or "all"'),
                 ({**BASE, "HOPPER_MAX_FILES": "0"}, "at least 1"),
                 ({**BASE, "HOPPER_PROCESS_TIMEOUT_MINUTES": "-1"}, "negative"),
                 ({**BASE, "HOPPER_PROCESS": "../evil"}, "plain file name"),

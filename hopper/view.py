@@ -40,8 +40,12 @@ class Hopper:
     def __init__(self, data_dir: Path):
         self.data_dir = Path(data_dir)
         self.db = Database(self.data_dir / "hopper.db", readonly=True)
-        raw = self.db.kv.get("config")
-        snapshot: Data = json.loads(raw) if raw else {}
+        try:
+            raw = self.db.kv.get("config")
+            snapshot: Data = json.loads(raw) if raw else {}
+        except BaseException:              # not a hopper's database, or a damaged one
+            self.db.close()
+            raise
         self.config: Data = snapshot.get("config") or {}
         self.id: Optional[str] = snapshot.get("id")
 
@@ -121,9 +125,14 @@ def status(h: Hopper, now: Optional[float] = None) -> Data:
         "postprocess": _as_written(cfg.get("postprocess")),
         "active_job": job_summary(active) if active else None,
         "last_job": job_summary(last) if last else None,
-        "leftovers": dict(zip(("files", "jobs"), h.db.job_files.leftovers())),
+        "leftovers": leftovers(h),
         "schema": h.db.version(),
     }
+
+
+def leftovers(h: Hopper) -> Data:
+    """How many files wait in the unprocessed folder for you, and from how many jobs."""
+    return dict(zip(("files", "jobs"), h.db.job_files.leftovers()))
 
 
 def _as_written(setting):
@@ -195,18 +204,26 @@ def job(h: Hopper, name: str) -> Optional[Data]:
 
 
 def unprocessed(h: Hopper, limit: int = 50) -> Data:
-    """Jobs that left files in their unprocessed folder, newest first, with those files."""
+    """Jobs with files waiting in the unprocessed folder, newest first, with those files:
+    the inputs it left, and the files its module made that it couldn't place (extras,
+    kept under _extras/). Each file's location is its full path there."""
     result = []
     for j in h.db.jobs.with_leftovers(limit=limit):
         files = [f for f in h.db.job_files.for_job(j.id) if f.outcome == Outcome.UNPROCESSED]
-        folder = files[0].final_path.split("/", 1)[0] if files and files[0].final_path else None
+        made = [x for x in h.db.extras.for_job(j.id) if x.outcome == Outcome.UNPROCESSED]
+        first = next((r.final_path for r in files + made if r.final_path), None)
+        folder = first.split("/", 1)[0] if first else None
         base = h.config.get("unprocessed_dir")
         result.append({
             **job_summary(j),
             "folder": str(Path(base) / folder) if folder and base else None,
             "files": [{"path": f.path, "reason": f.reason, "final_path": f.final_path,
+                       "location": _location(h, f.outcome, f.final_path, j.kind),
                        "reverted": f.reverted, "reverted_from": f.reverted_from}
                       for f in files],
+            "extras": [{"path": x.path, "reason": x.reason, "final_path": x.final_path,
+                        "location": _location(h, x.outcome, x.final_path, j.kind)}
+                       for x in made],
         })
     return {"jobs": result}
 
@@ -268,12 +285,29 @@ def report(h: Hopper, name: str) -> Optional[Data]:
 
 
 def log(h: Hopper, name: str, tail: int = 200) -> Optional[Data]:
+    """A job's log: its last tail lines (0: all of it)."""
     j = h.find_job(name)
     if j is None:
         return None
     path = h.data_dir / "logs" / f"{j.name}.log"
+    return {"name": j.name, "path": str(path), "lines": tail_lines(path, tail)}
+
+
+def tail_lines(path: Path, n: int, block: int = 1 << 16) -> List[str]:
+    """The last n lines of a text file (every line for n = 0), reading only as much of its
+    end as they take: an encode's log can be large, and the web UI asks every few seconds."""
     try:
-        lines = path.read_text(errors="replace").splitlines()
+        with open(path, "rb") as fh:
+            if n <= 0:
+                data = fh.read()
+            else:
+                end = fh.seek(0, 2)
+                start, data = end, b""
+                while start > 0 and data.count(b"\n") <= n:
+                    start = max(0, start - block)
+                    fh.seek(start)
+                    data = fh.read(end - start)
     except OSError:
-        lines = []
-    return {"name": j.name, "path": str(path), "lines": lines[-tail:] if tail else lines}
+        return []
+    lines = data.decode("utf-8", "replace").splitlines()
+    return lines[-n:] if n > 0 else lines

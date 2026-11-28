@@ -19,10 +19,11 @@ import fnmatch
 import os
 import re
 import shutil
+import stat
 import struct
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import Dict, Iterable, Iterator, List, Optional, Tuple
+from typing import Dict, Iterable, Iterator, List, Optional, Set, Tuple
 
 FICLONE = 0x40049409  # Linux ioctl: make dst a copy-on-write clone of src
 # Linux ioctl: an inode's generation number, _IOR('v', 1, long)
@@ -97,7 +98,6 @@ def walk(root: Path, temp_patterns: Iterable[str] = (),
 
 
 def _is_regular(mode: int) -> bool:
-    import stat
     return stat.S_ISREG(mode)
 
 
@@ -166,7 +166,7 @@ def stage(src: Path, dst: Path, mode: str) -> Tuple[int, bool]:
         dst.unlink(missing_ok=True)
         if mode == "reflink" or exc.errno in (errno.ENOENT, errno.ENOSPC, errno.EACCES):
             raise StagingError(f"can't copy {src} into the job folder: {exc.strerror}"
-                               + (" (set staging = \"reflink-or-copy\" to allow real copies)"
+                               + (" (HOPPER_STAGING=reflink-or-copy allows real copies)"
                                   if mode == "reflink" else "")) from exc
         shutil.copy2(src, dst)
         return dst.stat().st_ino, True
@@ -257,14 +257,46 @@ def case_twin(path: Path) -> Optional[Path]:
 
     Windows clients over SMB can't tell such names apart, so they count as a clash.
     """
-    parent = path.parent
-    if not parent.is_dir():
-        return None
-    folded = path.name.casefold()
-    for other in parent.iterdir():
-        if other.name != path.name and other.name.casefold() == folded:
-            return other
-    return None
+    return CaseIndex().twin(path)
+
+
+class CaseIndex:
+    """The names in folders, case folded, each folder listed once: ``case_twin`` for many
+    files going into one library (a job's worth), without listing a folder of thousands
+    once for every file. ``add`` keeps it up to date as files are placed.
+
+    It's a snapshot: a name another hopper makes in the same folder meanwhile is seen only
+    by a new index. An exact name is never missed, whatever the index says: placing a
+    file is a hard link, which fails when the name is taken.
+    """
+
+    def __init__(self) -> None:
+        self._folders: Dict[Path, Dict[str, Set[str]]] = {}
+
+    def _names(self, folder: Path) -> Dict[str, Set[str]]:
+        found = self._folders.get(folder)
+        if found is None:
+            found = {}
+            try:
+                for name in os.listdir(folder):
+                    found.setdefault(name.casefold(), set()).add(name)
+            except OSError:
+                pass                        # not there (yet): no names
+            self._folders[folder] = found
+        return found
+
+    def twin(self, path: Path) -> Optional[Path]:
+        others = self._names(path.parent).get(path.name.casefold(), set()) - {path.name}
+        return path.with_name(min(others)) if others else None
+
+    def add(self, path: Path, root: Path) -> None:
+        """path (and the folders it made, below root) now exists."""
+        current = path
+        while current != root and current != current.parent:
+            known = self._folders.get(current.parent)
+            if known is not None:
+                known.setdefault(current.name.casefold(), set()).add(current.name)
+            current = current.parent
 
 
 def blocked_by_file(path: Path, root: Path) -> Optional[Path]:

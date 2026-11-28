@@ -7,7 +7,9 @@ Once a second it:
 2. scans the input folder every ``scan_seconds`` (``inventory``), moves the
    current job on (``lifecycle``), or, when files are waiting and the folder
    has been quiet for ``quiet_seconds``, starts the next job;
-3. writes a heartbeat, so ``hopper health`` and the web UI can tell it's alive.
+3. every few minutes, notes the leftovers you've taken out of the
+   unprocessed folder by hand (``Post.cleared``);
+4. writes a heartbeat, so ``hopper health`` and the web UI can tell it's alive.
 
 The rules it keeps:
 
@@ -46,12 +48,13 @@ from .controls import Controls
 from .db import Database
 from .inventory import Inventory
 from .lifecycle import Lifecycle
-from .model import KIND_DRY, FileState, JobState
+from .model import FileState, JobState
 
 log = logging.getLogger("hopper")
 
 TICK_SECONDS = 1.0
 HEARTBEAT_SECONDS = 10.0
+CLEARED_CHECK_SECONDS = 300.0     # how often leftovers sorted by hand are looked for
 LOCK = ".lock"
 
 
@@ -93,6 +96,7 @@ class Manager:
         self.lock_fd: Optional[int] = None
         self.ready = False                  # locked and recovered
         self.next_scan = 0.0
+        self.next_cleared = 0.0
         self.resting_until = 0.0            # after an error
         self.last_heartbeat = 0.0
         self.last_tidy = 0.0
@@ -178,6 +182,10 @@ class Manager:
             else:
                 self.alerts.clear("unavailable")
 
+        if now >= self.next_cleared:              # leftovers you've sorted by hand
+            self.next_cleared = now + CLEARED_CHECK_SECONDS
+            self.lifecycle.post.cleared()
+
         job = self.db.jobs.active()
         if job:
             self.lifecycle.advance(job)
@@ -206,10 +214,10 @@ class Manager:
 
     def next_job(self):
         """Start the next job, if one is due: a queued dry run first, then real work."""
-        for queued in reversed(self.db.jobs.recent(kind=KIND_DRY, limit=50)):
-            if queued.state == JobState.QUEUED:
-                self.lifecycle.advance(queued)
-                return self.db.jobs.get(queued.id)
+        queued = self.db.jobs.queued()
+        if queued is not None:
+            self.lifecycle.advance(queued)
+            return self.db.jobs.get(queued.id)
         if self.db.state.get().paused:
             return None
         if not self.db.files.count(FileState.WAITING):

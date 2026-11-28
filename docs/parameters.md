@@ -15,13 +15,14 @@ by writing one compose service; nearly everything below is set there.
 | other compose keys | restart, stopping, CPU and memory limits | [8](#8-compose-keys) |
 | requests, from the CLI or the web UI | start, pause, stop, retry, revert, reset, dry runs | [9](#9-at-run-time-requests) |
 | the `hopper` command | which data folder to read, output as JSON | [10](#10-the-hopper-command) |
+| the web UI's service | its own image, `PUID`, the group's folder, its options | [11](#11-the-web-ui) |
 
 Secrets (tokens, the FileBot license) go in a `.env` file beside
 `compose.yaml` and reach the service through `${...}`; `.env` is never
 committed. Values from `.env` reach a container only where the compose
 file names them, so a variable used only by compose (a folder on the NAS,
 say) never needs a `HOPPER_` prefix, and must not have one: see the note
-under [section 1](#unknown-and-old-settings).
+under [section 1](#unknown-settings).
 
 [builtins.md](builtins.md) describes what ships with hopper (`move`,
 `delete`, `cleanup`, `gotify` ...), and [examples.md](examples.md) puts it
@@ -137,7 +138,7 @@ Rarely changed: these are the mount points of section 3.
 | `HOPPER_POSTPROCESS_DIR` | `/postprocess` | Your postprocess scripts. |
 | `HOPPER_LIBRARY_DIR` | `/usr/share/hopper/scripts` | hopper's own library, in the image: `process/` and `postprocess/`. Scripts get it too, to use `move` themselves. |
 
-### Unknown and old settings
+### Unknown settings
 
 Any other variable starting with `HOPPER_` stops the container with an
 error and a "did you mean" hint, so a typo can't be silently ignored. (The
@@ -147,29 +148,9 @@ without the prefix are passed to scripts untouched.
 
 So a variable meant only for compose (the NAS folder the hoppers keep
 their data in, say) mustn't start with `HOPPER_` if a service also loads
-`.env` with `env_file:`. `.env.example` calls that one `HOPPERS`.
-
-0.2 renamed and removed some settings. The old names are refused with the
-new one in the message:
-
-| 0.1 | 0.2 |
-|---|---|
-| `HOPPER_WATCH_DIR` | `HOPPER_INPUT` |
-| `HOPPER_PROCESSED_DIR` | `HOPPER_OUTPUT` |
-| `HOPPER_UNPROCESSED_DIR` | `HOPPER_UNPROCESSED` |
-| `HOPPER_SCRATCH_DIR` | `HOPPER_WORKSPACE` (now one hopper's: `.hopper/<name>`) |
-| `HOPPER_CONFIG` (TOML) | gone: one hopper, set from the environment alone |
-| `HOPPER_INSTANCE` | gone: `HOPPER_NAME` |
-| `HOPPER_SCRIPTS_DIR` | gone: `HOPPER_PROCESS_DIR` and `HOPPER_POSTPROCESS_DIR` |
-| `cleanup` (a library script) | the `cleanup` built-in, same arguments |
-| `HOPPER_FIRST_SCAN=null`, `hopper reset null` | `all` |
-| `HOPPER_POSTPROCESS: -` | `none` |
-| `copy`, `flatten`, `by-date`, `prefix`, `suffix`, `null` (library scripts) | `copy`, `move`, `rename` with a template, and `none`: [builtins.md](builtins.md#what-the-old-library-scripts-became) |
-| `archive` (a library script) | the module `hopper-archive` in `examples/modules` |
-| a module's `dir/` or `file/` entry; `HOPPER_PROCESS: filebot ...` | one `process.sh` at the module's top; `HOPPER_PROCESS: . ...` ([scripts.md](scripts.md)) |
-| `each`, for `file/` modules | `each_file` in the template's `_hopper.sh`, called from `process.sh` |
-| a module's `_job.sh` | `_hopper.sh`, from hopper's `template/` |
-| `BY_DATE_FORMAT` | gone: `move "{mtime:%Y/%m}/{name}"` |
+`.env` with `env_file:`. `.env.example` calls that one `HOPPERS`, and the
+images' tag `IMAGE_TAG`. Settings that older versions had and this one
+doesn't are in the [changelog](../CHANGELOG.md).
 
 ---
 
@@ -201,8 +182,8 @@ What `hopper run` does as root, in order:
 Every other `hopper` command run as root (`docker exec hopper-movies hopper
 pause`, the healthcheck) does only step 3 first, so nothing in the data
 folder ends up root's. A service started with compose's `user:` key skips
-all of this and runs as that user directly, the way 0.1 did; then
-`group_add:` is needed again for the socket, and the links aren't made.
+all of this and runs as that user directly; then it needs `group_add:` with
+the socket's group, and the links aren't made.
 `hopper check` says which user it's running as.
 
 ---
@@ -463,5 +444,23 @@ Reading commands: `status`, `jobs [--dry] [--limit N] [--before ID]`,
 A job is named in full (`movies-0017`) or by number (`17`, `dry-3`).
 
 The container's own: `run` (the manager; the default command) and
-`links [--root DIR]` (section 2). The web UI's container runs
-`web [--root DIR] [--port N] [--bind ADDR] [--read-only]` ([web](web.md)).
+`links [--root DIR]` (section 2). The web UI is another image's command
+(section 11).
+
+---
+
+## 11. The web UI
+
+The group's web UI is its own image, `hopper-web`, with the hoppers' tag
+([web](web.md) has the whole service).
+
+| Where | What | |
+|---|---|---|
+| `image:` | `hopper-web:<the hoppers' tag>` | built with them (`docker compose --profile build build`), so the two agree |
+| `environment:` | `PUID`, `PGID` | required: the hoppers' user, so its requests are theirs. It won't serve as root |
+| `volumes:` | the group's folder, at the path it has on the NAS | `${HOPPERS}/media:${HOPPERS}/media`: each hopper's data folder is `<name>/data` inside. The same path in and out means the paths the page shows (and copies) are the NAS's |
+| `ports:` | `"8380:8380"` | another port outside: `"9000:8380"`; the port inside stays 8380 (the healthcheck asks it) |
+| `command:` | `["--root", "${HOPPERS}/media"]` | where the group's folder is mounted; its name names the group, so the page is titled "hopper (media)" (at the default `/hoppers`, just "hopper"). Add `"--read-only"` to look and never change anything; `--port`, `--bind` as in [web](web.md) |
+| `read_only`, `tmpfs`, `cap_drop`, `cap_add`, `security_opt` | as in `compose.yaml` | it writes nothing in its own container, and needs only `SETUID` and `SETGID`, once |
+
+It needs no Docker socket, no share and no module.

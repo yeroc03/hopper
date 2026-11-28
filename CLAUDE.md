@@ -4,7 +4,8 @@ Notes for an AI agent picking up this repository. Read this first, then
 `docs/design.md` for the reasoning, `docs/scripts.md` for the module and
 postprocess contracts, `docs/builtins.md` for what ships (move/copy/rename,
 none, delete, cleanup ...), `docs/parameters.md` for every setting and
-mount, and `docs/edge-cases.md` for what's been decided and what's open.
+mount, `docs/web.md` for the web UI, `docs/edge-cases.md` for what's been
+decided and what's open, and `CHANGELOG.md` for what each version changed.
 
 ## What hopper is
 
@@ -27,16 +28,20 @@ default when unset), `copy`/`move`/`rename` the library's `move.py`,
 file at a time, tool containers, running by hand) is the module's own
 business, through the adapter `_hopper.sh` copied from `template/`.
 
-0.2 made it one folder per container (0.1 ran several pipelines from a
-TOML file); the design session's record is the Claude Doc "hopper: proposed
-changes".
+Two images from one package and one commit (`Dockerfile` targets): `hopper`,
+a hopper (`hopper run`, plus git, the docker CLI and the library), and
+`hopper-web`, a group's web UI (`hopper-web`, nothing else). They share a
+tag in `compose.yaml` (`IMAGE_TAG`); when they differ, requests carry `v`
+(`inbox.VERSION`) and `group` marks a newer hopper's database (`newer`) so
+neither guesses.
 
-Owner: Douglas (GitHub `yeroc03`). Repo `github.com/yeroc03/hopper`. It sits
-*beside* swatch (`github.com/yeroc03/swatch`), which it was designed from
-and will replace share by share; they're separate projects. On the NAS:
-code at `/volume1/docker/hopper/repo`, modules at
-`/volume1/docker/hopper/modules/<module>` (clones), data at
-`/volume1/docker/hopper/<group>/<name>/data`.
+Owner: Douglas (GitHub `yeroc03`). Repo `github.com/yeroc03/hopper`. It was
+designed from swatch (`github.com/yeroc03/swatch`), a separate project now
+retired from the NAS. On the NAS: code at `/volume1/docker/hopper/repo`,
+modules at `/volume1/docker/hopper/modules/<module>` (clones), data at
+`/volume1/docker/hopper/<group>/<name>/data`. The design docs also live in
+the claude.ai project "hopper" (`claude/hopper/*.md`); the repo's `docs/`
+are the current ones.
 
 ## Rules that must not be broken
 
@@ -51,9 +56,10 @@ code at `/volume1/docker/hopper/repo`, modules at
    generation), into the job's unprocessed folder.
 3. Nothing is lost that wasn't asked to be. Every input ends up processed,
    duplicate, unprocessed (raw), consumed (the module deleted it on purpose),
-   trashed (`cleanup` or a postprocess script deleted the leftover) or,
-   only when there's no copy anywhere, lost (always a bug). `delete` alone
-   or `cleanup` alone loses nothing; `delete` with `cleanup` is the one
+   trashed (`cleanup` or a postprocess script deleted the leftover),
+   cleared (you took it out of the unprocessed folder by hand: the hopper
+   notices) or, only when there's no copy anywhere, lost (always a bug).
+   `delete` alone or `cleanup` alone loses nothing; `delete` with `cleanup` is the one
    combination that removes a file for good, asked for and recorded. Extras
    that clash are kept, not dropped. Undecided means kept: filters (`copy
    *.mkv`) name what to place, `cleanup` names what to throw away, and what
@@ -61,7 +67,8 @@ code at `/volume1/docker/hopper/repo`, modules at
 4. One writer. Only the manager changes files, the database or Docker.
    The CLI and the web UI read through `hopper.view` (and `hopper.group`,
    built on it) and write only request files (`hopper.inbox`);
-   `test_web.BoundaryTests` checks the web UI imports nothing else.
+   `test_web.BoundaryTests` checks the web UI imports nothing else (its
+   command, `web/cli.py`, also uses `user.wanted` and `user.become`).
 5. Files are followed by inode **and generation** (`fsops.generation`):
    ext4 reuses inode numbers immediately. Every move stays inside one
    mount, so it's a rename that keeps both (`fsops.same_mount`).
@@ -69,11 +76,13 @@ code at `/volume1/docker/hopper/repo`, modules at
 7. Nothing escapes `Manager.tick`: the hopper's turn is guarded. Under
    Docker's restart policy an escaping exception is a crash loop.
 8. Every step can run twice. Record state before acting; check what's done
-   before doing it (see `Publisher.finish`).
+   before doing it (see `Publisher.finish`). Record many files in one
+   transaction, not a commit each: a commit is an fsync, and
+   `CommitTests` checks a job's commits don't grow with its files.
 9. Never create a share: make a hopper's folders (input included) only
    inside an existing folder (`Manager.make_folders`).
 10. Secrets only from the environment (`.env`, never committed). Never
-    mount the whole `/volume1/docker/hopper` (or swatch's) folder.
+    mount the whole `/volume1/docker/hopper` folder.
 
 ## Code map
 
@@ -81,7 +90,8 @@ code at `/volume1/docker/hopper/repo`, modules at
 hopper/
   config.py     the environment -> Config; unknown HOPPER_ variables are errors
   user.py       started as root: links, data folder, then become PUID:PGID
-  fsops.py      walk, reflink/stage, publish (link+unlink), identity, tidying
+  fsops.py      walk, reflink/stage, publish (link+unlink), identity, tidying;
+                CaseIndex (each library folder listed once per job, for case twins)
   model.py      row dataclasses and state words
   db.py         every SQL statement; one object per table; migrations
   schema.sql    the schema, commented for SQL beginners
@@ -94,23 +104,31 @@ hopper/
   stager.py     fills a job folder (and .control/, the module's copy); restage
   runner.py     a script as a child process: poll, timeout, stop its group
   docker.py     remove labelled containers; own mounts (for check)
-  jobs.py       a job folder: trace by identity, compare_taken, place, raw_source
+  jobs.py       a job folder: trace by identity (same_identity), compare_taken, place,
+                raw_source
   publisher.py  outcomes for a finished job (compare first); dry runs; why.txt
   builtins.py   the delete and cleanup postprocess steps
-  post.py       CHANGES; trashed detection after each postprocess step
+  post.py       CHANGES; trashed detection after each postprocess step; cleared: what's
+                gone from the unprocessed folder by hand (the manager asks every 5 min)
   lifecycle.py  a job from start to finish, step by step; recover; shutdown
   revert.py     a finished job's placing taken back: plan (check), record, move, resume
   controls.py   carries out requests (start and revert wait for a ready manager)
   inbox.py      request files: write, read, validate, answer
   alerts.py     Gotify, once per condition
   manager.py    the loop: requests, the hopper's turn, heartbeat, the lock, its id
-  view.py       read-only, JSON-ready: the web UI's (and CLI's) side
+  view.py       read-only, JSON-ready: the web UI's (and CLI's) side; logs read from
+                their end (tail_lines)
   group.py      a group's hoppers read together (on view only): lanes from the
                 folders, a file's trail between hoppers by path and inode, problems
-                (duplicate names, circles, old schemas), merged history
-  web/          hopper web: server.py (stdlib ThreadingHTTPServer, a JSON API, App
-                testable without sockets) and static/ (index.html, app.css, app.js:
-                no build step; Barlow woff2 + OFL.txt in fonts/)
+                (duplicate names, circles, old and newer schemas: Member.newer,
+                NewerError), merged history, every unprocessed file (unprocessed,
+                unprocessed_count); board reads each database once
+  web/          the hopper-web image: cli.py (the hopper-web command: become PUID,
+                serve, --health), server.py (stdlib ThreadingHTTPServer, a JSON API,
+                App testable without sockets, security headers, SIGTERM; App.title
+                from the root folder's name) and
+                static/ (index.html, app.css, app.js: no build step; Barlow woff2 +
+                OFL.txt in fonts/)
   checks.py     hopper check
   cli.py        the hopper command
 scripts/        the library, in the image at /usr/share/hopper/scripts:
@@ -136,13 +154,14 @@ tools/          hopper.bash (host-side helper); module-repo (a module's own
                 source)
 tests/          unittest; tests/bin has stand-ins for docker, FileBot, wrtag,
                 beets, ffmpeg; tests/fixtures/schema_v1.sql and schema_v2.sql for
-                the upgrade tests; test_revert.py, test_web.py (group, App, HTTP)
+                the upgrade tests; test_revert.py, test_web.py (group, App, HTTP,
+                the hopper-web command); container/ (both images in real Docker)
 ```
 
 ## Working on it
 
 ```
-cd tests && python3 -m unittest              # ~200 tests, about twenty-five seconds
+cd tests && python3 -m unittest              # ~240 tests, about thirty seconds
 TEST_ROOT=/mnt/btr python3 -m unittest # on btrfs: real reflinks
 python3 -m pyflakes hopper tests scripts/process/move.py template/_each.py examples/modules/hopper-beets/_beets_report.py
 shellcheck -x scripts/postprocess/*.sh template/*.sh examples/modules/*/*.sh examples/modules/*/*/*.sh tools/* tests/bin/docker
@@ -173,13 +192,18 @@ shellcheck -x scripts/postprocess/*.sh template/*.sh examples/modules/*/*.sh exa
 - New request actions: `inbox.ACTIONS`, a handler in `controls.py`, a CLI
   command, `docs/interface.md`.
 - `view` results only ever gain keys: the web UI depends on them.
-- The web UI: `hopper web --root DIR` against any group folder. To look at it
+- The web UI: `python3 -m hopper.web --root DIR` (as a user, or root with
+  `PUID`) against any group folder. To look at it
   for real, build a group with real managers (a few `Manager`s on a fake
   clock, their data folders side by side) and screenshot it with Playwright
   and `/usr/bin/google-chrome` (both are in the workspace). `node --check`
   parses `app.js` (a test does it when node is there). The page redraws only
   when its HTML changes, so state that must survive a refresh (picked
   files, the filter, the whole-log toggle) lives in `state`, not the DOM.
+  Set each Env's clock near `time.time()` before its last tick, or every
+  hopper looks down and every "3 h ago" is in the future. The clipboard
+  API needs a secure context, so `copy()` falls back to `execCommand` on
+  plain http.
 - Revert: anything that moves a file records `reverting` first (with
   `final_path` the destination and `reverted_from` the place in the output
   folder) and checks what's done before doing it; see `Reverter._carry_file`.
@@ -226,9 +250,11 @@ shellcheck -x scripts/postprocess/*.sh template/*.sh examples/modules/*/*.sh exa
   `tar -C /tmp/rootfs -c . | docker import - hopper-base:test`, then
   `tests/container/run.sh --base hopper-base:test /mnt/btr/ctest`: hopper in
   a real container, real tool containers through the socket, label cleanup,
-  `docker stop` mid-job. GitHub's CI (`.github/workflows/checks.yml`) runs
-  the same test against the image built from the real `Dockerfile`
-  (`--image hopper:ci`).
+  `docker stop` mid-job, then the web UI's image hardened as compose runs it
+  (as PUID, read-only, capabilities dropped). GitHub's CI
+  (`.github/workflows/checks.yml`) runs the same test against both images
+  built from the real `Dockerfile` (`--image hopper:ci --web-image
+  hopper-web:ci`).
 - Renames, hard links and reflinks fail (EXDEV) between two bind mounts
   even of the same disk, and `st_dev` is identical for both, so
   `same_filesystem` can't tell: `same_mount` reads /proc/self/mountinfo.
@@ -236,6 +262,11 @@ shellcheck -x scripts/postprocess/*.sh template/*.sh examples/modules/*/*.sh exa
   run as root.
 - An upstream `.gitignore` of `.*/` silently kept `.github/` out of a commit
   in the ebook-tools fork: check `git status` lists a new hidden folder.
+- With every capability dropped, compose's `init: true` (tini, as root) can't
+  forward `docker stop`'s signal to a process that has become another user
+  ("Operation not permitted"), and the container is killed after the grace
+  period. The web UI starts no processes, so it runs without an init, as PID
+  1, with its own SIGTERM handler.
 - Step settings are shell command lines (`config.split_commands`):
   `gotify jellyfin` is gotify with an argument, `gotify; jellyfin` is two
   steps. The tests themselves fell for the old space-separated form, so
@@ -279,36 +310,12 @@ shellcheck -x scripts/postprocess/*.sh template/*.sh examples/modules/*/*.sh exa
 
 ## Status
 
-- 0.1.0: the core, the library scripts, the media examples, the CLI, the
-  read/request interface, docs. CI on every push and PR: lint, tests on
-  ext4 and btrfs, the real `Dockerfile` built and run against Docker.
-  Nothing publishes an image: the owner builds it on the NAS.
-- 0.2.0 (branch `single-folder`), then in the same branch: `delete` and
-  `cleanup` as one glob-matching mechanism (`delete` defaults to `*`, no
-  Syncthing refusal), `retry` putting leftovers back, glob filters on
-  `copy`/`flatten`/`by-date` naming what to place, `*` in
-  `HOPPER_POSTPROCESS`, the beets module layering your `_beets.yaml` (the
-  owner's, shipped) between its defaults and hopper's needs. Then: one
-  `move` script (also `copy`, `rename`) with pathlib fields, strftime
-  formats and first-match rules replacing copy/flatten/by-date/prefix/
-  suffix; `none` built in (process and postprocess, `null` a synonym);
-  `HOPPER_FIRST_SCAN` and `reset` take `now`/`all`; path-aware globs
-  (`hopper/globs.py`); `HOPPER_ENABLED` and `HOPPER_LIBRARY_DIR` for
-  scripts; modules tested by hand through `test.sh` (hopper-try removed);
-  `docs/builtins.md`. Then one process contract: a module is one
-  `process.sh` at its top (`dir/`, `file/`, entries and the library's
-  `each` gone); `HOPPER_PROCESS` starts with `.` for it (the default);
-  `template/` with the adapter `_hopper.sh` (`each_file`, `in_job`,
-  `test.sh` by hand); `archive` became the module `hopper-archive`; the
-  job's copy of the module is `.control/module`. Before that:
-  one folder per hopper; settings from the
-  environment alone (`HOPPER_INPUT` ...); starting as root with PUID/PGID
-  (`hopper/user.py`, no entrypoint script); modules at `/process` with
-  `dir/` or `file/` and the library's `each`; `.reasons`; built-in `delete`
-  and `cleanup`; duplicates compared before placing; job names
-  `movies-0017`; labels `hopper.job=<id>/<job>`; schema v2 with an upgrade
-  from v1; the ffmpeg module; `docs/parameters.md` and `docs/examples.md`.
-  The container test passes against a real Docker in the workspace.
+- 0.5.0 (branch `web-refinements`): the web UI titled after its group's
+  folder (mounted at its NAS path), the hopper icon, a sideways funnel with
+  the name in the box, Hoppers and Unprocessed tabs, breadcrumbs,
+  copy-path buttons; hoppers record files
+  taken out of the unprocessed folder by hand as `cleared`. 0.4.0 made the
+  web UI its own image. Every version's changes: `CHANGELOG.md`.
 - To confirm on the NAS: the docker CLI against DSM's Docker
   (`hopper check`), FileBot's exit codes for partial matches, that the
   linuxserver beets image runs as `--user` with `--entrypoint beet` (and
@@ -340,3 +347,8 @@ shellcheck -x scripts/postprocess/*.sh template/*.sh examples/modules/*/*.sh exa
   Design: the Claude project doc `claude/hopper/module-git.md`.
 - Next: hints for leftovers (design.md's open questions), and confirming on
   the NAS that the UI's container reads the data folders as PUID.
+  (Synology ACLs), the Docker socket's group there, and that DSM's Docker
+  takes the web UI's `cap_drop`, `read_only` and `no-new-privileges`.
+- Next: hints for leftovers (design.md's open questions); building and
+  publishing both images from Gitea (the owner wants to pull them from its
+  registry: `REGISTRY`, `PULL_POLICY` in `.env` are ready for it).

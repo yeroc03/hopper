@@ -202,7 +202,7 @@ class Reverter:
             rel = placed.relative_to(self.cfg.output_dir)
             return (f"no longer in the output folder as {rel}: moved, deleted or taken by "
                     "a later hopper since")
-        if not _same(found, ident) or not placed.is_file():
+        if not jobs.same_identity(found, ident) or not placed.is_file():
             rel = placed.relative_to(self.cfg.output_dir)
             return f"{rel} in the output folder is a different file now"
         return None
@@ -282,7 +282,7 @@ class Reverter:
             return Step(FILE, jf.path, REVERT, None, jf.final_path, FRESH)
 
         placed = self.cfg.output_dir / lib
-        ours = _same(jobs.identity(placed), staged) and placed.is_file()
+        ours = jobs.same_identity(jobs.identity(placed), staged) and placed.is_file()
         try:
             if os.path.lexists(dest):
                 # Moved or copied before an interruption. Copied: the job's changed copy
@@ -332,7 +332,7 @@ class Reverter:
 
     def _how_done(self, jf: JobFile, dest: Path) -> str:
         """How an input already in its revert destination got there."""
-        if not _same(jobs.identity(dest), (jf.staged_inode, jf.staged_gen)):
+        if not jobs.same_identity(jobs.identity(dest), (jf.staged_inode, jf.staged_gen)):
             return FRESH
         st = dest.stat()
         return MOVED if (st.st_size, st.st_mtime_ns) == (jf.size, jf.mtime_ns) else CHANGED
@@ -359,10 +359,10 @@ class Reverter:
         lib = x.reverted_from or x.path
         placed = self.cfg.output_dir / lib
         script = job.process_script or "the process script"
-        ours = _same(jobs.identity(placed), (x.inode, x.gen)) and placed.is_file()
+        ours = jobs.same_identity(jobs.identity(placed), (x.inode, x.gen)) and placed.is_file()
         try:
             if os.path.lexists(dest):
-                if not _same(jobs.identity(dest), (x.inode, x.gen)):
+                if not jobs.same_identity(jobs.identity(dest), (x.inode, x.gen)):
                     self.db.extras.unrevert(job.id, x.path, lib)     # someone else's file
                     return Step(EXTRA, x.path, STUCK, lib, why="the unprocessed folder already "
                                 f"has a different {x.final_path}")
@@ -430,13 +430,6 @@ class Reverter:
                             f" into {folder} (by {by})")
 
 
-def _same(a: jobs.Ident, b: jobs.Ident) -> bool:
-    """Same inode, and the same generation where both are known."""
-    if a[0] is None or a[0] != b[0]:
-        return False
-    return a[1] is None or b[1] is None or a[1] == b[1]
-
-
 def _nothing_placed(outcome: Optional[str], reverted: Optional[str]) -> str:
     if reverted:
         return f"reverted already ({reverted})"
@@ -445,6 +438,7 @@ def _nothing_placed(outcome: Optional[str], reverted: Optional[str]) -> str:
                            "already there)",
         Outcome.UNPROCESSED: "unprocessed: already in the unprocessed folder",
         Outcome.TRASHED: "trashed: thrown away by cleanup, nothing to bring back",
+        Outcome.CLEARED: "cleared: taken out of the unprocessed folder by hand",
         Outcome.LOST: "lost: there's no copy of it anywhere",
         Outcome.RETRIED: "retried: sent through again",
     }.get(outcome or "", f"{outcome or 'undecided'}: nothing placed")

@@ -43,9 +43,10 @@ the next one's input, and a compose file of hoppers is a pipeline.
 - [What ships with hopper](docs/builtins.md): `copy`/`move`/`rename`, `none`, `delete`, `cleanup`, `gotify` ...
 - [Writing modules](docs/scripts.md): `process.sh INPUT OUTPUT [arguments]`, the template, postprocess steps, tool containers, testing by hand
 - [Design](docs/design.md): how it works and why
-- [Web UI](docs/web.md): one page per group: its pipelines side by side, every job's changes, revert
+- [Web UI](docs/web.md): one page per group, from its own image: its pipelines side by side, every job's changes, revert
 - [Interface](docs/interface.md): reading and controlling a hopper (the web UI's side)
 - [Edge cases](docs/edge-cases.md): the odd situations, and how they're handled
+- [Changelog](CHANGELOG.md): what changed in each version, and what old settings became
 
 ## The smallest hopper
 
@@ -82,12 +83,28 @@ hopper runs as `process.sh INPUT OUTPUT [arguments]`. Copy `template/`
 (it works as it is) and mount the folder at `/process`; `HOPPER_PROCESS`
 is then `.` and the module's arguments, or nothing at all.
 
+## Two images
+
+hopper is one repository and one Python package, built into two images
+from one commit, with one tag:
+
+| Image | Is | Has |
+|---|---|---|
+| `hopper` | a hopper: one per folder | the `hopper` command, git, the docker CLI (modules run tool containers through the NAS's Docker), the library |
+| `hopper-web` | a group's web UI: one per group | the `hopper-web` command and nothing else: no docker CLI, no git, no shares |
+
+They're separate so the part on the network is the small one, and so that
+updating the UI never restarts a hopper (a restart reruns the job it cut
+off). Built together, they always agree; if one is newer than the other,
+each says so rather than guess ([web](docs/web.md#when-the-ui-and-a-hopper-run-different-versions)).
+
 ## Installing on the NAS (the media group)
 
-The repository's `compose.yaml` runs four hoppers: movies, tv, music,
-books. Each watches `/volume2/<share>/_download` (Syncthing's folder) and
-keeps swatch's folder names, `sorted` and `_unsorted`. Their modules are
-mounted from this repo's `examples/modules`.
+The repository's `compose.yaml` runs four hoppers, movies, tv, music and
+books, and the group's web UI. Each hopper watches
+`/volume2/<share>/_download` (Syncthing's folder) and files into `sorted`,
+leaving what it can't sort in `_unsorted`. Their modules are mounted from
+this repo's `examples/modules`.
 
 1. **Get the code.** On the NAS, as an admin user:
 
@@ -104,12 +121,14 @@ mounted from this repo's `examples/modules`.
 2. **FileBot's license** goes in `.env` as one line of base64:
    `base64 -w0 FileBot_License_P1234567.psm`. Never in a repo.
 
-3. **Build the hopper image:**
+3. **Build the images** (both, `hopper` and `hopper-web`):
 
    ```bash
    sudo docker compose --profile build build
    ```
 
+   To pull them from a registry instead (your Gitea's, say), set
+   `REGISTRY` and `PULL_POLICY` in `.env` (`.env.example` says how).
    The tools the modules use are other projects' images, pulled the first
    time a job needs one: `rednoah/filebot`, `lscr.io/linuxserver/beets`, and
    `ghcr.io/yeroc03/ebook-tools` for books (a fork of ebook-tools with a
@@ -127,7 +146,8 @@ mounted from this repo's `examples/modules`.
    paths. `FAIL` lines must be fixed; `WARN` lines are worth reading.
 
 5. **Watch the first jobs** at `http://<nas>:8380`, the group's web UI
-   (the `ui` service), or with `hopper movies status`. A new hopper counts
+   (the `ui` service, which needs only `PUID` and the group's folder), or
+   with `hopper movies status`. A new hopper counts
    what's already in `_download` as seen, and processes only what arrives
    from now on. To process what's there too: `hopper movies reset all`.
 
@@ -142,15 +162,8 @@ In **Portainer**: Stacks > Add stack > Repository, point it at this repo
 and `compose.yaml`, and enter the variables from `.env.example` under
 Environment variables.
 
-**Coming from hopper 0.1**: the settings were renamed (`HOPPER_WATCH_DIR`
-is `HOPPER_INPUT`, and so on; an old name stops the container and says the
-new one), `/scripts` became a module at `/process`, `cleanup` is built in,
-and `user:`, `group_add:`, `DOCKER_GID` and `nas-setup.sh` are gone. Data
-folders move from `data/<name>` to `<group>/<name>/data`
-(`mv /volume1/docker/hopper/data/movies /volume1/docker/hopper/media/movies/data`);
-the database upgrades itself, and old jobs keep their names (`job-0017`).
-FileBot's cache moves into the hopper's workspace, so the old
-`filebot-movies` and `filebot-tv` folders can go.
+Coming from an older hopper: the [changelog](CHANGELOG.md) says what each
+version changed and what old settings became.
 
 ## Everyday use
 
@@ -191,10 +204,14 @@ reports: `/volume1/docker/hopper/media/movies/data/`.
 1982's): `hopper movies revert 17` (or only the file: `hopper movies revert
 17 'The.Thing.1982.1080p/The.Thing.1982.1080p.mkv'`). It leaves `sorted/`
 and waits raw in `_unsorted/movies-0017/`, why.txt saying where it was. Sort
-it by hand, or fix the module's arguments and `hopper movies retry 17`.
+it by hand (hopper notices within five minutes that it's gone, and records
+it as cleared), or fix the module's arguments and `hopper movies retry 17`.
 
-**The web UI**: `http://<nas>:8380` ([web](docs/web.md)): the group's
-pipelines side by side, every job's changes, revert and retry with a click.
+**The web UI**: `http://<nas>:8380` ([web](docs/web.md)), titled after the
+group ("hopper (media)"): the group's pipelines side by side, every hopper
+in one table, every job's changes, revert and retry with a click, and an
+**Unprocessed** tab listing every file waiting for you across the group, with
+its path to copy.
 
 **When a job fails** (the module exits non-zero), nothing is placed and
 everything goes to `_unsorted/movies-NNNN/` raw; `hopper movies job NNNN`
@@ -215,28 +232,16 @@ module's `test.sh` stands in for hopper's variables
 `sudo ./process.sh /volume1/tmp/t/input /volume1/tmp/t/output`, in the module's folder.
 
 **Upgrading**: `git pull`, `sudo docker compose --profile build build`,
-`sudo docker compose up -d`. The database upgrades itself.
-
-## Moving from swatch
-
-hopper sits beside swatch rather than replacing it in place. Move one share
-at a time, so nothing is processed twice:
-
-1. Take the type out of swatch (remove it from `swatch.toml` and restart
-   swatch), or stop swatch altogether.
-2. Start that share's hopper. It counts what's already in `_download` as
-   seen.
-3. Watch a few jobs; then the next share.
-
-Both use `sorted/` and `_unsorted/`; hopper's leftovers are in folders named
-after their job (`movies-0017`), so they don't mix with swatch's.
+`sudo docker compose up -d`. Each database upgrades itself when its hopper
+restarts. To update only the web UI (a fix to the page, say),
+`sudo docker compose up -d ui`: no hopper restarts, and no job is cut off.
 
 ## Removing hopper
 
 ```bash
 cd /volume1/docker/hopper/repo
 sudo docker compose down                       # stops and removes the containers
-sudo docker image rm hopper:latest
+sudo docker image rm hopper:latest hopper-web:latest
 sudo docker image rm rednoah/filebot lscr.io/linuxserver/beets ghcr.io/yeroc03/ebook-tools   # the tools, if nothing else uses them
 ```
 
@@ -262,11 +267,20 @@ shellcheck -x scripts/postprocess/*.sh template/*.sh examples/modules/*/*.sh exa
 The tests drive the real manager loop with a fake clock, real scripts and
 real files, with stand-ins for `docker`, FileBot, wrtag, beets and ffmpeg in
 `tests/bin`. Set `TEST_ROOT` to a folder on btrfs to run them with real
-reflinks. `sudo tests/container/run.sh --image hopper:latest` runs a built
-image in a real container against your Docker: starting as root with PUID,
-tool containers, label cleanup, a `docker stop` mid-job.
+reflinks.
+
+```bash
+docker build --target hopper -t hopper:test .
+docker build --target web -t hopper-web:test .
+sudo tests/container/run.sh --image hopper:test --web-image hopper-web:test
+```
+
+runs both images in real containers against your Docker: a hopper starting
+as root with PUID, tool containers, label cleanup, a `docker stop` mid-job,
+then the web UI hardened as `compose.yaml` runs it, reading the hopper and
+asking it something.
 
 GitHub runs all of this on every push to `main` and every pull request
-(`.github/workflows/checks.yml`), including building the real `Dockerfile`.
-It publishes nothing.
-hopper needs only Python's standard library (3.11 or later).
+(`.github/workflows/checks.yml`), including building both images from the
+real `Dockerfile`. It publishes nothing. hopper needs only Python's standard
+library (3.11 or later).

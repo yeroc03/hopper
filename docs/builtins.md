@@ -182,20 +182,6 @@ finish with
 "$HOPPER_LIBRARY_DIR/process/move.py" "$input" "$output" "{parent}/{name}"
 ```
 
-### What the old library scripts became
-
-| Before | Now |
-|---|---|
-| `copy` | `copy` (the same) |
-| `flatten` | `move {name}` |
-| `by-date %Y/%m` | `move "{mtime:%Y/%m}/{name}"` |
-| `prefix %Y-%m-%d_` | `rename "{parent}/{date:%Y-%m-%d_}{name}"` |
-| `prefix --file-date "%Y-%m-%d "` | `rename "{parent}/{mtime:%Y-%m-%d} {name}"` |
-| `suffix _%Y%m%d` | `rename "{parent}/{stem}{date:_%Y%m%d}{suffix}"` |
-| `null` | `none` |
-| `archive` | the module `hopper-archive` in `examples/modules` |
-| `each` (for `file/` modules) | the template's `each_file`, called from `process.sh` |
-
 ---
 
 ## none

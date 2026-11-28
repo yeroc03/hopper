@@ -58,7 +58,7 @@ limits=()
 # The job folder is mounted once, so FileBot's move from input to output is
 # a rename and each file keeps its inode: that's how hopper knows which output
 # came from which input. Never mount the two separately. (Run by hand, the
-# folder holding INPUT and OUTPUT side by side is the job folder: see _job.sh.)
+# folder holding INPUT and OUTPUT side by side is the job folder: see _hopper.sh.)
 # The FileBot image switches to PUID:PGID itself, so no --user here.
 code=0
 docker run --rm --label "$label" --name "$container-filebot" "${limits[@]}" \

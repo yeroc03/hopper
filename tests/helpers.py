@@ -133,7 +133,9 @@ class Env:
             try:
                 self.manager.shutdown()
             except Exception:
-                pass
+                pass                  # its folders may be gone already (another cleanup's)
+            finally:
+                self.manager.db.close()
             self.manager = None
         shutil.rmtree(self.root, ignore_errors=True)
 

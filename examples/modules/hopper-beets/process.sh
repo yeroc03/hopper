@@ -105,7 +105,7 @@ cp -- "$here/_beets_report.py" "$beetsdir/plugins/hopperreport.py"
 # The three layers: config.yaml (the defaults, and an include of yours, which
 # beats them), then hopper.yaml (beet -c; beets 2.14 takes only one -c).
 cat > "$beetsdir/config.yaml" <<EOF
-# This entry's defaults; your config wins over them.
+# This module's defaults; your config wins over them.
 per_disc_numbering: yes             # track numbers start again on each disc
 paths:
     default: '${path//\'/\'\'}'

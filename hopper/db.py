@@ -8,6 +8,12 @@ The manager is the only writer. Everyone else (the CLI, the web UI) opens
 the database read-only. It uses SQLite's classic rollback journal rather
 than WAL, so a reader on a read-only mount can always open it.
 
+Each statement outside ``transaction()`` is its own commit, and a commit
+waits for the disk (an fsync, tens of milliseconds on a NAS's disks). So
+code that records many files at once does it in one transaction, keeping to
+the rule that what must be on record before a file moves is committed
+before it moves.
+
 Schema changes: bump SCHEMA_VERSION, add a function to MIGRATIONS that
 upgrades the previous version in place, update schema.sql, and test the
 upgrade. A user's live database must upgrade without being recreated.
@@ -22,8 +28,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable, Dict, Iterator, List, Optional, Tuple
 
-from .model import (Event, Extra, FileRow, FileState, Job, JobFile, JobState, Outcome, PostRun,
-                    StateRow, job_name)
+from .model import (KIND_JOB, Event, Extra, FileRow, FileState, Job, JobFile, JobState, Outcome,
+                    PostRun, StateRow, job_name)
 
 SCHEMA_VERSION = 3
 SCHEMA = (Path(__file__).with_name("schema.sql")).read_text()
@@ -263,9 +269,8 @@ class Files(Table):
                         (size, mtime_ns, self.db.now(), file_id))
 
     def set_state(self, ids: List[int], state: str, job_id: Optional[int] = None) -> None:
-        for fid in ids:
-            self.db.execute("UPDATE files SET state = ?, job_id = ? WHERE id = ?",
-                            (state, job_id, fid))
+        self.db.conn.executemany("UPDATE files SET state = ?, job_id = ? WHERE id = ?",
+                                 [(state, job_id, fid) for fid in ids])
 
     def gone(self, file_id: int) -> None:
         self.db.execute("UPDATE files SET state = ?, last_change = ? WHERE id = ?",
@@ -327,6 +332,12 @@ class Jobs(Table):
                           JobState.ACTIVE)
         return Job.from_row(row) if row else None
 
+    def queued(self) -> Optional[Job]:
+        """The dry run waiting longest for the hopper to be free."""
+        row = self.db.one("SELECT * FROM jobs WHERE state = ? ORDER BY id LIMIT 1",
+                          (JobState.QUEUED,))
+        return Job.from_row(row) if row else None
+
     def recent(self, kind: Optional[str] = None, limit: int = 20,
                before: Optional[int] = None) -> List[Job]:
         where, args = [], []
@@ -340,13 +351,14 @@ class Jobs(Table):
         return [Job.from_row(r) for r in rows]
 
     def with_leftovers(self, limit: int = 50) -> List[Job]:
-        """Finished real jobs that sent files to the unprocessed folder, newest first."""
+        """Real jobs with files still waiting in the unprocessed folder (inputs, or files
+        their module made), newest first."""
         rows = self.db.all(
-            "SELECT DISTINCT j.* FROM jobs j JOIN job_files f ON f.job_id = j.id "
-            "WHERE j.kind = 'job' AND f.outcome = 'unprocessed' ORDER BY j.id DESC LIMIT ?",
-            (limit,))
+            "SELECT * FROM jobs WHERE kind = ? AND id IN (SELECT job_id FROM job_files "
+            "WHERE outcome = ? UNION SELECT job_id FROM job_extras WHERE outcome = ?) "
+            "ORDER BY id DESC LIMIT ?",
+            (KIND_JOB, Outcome.UNPROCESSED, Outcome.UNPROCESSED, limit))
         return [Job.from_row(r) for r in rows]
-
 
     def reverting(self) -> List[Job]:
         """Jobs a revert was carrying out when it was cut off."""
@@ -408,7 +420,7 @@ class JobFiles(Table):
         """The jobs that took this file (by its path in the input folder and its inode)."""
         rows = self.db.all("SELECT * FROM job_files WHERE path = ? AND inode = ? ORDER BY job_id",
                            (path, inode))
-        return self._with_jobs(rows)
+        return _with_jobs(self.db, rows, JobFile)
 
     def placing(self, final_path: str, inode: int) -> List[Tuple[Job, JobFile]]:
         """The jobs that placed this file in the output folder (as final_path, still there
@@ -417,20 +429,29 @@ class JobFiles(Table):
             "SELECT * FROM job_files WHERE staged_inode = ? AND ((final_path = ? AND outcome = ?) "
             "OR reverted_from = ?) ORDER BY job_id",
             (inode, final_path, Outcome.PROCESSED, final_path))
-        return self._with_jobs(rows)
+        return _with_jobs(self.db, rows, JobFile)
 
-    def _with_jobs(self, rows) -> List[Tuple[Job, JobFile]]:
-        found = []
-        for r in rows:
-            job = self.db.jobs.get(r["job_id"])
-            if job is not None and job.kind == "job":
-                found.append((job, JobFile.from_row(r)))
-        return found
+    def waiting(self) -> List[JobFile]:
+        """Inputs of finished real jobs still recorded in the unprocessed folder, oldest
+        job first. (Not a running job's: it's still deciding, and its postprocess steps
+        may yet delete some.)"""
+        rows = self.db.all(
+            "SELECT f.* FROM job_files f JOIN jobs j ON j.id = f.job_id "
+            "WHERE f.outcome = ? AND f.final_path IS NOT NULL AND j.kind = ? "
+            "AND j.state IN (?, ?) ORDER BY f.job_id, f.path",
+            (Outcome.UNPROCESSED, KIND_JOB, *JobState.FINISHED))
+        return [JobFile.from_row(r) for r in rows]
 
     def leftovers(self) -> Tuple[int, int]:
-        """How many files are waiting in the unprocessed folder, and from how many jobs."""
-        row = self.db.one("SELECT COUNT(*) AS files, COUNT(DISTINCT job_id) AS jobs "
-                          "FROM job_files WHERE outcome = ?", (Outcome.UNPROCESSED,))
+        """How many files are waiting in the unprocessed folder (inputs, and files modules
+        made, in _extras/), and from how many jobs. Real jobs only: a dry run's
+        "unprocessed" is what it would have left."""
+        row = self.db.one(
+            "SELECT COUNT(*) AS files, COUNT(DISTINCT w.job_id) AS jobs FROM ("
+            "SELECT job_id FROM job_files WHERE outcome = ? UNION ALL "
+            "SELECT job_id FROM job_extras WHERE outcome = ?) w "
+            "JOIN jobs j ON j.id = w.job_id WHERE j.kind = ?",
+            (Outcome.UNPROCESSED, Outcome.UNPROCESSED, KIND_JOB))
         return row["files"], row["jobs"]
 
     def clear_outcomes(self, job_id: int) -> None:
@@ -469,18 +490,23 @@ class Extras(Table):
                         "WHERE job_id = ? AND path = ?",
                         (Outcome.PROCESSED, final_path, job_id, path))
 
+    def waiting(self) -> List[Extra]:
+        """Files modules made that wait in the unprocessed folder (_extras/), as
+        ``JobFiles.waiting`` has it for inputs."""
+        rows = self.db.all(
+            "SELECT x.* FROM job_extras x JOIN jobs j ON j.id = x.job_id "
+            "WHERE x.outcome = ? AND x.final_path IS NOT NULL AND j.kind = ? "
+            "AND j.state IN (?, ?) ORDER BY x.job_id, x.path",
+            (Outcome.UNPROCESSED, KIND_JOB, *JobState.FINISHED))
+        return [Extra.from_row(r) for r in rows]
+
     def placing(self, final_path: str, inode: int) -> List[Tuple[Job, Extra]]:
         """The jobs whose script made this file and placed it as final_path."""
         rows = self.db.all(
             "SELECT * FROM job_extras WHERE inode = ? AND ((final_path = ? AND outcome = ?) "
             "OR reverted_from = ?) ORDER BY job_id",
             (inode, final_path, Outcome.PROCESSED, final_path))
-        found = []
-        for r in rows:
-            job = self.db.jobs.get(r["job_id"])
-            if job is not None and job.kind == "job":
-                found.append((job, Extra.from_row(r)))
-        return found
+        return _with_jobs(self.db, rows, Extra)
 
     def for_job(self, job_id: int) -> List[Extra]:
         rows = self.db.all("SELECT * FROM job_extras WHERE job_id = ? ORDER BY path", (job_id,))
@@ -500,6 +526,16 @@ class PostRuns(Table):
     def for_job(self, job_id: int) -> List[PostRun]:
         rows = self.db.all("SELECT * FROM post_runs WHERE job_id = ? ORDER BY id", (job_id,))
         return [PostRun.from_row(r) for r in rows]
+
+
+def _with_jobs(db: Database, rows, cls) -> list:
+    """Each row (of job_files or job_extras) with its job: real jobs only, not dry runs."""
+    found = []
+    for r in rows:
+        job = db.jobs.get(r["job_id"])
+        if job is not None and job.kind == KIND_JOB:
+            found.append((job, cls.from_row(r)))
+    return found
 
 
 class History(Table):

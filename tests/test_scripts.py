@@ -49,8 +49,8 @@ class ScriptTests(unittest.TestCase):
     def test_no_module(self):
         with self.assertRaisesRegex(scripts.ScriptError, "no process script"):
             self.find()
-        self.make(self.module, "dir/filebot.sh")           # the 0.2 drafts' layout
-        with self.assertRaisesRegex(scripts.ScriptError, "one process.sh at its top"):
+        self.make(self.module, "lib/filebot.sh")           # only a helper, in a folder
+        with self.assertRaisesRegex(scripts.ScriptError, "no process script"):
             self.find()
 
     def test_the_library_by_name_with_or_without_extension(self):

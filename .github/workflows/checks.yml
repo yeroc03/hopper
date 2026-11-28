@@ -1,9 +1,10 @@
 # Checks every push to main and every pull request. Publishes nothing: the
-# image is built on the NAS (see the README).
+# images are built on the NAS (see the README).
 #
 #   tests   lint, then the test suite on ext4 and again on btrfs (reflinks)
-#   image   builds the real Dockerfile, then runs hopper in it against
-#           Docker: tool containers, label cleanup, `docker stop` mid-job
+#   images  builds both of the real Dockerfile's images, hopper and hopper-web,
+#           then runs them against Docker: tool containers, label cleanup,
+#           `docker stop` mid-job, the web UI hardened as compose runs it
 name: checks
 
 on:
@@ -48,13 +49,16 @@ jobs:
           sudo chown "$(id -u):$(id -g)" /mnt/btr
           cd tests && TEST_ROOT=/mnt/btr python -m unittest
 
-  image:
+  images:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Build the image
-        run: docker build --pull -t hopper:ci .
+      - name: Build the images
+        run: |
+          docker build --pull --target hopper -t hopper:ci .
+          docker build --target web -t hopper-web:ci .
+          docker image ls --format '{{.Repository}}:{{.Tag}} {{.Size}}' | grep ':ci '
 
       - name: Look inside
         run: |
@@ -62,6 +66,12 @@ jobs:
           docker run --rm --entrypoint docker hopper:ci --version
           docker run --rm --entrypoint ls hopper:ci -l \
               /usr/share/hopper/scripts/process /usr/share/hopper/scripts/postprocess
+          docker run --rm hopper-web:ci --version
+          # The web UI's image has no docker CLI, git or library
+          docker run --rm --entrypoint sh hopper-web:ci -c \
+              '! command -v docker && ! command -v git && ! test -e /usr/share/hopper'
 
-      - name: Run hopper in a container
-        run: sudo tests/container/run.sh --image hopper:ci --base python:3.12-slim "$RUNNER_TEMP/ctest"
+      - name: Run hopper and the web UI in containers
+        run: |
+          sudo tests/container/run.sh --image hopper:ci --web-image hopper-web:ci \
+              --base python:3.12-slim-trixie "$RUNNER_TEMP/ctest"

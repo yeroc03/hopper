@@ -41,8 +41,8 @@ delete and cleanup).
 A file whose new path is taken (by an earlier file of the job, or something
 already in the output) stays, as does one whose template gives no path.
 
-hopper dir/ entry: $1 = the input folder, $2 = the output folder, then the
-rules. Run by hand, it moves between any two folders. --check RULES only
+hopper process script: $1 = the input folder, $2 = the output folder, then
+the rules. Run by hand, it moves between any two folders. --check RULES only
 checks the rules (hopper check runs it): exit 0 if they're fine.
 """
 import fnmatch
