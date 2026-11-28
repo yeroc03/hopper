@@ -55,6 +55,7 @@ from .stager import Stager, gather
 log = logging.getLogger("hopper")
 
 SHUTDOWN = "interrupted by shutdown"
+STEPS = "steps"                  # data/steps/<job>: its module's own steps, kept for postprocess
 
 
 class Lifecycle:
