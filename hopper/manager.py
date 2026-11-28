@@ -7,7 +7,9 @@ Once a second it:
 2. scans the input folder every ``scan_seconds`` (``inventory``), moves the
    current job on (``lifecycle``), or, when files are waiting and the folder
    has been quiet for ``quiet_seconds``, starts the next job;
-3. writes a heartbeat, so ``hopper health`` and the web UI can tell it's alive.
+3. every few minutes, notes the leftovers you've taken out of the
+   unprocessed folder by hand (``Post.cleared``);
+4. writes a heartbeat, so ``hopper health`` and the web UI can tell it's alive.
 
 The rules it keeps:
 
@@ -52,6 +54,7 @@ log = logging.getLogger("hopper")
 
 TICK_SECONDS = 1.0
 HEARTBEAT_SECONDS = 10.0
+CLEARED_CHECK_SECONDS = 300.0     # how often leftovers sorted by hand are looked for
 LOCK = ".lock"
 
 
@@ -93,6 +96,7 @@ class Manager:
         self.lock_fd: Optional[int] = None
         self.ready = False                  # locked and recovered
         self.next_scan = 0.0
+        self.next_cleared = 0.0
         self.resting_until = 0.0            # after an error
         self.last_heartbeat = 0.0
         self.last_tidy = 0.0
@@ -177,6 +181,10 @@ class Manager:
                     return
             else:
                 self.alerts.clear("unavailable")
+
+        if now >= self.next_cleared:              # leftovers you've sorted by hand
+            self.next_cleared = now + CLEARED_CHECK_SECONDS
+            self.lifecycle.post.cleared()
 
         job = self.db.jobs.active()
         if job:

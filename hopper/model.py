@@ -39,6 +39,7 @@ class Outcome:
     DUPLICATE = "duplicate"        # identical to a file already there: nothing placed
     UNPROCESSED = "unprocessed"    # raw, in the unprocessed folder: <unprocessed>/movies-0017
     TRASHED = "trashed"            # deleted from there by the built-in cleanup (or a script)
+    CLEARED = "cleared"            # taken out of there by hand (moved or deleted): hopper noticed
     CONSUMED = "consumed"          # the process script made something new from it, then deleted it
     LOST = "lost"                  # had to be restored, but the original had left the input folder
     RETRIED = "retried"            # sent back to the queue by `hopper retry`; its leftover removed

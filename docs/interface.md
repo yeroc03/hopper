@@ -20,7 +20,7 @@ can do, the other can.
 ```
 data/
   hopper.db                    SQLite, rollback journal (no WAL), so it opens read-only
-  heartbeat                    {"at": 1795429563.0, "pid": 7, "version": "0.4.0", "name": "movies", "id": "3f9c0a1e"}
+  heartbeat                    {"at": 1795429563.0, "pid": 7, "version": "0.5.0", "name": "movies", "id": "3f9c0a1e"}
   logs/movies-0017.log         everything the job's module and steps printed
   changes/movies-0017.tsv      the job's CHANGES file
   dry-runs/movies-dry-0003.tsv a dry run's report
@@ -39,8 +39,9 @@ ui:
   environment:
     PUID: ${PUID}
     PGID: ${PGID}
+  command: ["--root", "${HOPPERS}/media"]   # the folder's name names the group: "hopper (media)"
   volumes:
-    - ${HOPPERS}/media:/hoppers             # /hoppers/movies/data/hopper.db ...
+    - ${HOPPERS}/media:${HOPPERS}/media     # .../media/movies/data/hopper.db ...
 ```
 
 It needs write access only to each `requests/` folder. (A stricter setup
@@ -58,6 +59,9 @@ group.lanes(g)              # [{id, name, hoppers, nodes: [{id, type, depth, ...
 group.trail(g, g.get("tv"), view_job_result)   # each file's one step up ("from") and down ("to")
 group.follow(g, "tv", "tv-0004", "Show/e1.mkv") # its whole way through the group, step by step
 group.activity(g, limit=60) # every hopper's history, merged
+group.unprocessed(g, hopper=None)  # {hoppers: [{name, folder, jobs, leftovers} | {name, error}]}
+group.unprocessed_count(g)  # {files, hoppers}: every file waiting in an unprocessed folder
+g.name                      # the group's folder's name ("media")
 ```
 
 ```python
@@ -82,10 +86,11 @@ Open with `view.Hopper(data_dir)` (a context manager). Then:
 
 | Function | Returns |
 |---|---|
-| `status(h)` | `{name, id, version, started_at, heartbeat: {up, at, age_seconds, pid, version}, status, detail, paused, waiting, reset, folders: {input, output, unprocessed, workspace, process, postprocess, data}, process, postprocess, active_job, last_job, leftovers: {files, jobs}, schema}` |
+| `status(h)` | `{name, id, version, started_at, heartbeat: {up, at, age_seconds, pid, version}, status, detail, paused, waiting, reset, folders: {input, output, unprocessed, workspace, process, postprocess, data}, process, postprocess, active_job, last_job, leftovers: {files, jobs}, schema}`. `leftovers` counts what real jobs left in the unprocessed folder and is still there: inputs and files the module made |
 | `jobs(h, kind="job"\|"dry"\|None, limit=20, before=None)` | `{jobs: [summary...], next}`; newest first, pass `next` as `before` for the next page |
 | `job(h, "movies-0017")` | the summary plus `files: [{path, size, outcome, final_path, location, reason, removed, reverted, reverted_from, inode, staged_inode}]`, `extras: [{path, outcome, final_path, reason, location, reverted, reverted_from, inode}]`, `post_runs: [{script, position, started_at, finished_at, exit_code, reason}]`, `log`; None if there's no such job |
-| `unprocessed(h, limit=50)` | `{jobs: [summary + {folder, files: [{path, reason, final_path, reverted, reverted_from}]}]}`: what's waiting for you in the unprocessed folder |
+| `unprocessed(h, limit=50)` | `{jobs: [summary + {folder, files: [{path, reason, final_path, location, reverted, reverted_from}], extras: [the same]}]}`: what's waiting for you in the unprocessed folder (the web UI's Unprocessed tab), newest job first; `location` is each file's absolute path |
+| `leftovers(h)` | `{files, jobs}`, as in `status` |
 | `taken_by(h, path, inode)` | `[{job, kind, path, outcome, final_path, reverted, location}]`: this hopper's jobs that took that file from its input folder (following a file downstream) |
 | `placed_as(h, final_path, inode)` | `[{job, kind, path, outcome, final_path, reverted}]`: this hopper's jobs that placed that file in its output folder, an input (`kind` file) or one its script made (extra) (following a file upstream) |
 | `waiting(h)` | `{files: [{path, size, first_seen, last_change}]}` |
@@ -125,9 +130,11 @@ quiet folder), `running`, `paused`, `no script` (no process script to run),
 `locked`, `unavailable`, `error`. Job states: `queued` (dry runs),
 `staging`, `running`, `publishing`, `reporting` (dry runs), `post`, `done`,
 `failed`. File outcomes: `processed`, `duplicate`, `unprocessed`,
-`trashed`, `consumed`, `lost`, `retried`, and `reverting` (only while a
-revert is moving it); extras: `processed`, `duplicate`, `unprocessed` (kept
-in the job's folder under `_extras/`), `trashed`, `reverting`.
+`trashed`, `cleared` (taken out of the unprocessed folder by hand: moved
+or deleted; the hopper notices within five minutes), `consumed`, `lost`,
+`retried`, and `reverting` (only while a revert is moving it); extras:
+`processed`, `duplicate`, `unprocessed` (kept in the job's folder under
+`_extras/`), `trashed`, `cleared`, `reverting`.
 
 ## Writing: `hopper.inbox`
 

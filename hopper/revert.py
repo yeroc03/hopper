@@ -438,6 +438,7 @@ def _nothing_placed(outcome: Optional[str], reverted: Optional[str]) -> str:
                            "already there)",
         Outcome.UNPROCESSED: "unprocessed: already in the unprocessed folder",
         Outcome.TRASHED: "trashed: thrown away by cleanup, nothing to bring back",
+        Outcome.CLEARED: "cleared: taken out of the unprocessed folder by hand",
         Outcome.LOST: "lost: there's no copy of it anywhere",
         Outcome.RETRIED: "retried: sent through again",
     }.get(outcome or "", f"{outcome or 'undecided'}: nothing placed")

@@ -3,6 +3,47 @@
 What changed in each version, and what to do when upgrading. The docs
 describe the current version only; this is where the older names live.
 
+## 0.5.0
+
+**The web UI, refined.**
+
+- Titled **hopper (media)**: the group's name is its folder's name. Mount the
+  group at the path it has on the NAS and pass it as `--root` (as
+  `compose.yaml` now does); at the default `/hoppers` the title is just
+  "hopper". The top right shows only the version (hover: the folder), and
+  the browser's tab says what you're looking at first.
+- The icon is the hopper bin, in the bar and as the favicon.
+- On the board, a hopper is a funnel on its side, the wire from its input
+  going into its mouth, then a box with its name, status, the running job
+  (and for how long), the last job (and when) and a badge of how many files
+  are unprocessed, which opens the Unprocessed tab for that hopper.
+- Two new tabs. **Hoppers**: every hopper in one table. **Unprocessed**: every
+  file waiting in an unprocessed folder across the group, by hopper and job,
+  with why it was left and **Copy path** buttons; its count is on the tab.
+- Breadcrumbs on a hopper's and a job's page, and one line per event in
+  Activity.
+- `GET /api/summary` (the bar along the top) and `GET /api/unprocessed[?hopper=]`;
+  the board's answer gains `title`.
+
+**Sorting by hand is noticed.** Every five minutes a hopper looks for what
+its finished jobs left in the unprocessed folder, and records each file
+that's gone (moved into the library by hand, or deleted) as **cleared**
+(`extra-cleared` for a file the module made), rewriting `why.txt` and
+removing the job's folder once it's empty. So the Unprocessed tab and every
+count stay true. It doesn't look while the unprocessed folder is missing.
+Revert and retry skip cleared files.
+
+- `view.status`'s `leftovers` now counts files the module made as well as
+  inputs, and real jobs only (a dry run's "would be unprocessed" was
+  counted). `view.unprocessed` gives each file's `location` and each job's
+  `extras`; `view.leftovers(h)`.
+- `group.unprocessed`, `group.unprocessed_count`.
+
+**Upgrading from 0.4:** `git pull`, `docker compose --profile build build`,
+`docker compose up -d`. No schema change and no request change, so either
+side works with the other. To get the group's name in the title, change the
+`ui` service's volume and command as in `compose.yaml`.
+
 ## 0.4.0
 
 **Two images.** The web UI is an image of its own, `hopper-web`, built from

@@ -6,7 +6,7 @@
 const main = document.getElementById("main");
 const dialog = document.getElementById("dialog");
 const state = {
-  route: null, last: "", timer: null, readOnly: true,
+  route: null, last: "", timer: null, readOnly: true, title: "hopper", hoppers: [],
   picked: new Set(), filter: null, wholeLog: false, edges: {}, data: null,
 };
 
@@ -33,6 +33,45 @@ function when(iso) {
   return `<time datetime="${esc(iso)}" title="${esc(t.toLocaleString())}">${text}</time>`;
 }
 
+// How long since iso, for something still going: "12 min", "2 h 5 min".
+function since(iso) {
+  const t = new Date(iso).getTime();
+  if (!iso || isNaN(t)) return "";
+  const m = Math.floor(Math.max(0, Date.now() - t) / 60000);
+  if (m < 1) return "under a minute";
+  if (m < 60) return `${m} min`;
+  const h = Math.floor(m / 60);
+  if (h < 48) return m % 60 ? `${h} h ${m % 60} min` : `${h} h`;
+  return `${Math.floor(h / 24)} days`;
+}
+
+// The page's title in the browser's tab: what it shows, then the group.
+function titled(what) {
+  document.title = what ? `${what} · ${state.title}` : state.title;
+}
+
+// Copy text where the clipboard API isn't offered (a plain http:// page on the LAN).
+async function copy(text) {
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+    } else {
+      const area = document.createElement("textarea");
+      area.value = text;
+      area.setAttribute("readonly", "");
+      area.style.cssText = "position:fixed;top:0;left:0;opacity:0";
+      document.body.append(area);
+      area.select();
+      const ok = document.execCommand("copy");
+      area.remove();
+      if (!ok) throw new Error("the browser refused");
+    }
+    toast(`Copied ${text}`);
+  } catch (e) {
+    toast(`Couldn't copy (${e.message}): ${text}`, false);
+  }
+}
+
 function size(n) {
   if (n == null) return "";
   const units = ["B", "KB", "MB", "GB", "TB"];
@@ -42,7 +81,8 @@ function size(n) {
 }
 
 function counts(c) {
-  const order = ["processed", "duplicate", "unprocessed", "consumed", "trashed", "lost", "retried"];
+  const order = ["processed", "duplicate", "unprocessed", "cleared", "consumed", "trashed", "lost",
+    "retried"];
   const keys = Object.keys(c || {}).sort((a, b) => {
     const ia = order.indexOf(a), ib = order.indexOf(b);
     return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || a.localeCompare(b);
@@ -109,6 +149,8 @@ function parse() {
   const p = (path || "/").split("/").filter(Boolean).map(decodeURIComponent);
   if (!p.length) return { page: "board" };
   if (p[0] === "activity") return { page: "activity", hopper: q.get("hopper") || "" };
+  if (p[0] === "hoppers") return { page: "hoppers" };
+  if (p[0] === "unprocessed") return { page: "unprocessed", hopper: q.get("hopper") || "" };
   if (p[0] === "h" && p[1] && p[2] === "j" && p[3]) return { page: "job", hopper: p[1], job: p[3] };
   if (p[0] === "h" && p[1]) return { page: "hopper", hopper: p[1] };
   return { page: "missing" };
@@ -116,13 +158,19 @@ function parse() {
 
 const pages = {
   board: { load: () => get("/api/board"), view: boardView, every: 4000, after: drawWires },
+  hoppers: { load: () => get("/api/board"), view: hoppersView, every: 5000 },
+  unprocessed: {
+    load: (r) => get(`/api/unprocessed${r.hopper ? "?hopper=" + enc(r.hopper) : ""}`),
+    view: unprocessedView, every: 15000,
+  },
   activity: {
     load: (r) => get(`/api/activity?limit=150${r.hopper ? "&hopper=" + enc(r.hopper) : ""}`),
     view: activityView, every: 6000,
   },
   hopper: { load: (r) => get(`/api/hoppers/${enc(r.hopper)}`), view: hopperView, every: 4000 },
   job: { load: loadJob, view: jobView, every: 2500 },
-  missing: { load: async () => null, view: () => `<h1>Nothing here</h1><p><a href="#/">The board</a></p>` },
+  missing: { load: async () => null, view: () => { titled("Nothing here");
+    return `<h1>Nothing here</h1><p><a href="#/">The board</a></p>`; } },
 };
 
 async function loadJob(r) {
@@ -138,13 +186,17 @@ async function refresh(soon = false) {
   const route = state.route;
   const page = pages[route.page];
   let html;
+  const summary = get("/api/summary").catch(() => null);
   try {
     const data = await page.load(route);
+    header(await summary);
     if (route !== state.route) return;                     // moved on meanwhile
     state.data = data;
     html = page.view(data, route);
   } catch (e) {
+    header(await summary);
     if (route !== state.route) return;
+    titled("Can't read that");
     html = `<div class="head"><h1>Can't read that</h1></div><p>${esc(e.message)}</p>` +
       `<p><a href="#/">The board</a></p>`;
   }
@@ -155,6 +207,34 @@ async function refresh(soon = false) {
   if (page.after) page.after();
   const every = typeof page.every === "function" ? page.every(state.data) : page.every;
   if (every) state.timer = setTimeout(() => refresh(), document.hidden ? every * 4 : every);
+}
+
+// The bar along the top, on every page: the group's title, the count on the Unprocessed tab,
+// the version (and where the group's folder is, on hover).
+function header(s) {
+  if (!s) return;
+  state.title = s.title || "hopper";
+  state.readOnly = s.read_only;
+  state.hoppers = s.hoppers || [];
+  document.getElementById("title").textContent = state.title;
+  const where = document.getElementById("where");
+  where.textContent = `hopper ${s.version}` + (s.read_only ? ", read-only" : "");
+  where.title = s.root;
+  const n = s.unprocessed?.files || 0;
+  const count = document.getElementById("unprocessed-count");
+  count.textContent = n;
+  count.hidden = !n;
+  count.title = n ? `${plural(n, "file")} waiting for you` : "";
+}
+
+// Which tab a page belongs to: a hopper's page and its jobs are under Hoppers.
+const TAB = { board: "board", hoppers: "hoppers", hopper: "hoppers", job: "hoppers",
+  activity: "activity", unprocessed: "unprocessed" };
+
+function crumbs(...parts) {
+  const trail = [`<a href="#/hoppers">Hoppers</a>`, ...parts.slice(0, -1).map(([text, href]) =>
+    `<a href="${href}">${esc(text)}</a>`), esc(parts[parts.length - 1][0])];
+  return `<nav class="crumbs" aria-label="Where you are">${trail.join(` <span aria-hidden="true">›</span> `)}</nav>`;
 }
 
 function go() {
@@ -169,7 +249,7 @@ function go() {
     window.scrollTo(0, 0);
   }
   for (const a of document.querySelectorAll("[data-nav]"))
-    a.toggleAttribute("aria-current", a.dataset.nav === state.route.page);
+    a.toggleAttribute("aria-current", a.dataset.nav === TAB[state.route.page]);
   refresh();
 }
 
@@ -186,12 +266,7 @@ function statusOf(h) {
   return [h.status.replace(" ", "-"), h.status];
 }
 
-function boardView(b) {
-  state.readOnly = b.read_only;
-  document.getElementById("group").textContent = b.group;
-  document.getElementById("where").textContent = `${b.root}, hopper ${b.version}` +
-    (b.read_only ? ", read-only" : "");
-  document.title = `${b.group}: hopper`;
+function summaryOf(b) {
   const names = Object.keys(b.hoppers);
   const up = names.filter((n) => b.hoppers[n].heartbeat?.up).length;
   const busy = names.filter((n) => b.hoppers[n].active_job).length;
@@ -200,12 +275,17 @@ function boardView(b) {
     up === names.length ? `${plural(names.length, "hopper")}, all running` :
       `${up} of ${plural(names.length, "hopper")} running`,
     busy ? `${busy} busy` : "",
-    left ? `${plural(left, "file")} left for you` : "",
+    left ? `${left} unprocessed` : "",
   ].filter(Boolean).join(", ");
+}
+
+function boardView(b) {
+  titled("");
+  const summary = summaryOf(b);
   state.edges = {};
   const lanes = b.lanes.map((lane) => laneView(lane, b.hoppers)).join("");
   return `
-    <div class="head"><h1>${esc(b.group)}</h1><p class="sub">${esc(summary)}</p></div>
+    <div class="head"><h1>Board</h1><p class="sub">${esc(summary)}</p></div>
     ${problemsView(b.problems)}
     ${lanes ? `<div class="lanes">${lanes}</div>` : `<div class="panel"><p class="empty">
       No hoppers found in <span class="path">${esc(b.root)}</span>. The web UI finds each
@@ -274,21 +354,25 @@ function hopperNode(h, n, place) {
   const [cls, word] = statusOf(h);
   const job = h.active_job;
   const last = h.last_job;
-  const lines = [];
-  if (job) lines.push(`${job.name}: ${job.state}${job.progress ? ", " + job.progress : ""}`);
-  else if (h.detail) lines.push(h.detail);
-  if (h.waiting && !job) lines.push(`${plural(h.waiting, "file")} waiting`);
-  if (last) lines.push(last.ok === false ? `Last: ${last.name} failed` :
-    `Last: ${last.name}, ${counts(last.counts)}`);
-  const chaff = h.leftovers?.files ? `<span class="chaff" title="in ${esc(h.folders?.unprocessed)}">
-    ${plural(h.leftovers.files, "file")} left in ${esc(short(h.folders?.unprocessed).split("/").pop())}</span>` : "";
+  const lines = [];                                        // each one HTML, escaped here
+  if (job) lines.push(esc(`${job.name}: ${job.state}`) +
+    (job.started_at ? esc(` for ${since(job.started_at)}`) : "") +
+    (job.progress ? esc(`, ${job.progress}`) : ""));
+  else if (h.detail) lines.push(esc(h.detail));
+  if (h.waiting && !job) lines.push(esc(`${plural(h.waiting, "file")} waiting`));
+  if (last) lines.push(esc(last.ok === false ? `Last: ${last.name} failed` :
+    `Last: ${last.name}, ${counts(last.counts)}`) + (last.finished_at ? `, ${when(last.finished_at)}` : ""));
+  const unprocessed = h.leftovers?.files ? `<span class="chaff" role="link" tabindex="0"
+    data-go="#/unprocessed?hopper=${enc(h.name)}" title="in ${esc(h.folders?.unprocessed)}: show them">
+    ${h.leftovers.files} unprocessed</span>` : "";
   return `<a class="hopper st-${esc(cls)}" href="#/h/${enc(h.name)}" data-node="${esc(n.id)}" ${place}>
-    <div class="mouth"><span class="name">${esc(h.name)}</span></div>
-    <div class="body">
-      <p class="state"><i class="beat ${h.heartbeat?.up ? "up" : "down"}"></i>${esc(word)}</p>
-      ${lines.map((l) => `<p class="detail">${esc(l)}</p>`).join("")}
-      ${chaff}
-    </div></a>`;
+    <span class="mouth" aria-hidden="true"></span>
+    <span class="body">
+      <span class="name">${esc(h.name)}</span>
+      <span class="state"><i class="beat ${h.heartbeat?.up ? "up" : "down"}"></i>${esc(word)}</span>
+      ${lines.map((l) => `<span class="detail">${l}</span>`).join("")}
+      ${unprocessed}
+    </span></a>`;
 }
 
 function drawWires() {
@@ -304,10 +388,10 @@ function drawWires() {
     const paths = edges.map((e) => {
       const a = node(e.from), b = node(e.to);
       if (!a || !b) return "";
-      const ra = (a.querySelector(".body") || a).getBoundingClientRect();
-      const rb = (b.querySelector(".body") || b).getBoundingClientRect();
+      const ra = (a.querySelector(".body") || a).getBoundingClientRect();   // out of a box
+      const rb = (b.querySelector(".mouth") || b).getBoundingClientRect();  // into a funnel
       const x1 = ra.right - box.left, y1 = ra.top + ra.height / 2 - box.top;
-      const x2 = rb.left - box.left - 4, y2 = rb.top + rb.height / 2 - box.top;
+      const x2 = rb.left - box.left - 3, y2 = rb.top + rb.height / 2 - box.top;
       const bend = Math.max(24, (x2 - x1) / 2);
       const running = (el) => el.classList.contains("st-running");
       const flowing = e.kind === "in" && running(b) || e.kind === "out" && running(a);
@@ -333,13 +417,13 @@ function activityList(events, who = true) {
   return `<ul class="events${who ? "" : " own"}">${events.map((e) => `<li>
     ${when(e.at)}
     ${who ? `<span class="who"><a href="#/h/${enc(e.hopper)}">${esc(e.hopper)}</a>${e.job ?
-      `<br><a href="#/h/${enc(e.hopper)}/j/${enc(e.job)}">${esc(e.job)}</a>` : ""}</span>` : ""}
+      ` · <a href="#/h/${enc(e.hopper)}/j/${enc(e.job)}">${esc(e.job)}</a>` : ""}</span>` : ""}
     <span class="what"><b>${esc(e.event)}</b>${e.detail ? ": " + esc(e.detail) : ""}</span>
   </li>`).join("")}</ul>`;
 }
 
 function activityView(d, r) {
-  setGroup(d.group);
+  titled("Activity");
   const names = [...new Set(d.events.map((e) => e.hopper))].sort();
   if (r.hopper && !names.includes(r.hopper)) names.push(r.hopper);
   return `<div class="head"><h1>Activity</h1>
@@ -354,6 +438,90 @@ document.addEventListener("change", (ev) => {
   if (ev.target.id === "who") location.hash = "#/activity" + (ev.target.value ? "?hopper=" + enc(ev.target.value) : "");
 });
 
+// -- the hoppers ------------------------------------------------------------------------------
+
+function hoppersView(b) {
+  titled("Hoppers");
+  const names = Object.keys(b.hoppers).sort();
+  const rows = names.map((name) => {
+    const h = b.hoppers[name];
+    const [cls, word] = statusOf(h);
+    const job = h.active_job, last = h.last_job;
+    const doing = job ? `<a href="#/h/${enc(name)}/j/${enc(job.name)}">${esc(job.name)}</a>
+        ${esc(job.state)}${job.started_at ? esc(` for ${since(job.started_at)}`) : ""}
+        ${job.progress ? `<span class="was">${esc(job.progress)}</span>` : ""}` :
+      esc(h.detail || "");
+    const lastText = last ? `<a href="#/h/${enc(name)}/j/${enc(last.name)}">${esc(last.name)}</a>
+        ${last.finished_at ? when(last.finished_at) : ""}
+        <span class="was">${esc(last.ok === false ? "failed" : counts(last.counts))}</span>` : "";
+    const left = h.leftovers?.files || 0;
+    return `<tr>
+      <td><a class="strong" href="#/h/${enc(name)}">${esc(name)}</a></td>
+      <td><span class="state st-${esc(cls)}"><i class="beat ${h.heartbeat?.up ? "up" : "down"}"></i>${esc(word)}</span></td>
+      <td>${doing}</td>
+      <td class="num">${h.error ? "" : h.waiting || ""}</td>
+      <td>${lastText}</td>
+      <td class="num">${left ? `<a href="#/unprocessed?hopper=${enc(name)}">${left}</a>` : ""}</td>
+      <td class="path">${h.folders ? `${esc(short(h.folders.input))} <span class="muted">→</span>
+        ${esc(short(h.folders.output))}` : ""}</td></tr>`;
+  }).join("");
+  return `
+    <div class="head"><h1>Hoppers</h1><p class="sub">${esc(summaryOf(b))}</p></div>
+    ${problemsView(b.problems)}
+    <section class="panel">${names.length ? `<div class="table-wrap"><table class="hoppers">
+      <thead><tr><th>Hopper</th><th>Status</th><th>Doing</th><th class="num">Waiting</th>
+        <th>Last job</th><th class="num">Unprocessed</th><th>Reads from → files into</th></tr></thead>
+      <tbody>${rows}</tbody></table></div>` :
+      `<p class="empty">No hoppers yet: none has a data folder in
+        <span class="path">${esc(b.root)}</span>.</p>`}</section>`;
+}
+
+// -- unprocessed: every file waiting for you --------------------------------------------------
+
+function unprocessedView(d, r) {
+  titled("Unprocessed");
+  const shown = d.hoppers.filter((h) => h.jobs.length || h.error);
+  const files = d.hoppers.reduce((s, h) => s + (h.leftovers?.files || 0), 0);
+  const jobs = d.hoppers.reduce((s, h) => s + (h.leftovers?.jobs || 0), 0);
+  const names = [...new Set([...state.hoppers, ...d.hoppers.map((h) => h.name)])].sort();
+  const pick = `<label class="sub">Show <select id="unprocessed-who">
+      <option value="">every hopper</option>
+      ${names.map((n) => `<option ${n === r.hopper ? "selected" : ""}>${esc(n)}</option>`).join("")}
+    </select></label>`;
+  const copyButton = (path, label = "Copy path") => path ?
+    `<button class="btn quiet small" data-copy="${esc(path)}" title="${esc(path)}">${label}</button>` : "";
+  const fileRow = (f, made) => `<tr>
+      <td class="path">${esc(made ? "_extras/" + f.path : f.path)}
+        ${f.reverted ? `<span class="was">reverted from ${esc(f.reverted_from || "the library")}</span>` : ""}</td>
+      <td>${esc(f.reason || "")}${made ? `<span class="was">made by the module, not placed</span>` : ""}</td>
+      <td class="num">${copyButton(f.location)}</td></tr>`;
+  const sections = shown.map((h) => `<section class="panel unprocessed">
+      <h2><a href="#/h/${enc(h.name)}">${esc(h.name)}</a>
+        ${h.leftovers ? `<span class="muted count-note">${plural(h.leftovers.files, "file")}</span>` : ""}</h2>
+      ${h.error ? `<p class="empty">Can't read it: ${esc(h.error)}</p>` : ""}
+      ${h.jobs.map((j) => `<div class="job-left">
+        <h3><a href="#/h/${enc(h.name)}/j/${enc(j.name)}">${esc(j.name)}</a>
+          <span class="muted">${j.finished_at ? when(j.finished_at) : ""}</span>
+          ${copyButton(j.folder, "Copy folder path")}</h3>
+        <div class="table-wrap"><table><thead><tr><th>File, as it arrived</th><th>Why it was left</th>
+          <th></th></tr></thead><tbody>
+          ${j.files.map((f) => fileRow(f, false)).join("")}${(j.extras || []).map((x) => fileRow(x, true)).join("")}
+        </tbody></table></div></div>`).join("")}
+    </section>`).join("");
+  return `
+    <div class="head"><h1>Unprocessed</h1>
+      <p class="sub">${files ? `${plural(files, "file")} from ${plural(jobs, "job")}, waiting for you` :
+        "Nothing waiting for you"}</p>${pick}</div>
+    ${sections || `<section class="panel"><p class="empty">${r.hopper ? `Nothing unprocessed from ${esc(r.hopper)}` :
+      "Nothing unprocessed"}: every job placed all it took, or you've sorted what it left.
+      Files you move out of the unprocessed folder by hand drop off this list within a few minutes.</p></section>`}`;
+}
+
+document.addEventListener("change", (ev) => {
+  if (ev.target.id === "unprocessed-who")
+    location.hash = "#/unprocessed" + (ev.target.value ? "?hopper=" + enc(ev.target.value) : "");
+});
+
 // -- a hopper --------------------------------------------------------------------------------
 
 function jobsTable(jobs, hopper, dry) {
@@ -364,17 +532,17 @@ function jobsTable(jobs, hopper, dry) {
     ${jobs.map((j) => `<tr>
       <td><a href="#/h/${enc(hopper)}/j/${enc(j.name)}">${esc(j.name)}</a></td>
       <td><span class="tag s-${esc(j.state)}">${esc(j.state)}</span></td>
-      <td>${j.finished_at ? when(j.finished_at) : esc(j.progress || "")}</td>
-      <td>${esc(counts(j.counts))}${j.ok === false && j.reason ?
+      <td>${j.finished_at ? when(j.finished_at) : ""}</td>
+      <td>${j.finished ? esc(counts(j.counts)) : esc([j.started_at ? `for ${since(j.started_at)}` : "",
+        j.progress].filter(Boolean).join(", "))}${j.ok === false && j.reason ?
         `<span class="was">${esc(j.reason)}</span>` : ""}</td></tr>`).join("")}
     </tbody></table></div>`;
 }
 
 function hopperView(d, r) {
   const h = d.status;
-  setGroup(d.group);
   state.readOnly = d.read_only;
-  document.title = `${h.name}: hopper`;
+  titled(h.name);
   const [, word] = statusOf(h);
   const ro = d.read_only;
   const job = h.active_job;
@@ -388,37 +556,39 @@ function hopperView(d, r) {
     <button class="btn quiet" data-do="dry">Dry run…</button>
     <button class="btn quiet" data-do="reset">Reset…</button></div>`;
   const links = [
-    d.upstream.length ? `Fed by ${d.upstream.map((n) => `<a href="#/h/${enc(n)}">${esc(n)}</a>`).join(", ")}` : "",
+    d.upstream.length ? `fed by ${d.upstream.map((n) => `<a href="#/h/${enc(n)}">${esc(n)}</a>`).join(", ")}` : "",
     d.downstream.length ? `feeds ${d.downstream.map((n) => `<a href="#/h/${enc(n)}">${esc(n)}</a>`).join(", ")}` : "",
   ].filter(Boolean).join(", ");
   const waiting = d.waiting.files;
   const left = d.unprocessed.jobs;
   return `
-    <p class="crumbs"><a href="#/">Board</a>${links ? " / " + links : ""}</p>
+    ${crumbs([h.name])}
     <div class="head"><h1>${esc(h.name)}</h1>
       <p class="sub"><i class="beat ${h.heartbeat.up ? "up" : "down"}" style="display:inline-block"></i>
-        ${esc(word)}${h.detail ? ": " + esc(h.detail) : ""}</p></div>
+        ${esc(word)}${h.detail ? ": " + esc(h.detail) : ""}${links ? `; ${links}` : ""}</p></div>
     ${actions}
     <div class="cols" style="margin-top:20px">
       <div class="stack">
         ${job ? `<section class="panel"><h2>Running</h2>
           <p><a href="#/h/${enc(h.name)}/j/${enc(job.name)}">${esc(job.name)}</a>
           <span class="tag s-${esc(job.state)}">${esc(job.state)}</span></p>
-          <p class="muted">${esc(job.progress || "started " + (job.started_at || ""))}</p></section>` : ""}
+          <p class="muted">${job.started_at ? `for ${esc(since(job.started_at))}` : ""}${
+            job.progress ? esc(`, ${job.progress}`) : ""}</p></section>` : ""}
         <section class="panel"><h2>Waiting</h2>${waiting.length ? `<ul class="list">
           ${waiting.slice(0, 40).map((f) => `<li><span class="path">${esc(f.path)}</span>
             <span class="muted">${size(f.size)}</span></li>`).join("")}
           ${waiting.length > 40 ? `<li class="muted">and ${waiting.length - 40} more</li>` : ""}</ul>` :
           `<p class="empty">Nothing waiting. New files in <span class="path">${esc(short(h.folders.input))}</span>
            go into the next job once the folder has been quiet for a while.</p>`}</section>
-        <section class="panel"><h2>Left for you</h2>${left.length ? left.map((j) => `
+        <section class="panel"><h2>Unprocessed</h2>${left.length ? left.map((j) => `
           <div style="margin-bottom:12px"><p><a href="#/h/${enc(h.name)}/j/${enc(j.name)}">${esc(j.name)}</a>
             <span class="muted">${plural(j.files.length, "file")} in</span>
             <span class="path">${esc(short(j.folder))}</span></p>
             <ul class="list" style="margin-top:4px">${j.files.slice(0, 6).map((f) => `<li>
               <span class="path">${esc(f.path)}</span><span class="was">${esc(f.reason)}</span></li>`).join("")}
-              ${j.files.length > 6 ? `<li class="muted">and ${j.files.length - 6} more</li>` : ""}</ul></div>`).join("") :
-          `<p class="empty">Nothing left over: every job placed all it took.</p>`}</section>
+              ${j.files.length > 6 ? `<li class="muted">and ${j.files.length - 6} more</li>` : ""}</ul></div>`).join("") +
+          `<p><a href="#/unprocessed?hopper=${enc(h.name)}">All of them, with their paths</a></p>` :
+          `<p class="empty">Nothing unprocessed: every job placed all it took, or you've sorted what it left.</p>`}</section>
         <section class="panel"><h2>Set up with</h2><dl class="kv">
           <dt>Input</dt><dd class="path">${esc(h.folders.input)}</dd>
           <dt>Output</dt><dd class="path">${esc(h.folders.output)}</dd>
@@ -438,17 +608,12 @@ function hopperView(d, r) {
 
 const REVERTABLE = { file: ["processed", "consumed"], extra: ["processed"] };
 const NOWHERE = { consumed: "made into something else", trashed: "thrown away by cleanup",
-  retried: "sent through again", lost: "nowhere: no copy was left" };
-
-function setGroup(name) {
-  if (name) document.getElementById("group").textContent = name;
-}
+  cleared: "taken out by hand", retried: "sent through again", lost: "nowhere: no copy was left" };
 
 function jobView(d, r) {
   const j = d.job;
-  setGroup(d.group);
   state.readOnly = d.read_only;
-  document.title = `${j.name}: hopper`;
+  titled(j.name);
   const active = !j.finished;
   const ro = d.read_only;
   const dry = j.kind === "dry";
@@ -471,7 +636,7 @@ function jobView(d, r) {
   const actions = ro ? "" : `<div class="actions">
     ${active ? `<button class="btn danger" data-do="stop" data-job="${esc(j.name)}">Stop</button>` : ""}
     ${canRevert && revertable.length ? `<button class="btn" data-do="revert-all">Revert job…</button>` : ""}
-    ${!dry && j.finished && leftovers ? `<button class="btn" data-do="retry">Retry ${plural(leftovers, "leftover")}</button>` : ""}
+    ${!dry && j.finished && leftovers ? `<button class="btn" data-do="retry">Retry ${leftovers} unprocessed</button>` : ""}
     ${!dry && j.finished ? `<button class="btn quiet" data-do="post">Run postprocess again</button>` : ""}</div>`;
   const command = [j.process_script, ...(j.process_args || [])].filter(Boolean).join(" ");
   const facts = `<dl class="kv">
@@ -496,7 +661,7 @@ function jobView(d, r) {
       <td>${when(p.finished_at || p.started_at)}</td></tr>`).join("")}</tbody></table></section>` : "";
   const log = d.log;
   return `
-    <p class="crumbs"><a href="#/">Board</a> / <a href="#/h/${enc(d.hopper.name)}">${esc(d.hopper.name)}</a></p>
+    ${crumbs([d.hopper.name, `#/h/${enc(d.hopper.name)}`], [j.name])}
     <div class="head"><h1>${esc(j.name)}</h1>
       <span class="tag s-${esc(j.state)}">${esc(j.state)}</span>
       <p class="sub">${esc(j.finished ? counts(j.counts) : plural(all.length, "file"))}</p></div>
@@ -707,6 +872,18 @@ async function followDialog(path, kind) {
 
 // -- clicks -----------------------------------------------------------------------------------
 
+document.addEventListener("click", (ev) => {
+  const go = ev.target.closest("[data-go]");                // inside a hopper's box (a link)
+  if (go) { ev.preventDefault(); location.hash = go.dataset.go; return; }
+  const c = ev.target.closest("[data-copy]");
+  if (c) { ev.preventDefault(); copy(c.dataset.copy); }
+});
+
+document.addEventListener("keydown", (ev) => {
+  const go = ev.target.closest?.("[data-go]");
+  if (go && (ev.key === "Enter" || ev.key === " ")) { ev.preventDefault(); location.hash = go.dataset.go; }
+});
+
 document.addEventListener("click", async (ev) => {
   const t = ev.target.closest("[data-do], [data-filter], [data-follow]");
   if (!t) return;
@@ -738,7 +915,7 @@ document.addEventListener("click", async (ev) => {
     case "revert-picked": revertDialog(false); break;
     case "unpick": state.picked.clear(); rerender(); break;
     case "retry":
-      if (await confirmDialog(`Retry ${r.job}'s leftovers?`, "Each goes through again: from its " +
+      if (await confirmDialog(`Retry ${r.job}'s unprocessed files?`, "Each goes through again: from its " +
           "original if that's still in the input folder, else its raw copy is put back where it " +
           "arrived (never over a file that has taken its name since).", "Retry"))
         act(r.hopper, { action: "retry", job: r.job });

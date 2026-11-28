@@ -358,6 +358,8 @@ def cmd_unprocessed(args) -> int:
             yield f"{j['name']} {j['finished_at'] or ''}: {j['folder']}"
             for f in j["files"]:
                 yield f"  {f['path']}: {f['reason']}"
+            for x in j.get("extras", []):
+                yield f"  _extras/{x['path']}: made by the module, not placed: {x['reason']}"
     return emit(args, data, text)
 
 

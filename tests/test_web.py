@@ -10,6 +10,7 @@ import subprocess
 import threading
 import time
 import unittest
+from pathlib import Path
 import urllib.request
 
 from helpers import REPO, Env, temp_root
@@ -176,6 +177,46 @@ class AppTests(unittest.TestCase):
         self.assertEqual(self.get("/api/activity?hopper=tv")[0], 200)
         self.assertEqual(self.get("/api/hoppers/tv/jobs?kind=dry")[1]["jobs"], [])
         self.assertEqual(self.get("/api/hoppers/tv/history?limit=2")[0], 200)
+
+    def joined(self, name, **kw):
+        """Another hopper in this group (a stream of its own)."""
+        env = Env(self, name=name, **kw)
+        (self.root / name).mkdir()
+        env.env["HOPPER_DATA_DIR"] = str(self.root / name / "data")
+        env.data = self.root / name / "data"
+        env.start()
+        env.tick()
+        return env
+
+    def test_the_title_is_the_group_s_folder(self):
+        status, s = self.get("/api/summary")
+        self.assertEqual((status, s["title"]), (200, f"hopper ({self.root.name})"))
+        self.assertEqual(s["hoppers"], ["encode", "tv"])
+        self.assertEqual(s["unprocessed"], {"files": 0, "hoppers": 0})
+        self.assertEqual(self.get("/api/board")[1]["title"], s["title"])
+        self.assertEqual(server.App(Path("/hoppers")).title, "hopper")   # the image's default
+        self.assertEqual(server.App(Path("/volume1/docker/hopper/media")).title, "hopper (media)")
+
+    def test_unprocessed_lists_every_waiting_file_with_its_path(self):
+        music = self.joined("music", process="none", postprocess="none")
+        music.drop("Album/01.flac", "1")
+        music.drop("Album/02.flac", "2")
+        job = music.process()
+        status, s = self.get("/api/summary")
+        self.assertEqual(s["unprocessed"], {"files": 2, "hoppers": 1})
+        status, u = self.get("/api/unprocessed")
+        self.assertEqual([h["name"] for h in u["hoppers"]], ["encode", "music", "tv"])
+        mine = next(h for h in u["hoppers"] if h["name"] == "music")
+        self.assertEqual(mine["leftovers"], {"files": 2, "jobs": 1})
+        self.assertEqual([j["name"] for j in mine["jobs"]], [job.name])
+        files = mine["jobs"][0]["files"]
+        self.assertEqual([f["path"] for f in files], ["Album/01.flac", "Album/02.flac"])
+        self.assertEqual(files[0]["location"],
+                         str(music.unprocessed / "music-0001" / "Album/01.flac"))
+        self.assertTrue(Path(files[0]["location"]).is_file())
+        status, only = self.get("/api/unprocessed?hopper=music")
+        self.assertEqual([h["name"] for h in only["hoppers"]], ["music"])
+        self.assertEqual(self.get("/api/unprocessed?hopper=nobody")[0], 404)
 
     def test_health_reads_no_database(self):
         status, h = self.get("/api/health")

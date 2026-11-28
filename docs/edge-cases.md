@@ -134,6 +134,19 @@ that can be revisited.
 - *A release folder emptied by `delete`* is removed with its last file.
 - *A script named `delete` or `cleanup`* in `/postprocess`: an error; the
   names are the built-ins'.
+- *Sorting the unprocessed folder by hand*: moving a file out (into the
+  library, say) or deleting it is how leftovers get sorted, so it's not an
+  error. Every five minutes the hopper looks for what its finished jobs
+  left there, records each file that's gone as `cleared` (with one history
+  line per job), rewrites `why.txt` and removes the job's folder once it's
+  empty. Only finished real jobs are looked at: a postprocess step deleting
+  a leftover is still `trashed`, and a dry run leaves nothing there.
+- *The unprocessed folder missing* (a share not mounted, a folder renamed):
+  the hopper doesn't look, since every file would seem gone. It records
+  nothing until the folder is back.
+- *A file renamed inside its job's unprocessed folder*: it's not where it
+  was put, so it counts as cleared. (Following it by inode would be possible;
+  a rename by hand there reads as "I've dealt with this".)
 
 **Restarts and requests**
 
@@ -171,8 +184,8 @@ that can be revisited.
 - *An input the module consumed*: a fresh copy of its original if it's still
   there (beside the extra it became, under `_extras/`); else nothing to
   revert, said so.
-- *Duplicates, leftovers, trashed and retried files*: nothing was placed, so
-  nothing to revert; named explicitly, the plan says why.
+- *Duplicates, leftovers, trashed, cleared and retried files*: nothing was
+  placed, so nothing to revert; named explicitly, the plan says why.
 - *Extras placed before schema 3* (no identity recorded): left, "move it by hand".
 - *Cut off part way* (a restart, a full disk, a permission): each file is
   recorded as `reverting` before it moves; on restart the manager (or the
@@ -210,6 +223,10 @@ that can be revisited.
 - *A request in a newer format than the hopper knows* (requests carry `v`):
   refused, saying to update the hopper. Unknown actions and fields are
   refused too, whatever the version.
+- *Its name*: the group's folder's name ("hopper (media)"), since the UI has
+  no Docker socket to ask its container's or compose project's name. Mount
+  the group at its NAS path and pass `--root` (as `compose.yaml` does);
+  mounted at the default `/hoppers`, the title is just "hopper".
 - *The UI started without `PUID`*: it refuses to start rather than serve as
   root and leave root's request files in the hoppers' data folders.
 - *A file followed across hoppers*: matched by path and inode (the next

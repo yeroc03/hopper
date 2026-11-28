@@ -10,8 +10,12 @@ between threads.
     GET  /api/health                              the server is up and can see the group's
                                                   folder (the image's healthcheck); reads
                                                   no database
+    GET  /api/summary                             what every page's header shows: the title,
+                                                  the version, how many files wait for you
     GET  /api/board                               every hopper's status, the lanes, problems,
                                                   the latest events
+    GET  /api/unprocessed[?hopper=NAME]           every file waiting in the hoppers' unprocessed
+                                                  folders, by hopper and job, with its path
     GET  /api/activity?hopper=&limit=             the group's history, merged
     GET  /api/hoppers/NAME                        one hopper: status, waiting, jobs, leftovers
     GET  /api/hoppers/NAME/jobs?kind=&before=     a page of jobs (kind job or dry)
@@ -64,6 +68,7 @@ STATIC_FOLDERS = ("", "fonts")
 NAME = r"[a-z0-9][a-z0-9_-]{0,31}"
 JOB = r"[a-z0-9][a-z0-9_-]{0,63}"
 REQUEST_ID = re.compile(r"^[0-9]{8}T[0-9]{6}-[0-9a-f]{6}$")
+DEFAULT_ROOT = Path("/hoppers")    # where the image mounts a group unless told otherwise
 MAX_BODY = 1 << 20
 WAIT_SECONDS = 8.0
 DEFAULT_PORT = 8380
@@ -106,7 +111,9 @@ class App:
         self.clock = clock
         self.routes = [
             ("GET", r"/api/health", self.health),
+            ("GET", r"/api/summary", self.summary),
             ("GET", r"/api/board", self.board),
+            ("GET", r"/api/unprocessed", self.unprocessed),
             ("GET", r"/api/activity", self.activity),
             ("GET", rf"/api/hoppers/(?P<name>{NAME})", self.hopper),
             ("GET", rf"/api/hoppers/(?P<name>{NAME})/jobs", self.jobs),
@@ -164,6 +171,13 @@ class App:
     def group(self) -> group.Group:
         return group.load(self.root)
 
+    @property
+    def title(self) -> str:
+        """hopper (media): the group is named after its folder. Mount it at the path it has
+        on the NAS (…/hopper/media) and that's its name; at the image's /hoppers, the folder
+        says nothing, so the title is just hopper."""
+        return "hopper" if self.root == DEFAULT_ROOT else f"hopper ({self.root.name})"
+
     def member(self, g: group.Group, name: str) -> group.Member:
         m = g.get(name)
         if m is None:
@@ -190,9 +204,25 @@ class App:
             data["error"] = f"{self.root} isn't a folder: mount the group's folder there"
         return Response.json(data, 200 if data["ok"] else 503)
 
+    def summary(self, **_) -> Response:
+        g = self.group()
+        return Response.json({"title": self.title, "group": g.name, "root": str(self.root),
+                              "version": __version__, "read_only": self.read_only,
+                              "hoppers": sorted(g.members),
+                              "unprocessed": group.unprocessed_count(g)})
+
     def board(self, **_) -> Response:
         data = group.board(self.group(), self.clock())
-        data.update({"read_only": self.read_only, "version": __version__})
+        data.update({"read_only": self.read_only, "version": __version__, "title": self.title})
+        return Response.json(data)
+
+    def unprocessed(self, query, **_) -> Response:
+        g = self.group()
+        name = query.get("hopper") or None
+        if name:
+            self.member(g, name)
+        data = group.unprocessed(g, hopper=name)
+        data.update({"group": g.name, "read_only": self.read_only})
         return Response.json(data)
 
     def activity(self, query, **_) -> Response:

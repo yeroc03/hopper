@@ -56,9 +56,10 @@ are the current ones.
    generation), into the job's unprocessed folder.
 3. Nothing is lost that wasn't asked to be. Every input ends up processed,
    duplicate, unprocessed (raw), consumed (the module deleted it on purpose),
-   trashed (`cleanup` or a postprocess script deleted the leftover) or,
-   only when there's no copy anywhere, lost (always a bug). `delete` alone
-   or `cleanup` alone loses nothing; `delete` with `cleanup` is the one
+   trashed (`cleanup` or a postprocess script deleted the leftover),
+   cleared (you took it out of the unprocessed folder by hand: the hopper
+   notices) or, only when there's no copy anywhere, lost (always a bug).
+   `delete` alone or `cleanup` alone loses nothing; `delete` with `cleanup` is the one
    combination that removes a file for good, asked for and recorded. Extras
    that clash are kept, not dropped. Undecided means kept: filters (`copy
    *.mkv`) name what to place, `cleanup` names what to throw away, and what
@@ -107,7 +108,8 @@ hopper/
                 raw_source
   publisher.py  outcomes for a finished job (compare first); dry runs; why.txt
   builtins.py   the delete and cleanup postprocess steps
-  post.py       CHANGES; trashed detection after each postprocess step
+  post.py       CHANGES; trashed detection after each postprocess step; cleared: what's
+                gone from the unprocessed folder by hand (the manager asks every 5 min)
   lifecycle.py  a job from start to finish, step by step; recover; shutdown
   revert.py     a finished job's placing taken back: plan (check), record, move, resume
   controls.py   carries out requests (start and revert wait for a ready manager)
@@ -119,10 +121,12 @@ hopper/
   group.py      a group's hoppers read together (on view only): lanes from the
                 folders, a file's trail between hoppers by path and inode, problems
                 (duplicate names, circles, old and newer schemas: Member.newer,
-                NewerError), merged history; board reads each database once
+                NewerError), merged history, every unprocessed file (unprocessed,
+                unprocessed_count); board reads each database once
   web/          the hopper-web image: cli.py (the hopper-web command: become PUID,
                 serve, --health), server.py (stdlib ThreadingHTTPServer, a JSON API,
-                App testable without sockets, security headers, SIGTERM) and
+                App testable without sockets, security headers, SIGTERM; App.title
+                from the root folder's name) and
                 static/ (index.html, app.css, app.js: no build step; Barlow woff2 +
                 OFL.txt in fonts/)
   checks.py     hopper check
@@ -196,6 +200,10 @@ shellcheck -x scripts/postprocess/*.sh template/*.sh examples/modules/*/*.sh exa
   parses `app.js` (a test does it when node is there). The page redraws only
   when its HTML changes, so state that must survive a refresh (picked
   files, the filter, the whole-log toggle) lives in `state`, not the DOM.
+  Set each Env's clock near `time.time()` before its last tick, or every
+  hopper looks down and every "3 h ago" is in the future. The clipboard
+  API needs a secure context, so `copy()` falls back to `execCommand` on
+  plain http.
 - Revert: anything that moves a file records `reverting` first (with
   `final_path` the destination and `reverted_from` the place in the output
   folder) and checks what's done before doing it; see `Reverter._carry_file`.
@@ -302,10 +310,12 @@ shellcheck -x scripts/postprocess/*.sh template/*.sh examples/modules/*/*.sh exa
 
 ## Status
 
-- 0.4.0 (branch `web-image`): the web UI is its own image (`hopper-web`);
-  requests carry `v`; a newer hopper is drawn, not read; commits batched; a
-  review of the whole repo for leftovers and stale docs. Every version's
-  changes: `CHANGELOG.md`.
+- 0.5.0 (branch `web-refinements`): the web UI titled after its group's
+  folder (mounted at its NAS path), the hopper icon, a sideways funnel with
+  the name in the box, Hoppers and Unprocessed tabs, breadcrumbs,
+  copy-path buttons; hoppers record files
+  taken out of the unprocessed folder by hand as `cleared`. 0.4.0 made the
+  web UI its own image. Every version's changes: `CHANGELOG.md`.
 - To confirm on the NAS: the docker CLI against DSM's Docker
   (`hopper check`), FileBot's exit codes for partial matches, that the
   linuxserver beets image runs as `--user` with `--entrypoint beet` (and
