@@ -124,7 +124,7 @@ class Env:
         self.manager.start()
         return self.manager
 
-    def _send(self, title: str, message: str, priority: int) -> bool:
+    def _send(self, title: str, message: str, kind: str) -> bool:
         self.sent.append((title, message))
         return True
 

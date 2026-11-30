@@ -45,7 +45,7 @@ To files, five verbs:
 | execute | the module's `process.sh`, postprocess scripts, and stopping them and their tool containers | `runner`, `lifecycle`, `docker` |
 | delete | `delete`, `cleanup`, tidying the job folder | `builtins`, `fsops` |
 | log | the database, history, job logs, CHANGES, `why.txt`, `.reasons`, and what the CLI and web UI read | `db`, `post`, `view` |
-| notify | hopper's own alerts (`gotify`, `jellyfin` and `webhook` are executed steps) | `alerts` |
+| notify | every message, to the places in `APPRISE_URLS`, through Apprise: hopper's own alerts, the `notify` step, a module's `notify` (`jellyfin` and `webhook` are executed steps) | `notify`, `alerts` |
 
 and two things that aren't verbs, and make hopper more than a script
 runner: **when** (watching, waiting for quiet, holding off for temp files,
@@ -131,14 +131,15 @@ only through `db.py`.
 | `lifecycle` | taking a job from start to finish, one step per call; recovery after a restart |
 | `revert` | taking what a finished job placed back out, raw, into its unprocessed folder |
 | `controls`, `inbox` | requests from the CLI and the web UI |
-| `alerts` | hopper's own warnings, to Gotify, once per condition |
+| `notify` | every message a hopper sends, to the places in `APPRISE_URLS`, through Apprise (`hopper notify` for scripts); only schemes shown |
+| `alerts` | hopper's own warnings, once per condition, through `notify` |
 | `manager` | the loop: requests, the hopper's turn, heartbeat, the lock |
 | `view` | everything there is to know, as plain data (the web UI's side) |
 | `group` | a group's hoppers read together: lanes, a file's trail between hoppers, problems |
 | `web` | the group's web UI (the `hopper-web` image): its command, a JSON API over `group`, `view` and `inbox`, and its page |
 | `checks`, `cli` | `hopper check`, and the command |
 
-The library (`scripts/`: `move`, `gotify` ...) and the module template
+The library (`scripts/`: `move`, `notify` ...) and the module template
 (`template/`) are outside the core: hopper only knows to ask `move
 --check` about its rules in `hopper check`.
 
@@ -411,6 +412,26 @@ side says so rather than guess: a hopper refuses a request in a newer format
 (requests carry `v`), and the UI draws a hopper whose database is newer than
 it knows without reading anything else of it. Built from one commit with one
 tag, they don't differ unless you choose it.
+
+**One place for every message, through Apprise.** A hopper has three kinds
+of thing to say (its own alerts, a job's summary, whatever a module wants
+to say) and they all go to one place, `APPRISE_URLS`: the Apprise URLs of
+the services you read (`gotify://...`, `discord://...`). Apprise is the
+adapter, because its URLs are already documented for every service, so
+setting one up is copying a line from Apprise's page for it. Sending is one
+function (`notify.send`), and scripts reach it as one command, `hopper
+notify`, so no module ever knows Apprise is there: by hand, its `notify`
+just prints. Apprise is a tool in the image, run as a command from a venv
+of its own, so hopper's package stays the standard library alone.
+Notifying stayed a step, not a setting of its own: as a step it has a place
+in the order, runs after failed jobs, can be run again (`hopper post`) and
+is recorded with the rest. And the URLs are an environment variable that
+isn't hopper's, not a `HOPPER_` setting or a step's argument, because
+hopper keeps its settings in its database and the web UI shows them, and a
+URL holds its token: hopper only ever shows schemes. The cost is that every
+message goes everywhere: Gotify's priority is the URL's, so a failed job
+can no longer be sent higher than the rest (its type says failure). See
+[notifications](notifications.md).
 
 **Start as root, run as the user.** Compose alone makes a hopper: it starts
 as root, makes its links (`/input`, `/output`, `/unprocessed`,

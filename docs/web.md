@@ -232,4 +232,5 @@ a hopper that's down gets the request when it starts, and the page says so.
   hopper's to revert: revert its job, and the file waits in its unprocessed
   folder as it arrived there, that is, as the earlier hopper made it. The
   earlier job then says "taken by a later hopper", and follow shows which.
-- **Notifications in the page.** Gotify has those.
+- **Notifications in the page.** They go where `APPRISE_URLS` says
+  ([notifications](notifications.md)): your phone has those.

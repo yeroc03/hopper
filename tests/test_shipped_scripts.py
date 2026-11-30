@@ -8,7 +8,7 @@ import time
 import unittest
 from pathlib import Path
 
-from helpers import LIBRARY, temp_root
+from helpers import FAKE_BIN, LIBRARY, temp_root
 
 from hopper import fsops, scripts
 
@@ -68,35 +68,64 @@ class ShippedScriptTests(unittest.TestCase):
 
     # -- postprocess ----------------------------------------------------------------------------
 
-    def test_gotify(self):
+    def notify_calls(self):
+        log = self.root / "apprise.log"
+        if not log.exists():
+            return []
+        calls = [json.loads(line)["argv"] for line in log.read_text().splitlines()]
+        return [{a: argv[i + 1] for i, a in enumerate(argv[:-1]) if a.startswith("--")}
+                for argv in calls]
+
+    def notify(self, lines, *extra, **env):
+        """The notify step, through the hopper command (tests/bin) to the stand-in apprise."""
+        env = {"PATH": f"{FAKE_BIN}:{os.environ['PATH']}", "APPRISE_LOG": str(self.root / "apprise.log"),
+               "APPRISE_URLS": "gotify://gotify.home.lan/tok", **env}
+        return self.post("notify", lines, *extra, **{k: v for k, v in env.items() if v is not None})
+
+    def test_notify(self):
         lines = [("processed", "a.mkv", "A (2020)/A (2020).mkv"), ("trashed", "a.nfo", "-"),
                  ("unprocessed", "b.mkv", "b.mkv")]
-        result = self.post("gotify", lines, GOTIFY_URL=self.url + "/", GOTIFY_TOKEN="tok")
+        result = self.notify(lines)
         self.assertEqual(result.returncode, 0, result.stderr)
-        path, headers, body = Recorder.calls[0]
-        self.assertEqual(path, "/message")
-        self.assertEqual(headers["X-Gotify-Key"], "tok")
-        text = body.decode()
-        self.assertIn("hopper movies: movies-0007", text)
-        self.assertIn("1 processed", text)
-        self.assertIn("+ A (2020)/A (2020).mkv", text)
-        self.assertIn("leftovers: " + str(self.unprocessed), text)
+        self.assertIn("notify: sent to gotify", result.stderr)
+        call, = self.notify_calls()
+        self.assertEqual(call["--title"], "hopper movies: movies-0007")
+        self.assertEqual(call["--notification-type"], "warning")       # it left a file
+        self.assertIn("1 processed", call["--body"])
+        self.assertIn("+ A (2020)/A (2020).mkv", call["--body"])
+        self.assertIn("leftovers: " + str(self.unprocessed), call["--body"])
 
-    def test_gotify_problems_only_and_failures(self):
-        self.post("gotify", [("processed", "a", "a")], "problems", GOTIFY_URL=self.url,
-                  GOTIFY_TOKEN="t")
-        self.assertEqual(Recorder.calls, [])
-        self.post("gotify", [("unprocessed", "a", "a")], "problems", GOTIFY_URL=self.url,
-                  GOTIFY_TOKEN="t", HOPPER_RESULT="failed", HOPPER_REASON="movies.sh exited with 3")
-        body = Recorder.calls[0][2].decode()
-        self.assertIn("movies-0007 failed", body)
-        self.assertIn("movies.sh exited with 3", body)
-        self.assertIn('name="priority"\r\n\r\n8', body)
+    def test_notify_a_job_that_placed_everything(self):
+        self.notify([("processed", "a.mkv", "A (2020)/A (2020).mkv")])
+        call, = self.notify_calls()
+        self.assertEqual(call["--notification-type"], "success")
+        self.assertNotIn("leftovers", call["--body"])
 
-    def test_gotify_needs_its_settings(self):
-        result = self.post("gotify", [])
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("GOTIFY_URL", result.stderr)
+    def test_notify_problems_only_and_failures(self):
+        self.notify([("processed", "a", "a")], "problems")
+        self.assertEqual(self.notify_calls(), [])
+        self.notify([("unprocessed", "a", "a")], "problems", HOPPER_RESULT="failed",
+                    HOPPER_REASON="movies.sh exited with 3")
+        call, = self.notify_calls()
+        self.assertEqual(call["--title"], "hopper movies: movies-0007 failed")
+        self.assertEqual(call["--notification-type"], "failure")
+        self.assertTrue(call["--body"].startswith("movies.sh exited with 3\n"))
+
+    def test_notify_without_apprise_urls_only_says_so(self):
+        result = self.notify([("processed", "a", "a")], APPRISE_URLS=None)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("APPRISE_URLS isn't set", result.stderr)
+        self.assertEqual(self.notify_calls(), [])
+
+    def test_notify_that_isn_t_sent_fails_the_step(self):
+        result = self.notify([("processed", "a", "a")], APPRISE_FAKE="refused")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("not sent to every place (gotify)", result.stderr)
+
+    def test_notify_takes_only_problems(self):
+        result = self.notify([], "jellyfin")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("unknown argument jellyfin", result.stderr)
 
     def test_jellyfin_only_when_something_was_placed(self):
         env = {"JELLYFIN_URL": self.url, "JELLYFIN_TOKEN": "key"}

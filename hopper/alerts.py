@@ -1,27 +1,26 @@
-"""Alerts: hopper's own warnings about itself, sent to Gotify if it's set up.
+"""Alerts: hopper's own warnings about itself, sent where all its messages go.
 
 These are about the hopper, not about jobs: no script to run, a folder that
 can't be read, another hopper holding the lock, real copies being made
 because reflinks don't work. What happened to a job's files is for the
-postprocess scripts to report (the gotify script that ships with hopper does).
+postprocess steps to report (the library's notify step does).
 
 Each alert has a key, and is sent once while its condition lasts: ``clear``
 the key when the condition ends, and the next occurrence is sent again.
-Every alert also goes to the log and the history, so nothing depends on
-Gotify being reachable.
+Every alert goes to the log and the history first, so nothing depends on a
+message getting through.
 
-Gotify is set with GOTIFY_URL and GOTIFY_TOKEN in the environment (the
-same variables the gotify postprocess script reads). Without them, alerts
-are only logged.
+They're sent with ``notify.send``, to the places in APPRISE_URLS, the same as
+the notify step and a module's messages, titled "hopper NAME: what happened".
+Without APPRISE_URLS, alerts are only logged.
 """
 from __future__ import annotations
 
-import json
 import logging
 import os
-import urllib.error
-import urllib.request
 from typing import Callable, Mapping, Optional, Set
+
+from . import notify
 
 log = logging.getLogger("hopper")
 
@@ -29,36 +28,29 @@ log = logging.getLogger("hopper")
 class Alerts:
     def __init__(self, instance: str, env: Optional[Mapping[str, str]] = None,
                  history: Optional[Callable[[str, str], None]] = None,
-                 send: Optional[Callable[[str, str, int], bool]] = None):
-        env = os.environ if env is None else env
+                 send: Optional[Callable[[str, str, str], bool]] = None):
         self.instance = instance
-        self.url = (env.get("GOTIFY_URL") or "").rstrip("/")
-        self.token = env.get("GOTIFY_TOKEN") or ""
+        self.env = os.environ if env is None else env
         self.history = history or (lambda title, message: None)
-        self.send = send or self._gotify
+        self.send = send or self._notify
         self.active: Set[str] = set()
 
-    def raise_(self, key: str, title: str, message: str, priority: int = 6) -> None:
+    def raise_(self, key: str, title: str, message: str, kind: str = "warning") -> None:
+        """Send an alert, unless the one with this key is already out. title says what
+        happened ("no process script"), without the hopper's name: the message adds it.
+        kind is a notify type: warning, or failure, or info for news that's no problem."""
         if key in self.active:
             return
         self.active.add(key)
-        log.warning("%s: %s", title, message)
+        log.warning("%s: %s: %s", self.instance, title, message)
         self.history(title, message)
-        self.send(f"hopper {self.instance}: {title}", message, priority)
+        self.send(title, message, kind)
 
     def clear(self, key: str) -> None:
         self.active.discard(key)
 
-    def _gotify(self, title: str, message: str, priority: int) -> bool:
-        if not (self.url and self.token):
-            return False
-        body = json.dumps({"title": title, "message": message, "priority": priority}).encode()
-        req = urllib.request.Request(f"{self.url}/message", data=body, method="POST",
-                                     headers={"Content-Type": "application/json",
-                                              "X-Gotify-Key": self.token})
-        try:
-            with urllib.request.urlopen(req, timeout=10):
-                return True
-        except (urllib.error.URLError, OSError) as exc:
-            log.warning("couldn't send the alert to Gotify: %s", exc)
-            return False
+    def _notify(self, title: str, message: str, kind: str) -> bool:
+        result = notify.send(title, message, kind, name=self.instance, env=self.env)
+        if result.configured and not result.sent:
+            log.warning("%s: couldn't send the alert: %s", self.instance, result.message)
+        return result.sent

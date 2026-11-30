@@ -10,7 +10,7 @@ by writing one compose service; nearly everything below is set there.
 | the service's `volumes:` | the share, `/data`, the module at `/process`, `/postprocess`, Docker's socket | [3](#3-mounts) |
 | arguments in `HOPPER_PROCESS` and `HOPPER_POSTPROCESS` | a module's options for this hopper | [4](#4-arguments) |
 | set by hopper, read by scripts | the job a script is working on | [5](#5-what-hopper-sets-for-scripts) |
-| the service's `environment:` | settings of what ships with hopper (`GOTIFY_URL` ...) | [6](#6-what-ships-with-hopper) |
+| the service's `environment:` | where messages go (`APPRISE_URLS`), and settings of what ships with hopper (`JELLYFIN_URL` ...) | [6](#6-what-ships-with-hopper) |
 | the service's `environment:` | settings of the example modules (`FILEBOT_LICENSE` ...) | [7](#7-the-example-modules) |
 | other compose keys | restart, stopping, CPU and memory limits | [8](#8-compose-keys) |
 | requests, from the CLI or the web UI | start, pause, stop, retry, revert, reset, dry runs | [9](#9-at-run-time-requests) |
@@ -25,8 +25,9 @@ say) never needs a `HOPPER_` prefix, and must not have one: see the note
 under [section 1](#unknown-settings).
 
 [builtins.md](builtins.md) describes what ships with hopper (`move`,
-`delete`, `cleanup`, `gotify` ...), and [examples.md](examples.md) puts it
-all together.
+`delete`, `cleanup`, `notify` ...), [notifications.md](notifications.md)
+where a hopper's messages go, and [examples.md](examples.md) puts it all
+together.
 
 ---
 
@@ -72,11 +73,11 @@ Docker reads them on the NAS.
 | `HOPPER_PROCESS` | `.` | What runs, then its arguments: `. TheMovieDB "{ny} {vf}"`, `copy *.mkv`. The first word is `.` for the module at `/process` (its `process.sh`; `process` or the file's own name mean the same), or a script in hopper's library (`move`, also called `copy` and `rename`), or `none` (or `null`): nothing runs, and every file of a job is kept raw in the unprocessed folder. Unset, it's `.`, so a module that takes no arguments needs no setting. One command: new lines in it are only spaces, so a long one can be laid out on lines. |
 | `HOPPER_PROCESS_REPO` | (none: the module is whatever is mounted at `/process`) | The module from git: a URL, then `@` and a tag, branch or commit (without `@`, the default branch): `https://gitea.home.lan/doug/hopper-filebot.git@v1.3`, or a `file://` mirror on the NAS. With nothing mounted at `/process`, hopper clones it into the data folder (`/data/process`); a clone mounted at `/process` is used instead, and fast-forwarded when it's clean and behind. Checked when the hopper starts. See [scripts.md](scripts.md#a-module-from-git). |
 | `HOPPER_GIT_TOKEN_FILE` | (none) | A file holding a read-only token for `HOPPER_PROCESS_REPO` (a compose secret: `/run/secrets/gitea_ro`). Sent as an HTTP header, never in the URL. Only with `HOPPER_PROCESS_REPO`. |
-| `HOPPER_POSTPROCESS` | every script in `/postprocess` | The steps after each job, in order, separated by `;` or new lines, each with its arguments: `cleanup *.nfo; *; delete`. Each name is a built-in (`delete`, `cleanup`), a script in `/postprocess`, one in the module's own `postprocess/` folder, or one in hopper's library (`gotify`, `jellyfin`, `webhook`), looked for in that order; `*` is every script in `/postprocess`, in name order (never the module's: those run only when named). `none` (or `null`), alone: no steps. Unset, it's every script in `/postprocess` (no built-ins), so a hopper without that mount and without this setting runs nothing after a job. |
+| `HOPPER_POSTPROCESS` | every script in `/postprocess` | The steps after each job, in order, separated by `;` or new lines, each with its arguments: `cleanup *.nfo; *; delete`. Each name is a built-in (`delete`, `cleanup`), a script in `/postprocess`, one in the module's own `postprocess/` folder, or one in hopper's library (`notify`, `jellyfin`, `webhook`), looked for in that order; `*` is every script in `/postprocess`, in name order (never the module's: those run only when named). `none` (or `null`), alone: no steps. Unset, it's every script in `/postprocess` (no built-ins), so a hopper without that mount and without this setting runs nothing after a job. |
 
 Both are written as in a shell: spaces separate a script's arguments,
-quotes keep spaces inside one, `;` separates steps. `gotify jellyfin` is
-the gotify script with the argument "jellyfin"; `gotify; jellyfin` is two
+quotes keep spaces inside one, `;` separates steps. `notify jellyfin` is
+the notify script with the argument "jellyfin"; `notify; jellyfin` is two
 steps (`hopper check` warns about the first). In compose, a YAML block
 reads well:
 
@@ -87,7 +88,7 @@ HOPPER_PROCESS: >-
   text/{parent}/{name}  *.txt *.md
 HOPPER_POSTPROCESS: |
   cleanup *.nfo Sample/**
-  gotify problems
+  notify problems
   delete
 ```
 
@@ -104,7 +105,7 @@ settings, is in [builtins.md](builtins.md). In short:
 | `none` | either | nothing: every file kept raw / no steps |
 | `delete [globs]` | postprocess | removes this job's originals from the input folder (default: all) |
 | `cleanup [globs]` | postprocess | throws away this job's matching leftovers (default: the junk list) |
-| `gotify`, `jellyfin`, `webhook` | postprocess | a message, a library scan, a JSON POST |
+| `notify`, `jellyfin`, `webhook` | postprocess | a message, a library scan, a JSON POST |
 | `*` | postprocess | every script in `/postprocess` |
 
 `delete` and `cleanup` together are the one combination that removes
@@ -343,8 +344,8 @@ Read from the container's environment, so set them in the service's
 
 | Variable | Read by | Default | Meaning |
 |---|---|---|---|
-| `GOTIFY_URL`, `GOTIFY_TOKEN` | `gotify`, and hopper's own alerts | (none: alerts only logged) | Gotify's address (`http://gotify.home.lan`) and an application token. |
-| `GOTIFY_PRIORITY` | `gotify` | `5` | A failed job is sent 3 higher (8). |
+| `APPRISE_URLS` | every message: hopper's own alerts, `notify`, `hopper notify`, a module's `notify` | (none: alerts only logged, nothing sent) | One or more [Apprise URLs](https://appriseit.com/services/), separated by spaces, commas or new lines: `gotify://gotify.home.lan/${GOTIFY_TOKEN}`. Secrets come from `.env`; never put one in a `HOPPER_` setting, which the web UI shows. See [notifications.md](notifications.md). |
+| `APPRISE_STORAGE_PATH` | Apprise | (none: it keeps nothing) | A folder for Apprise's cache, which a few services use to stay logged in: `/data/apprise`. |
 | `JELLYFIN_URL`, `JELLYFIN_TOKEN` | `jellyfin` | (required by it) | Jellyfin's address and an API key (Dashboard > API Keys). |
 | `WEBHOOK_URL` | `webhook` | (its argument) | Where to POST the job's summary, if not given as the argument. |
 | `CLEANUP_PATTERNS` | the `cleanup` built-in | `*.nfo *.sfv *.srr *.url *.lnk *.exe *.md5 *.par2 Thumbs.db .DS_Store *sample.* *sample/**` | Globs separated by spaces, when the step is given none. |
@@ -357,7 +358,7 @@ And their arguments:
 | `none` (`null`) | either | none, and alone |
 | `delete` | built-in step | `[GLOB...]`, default `*` |
 | `cleanup` | built-in step | `[GLOB...]`, default `CLEANUP_PATTERNS`, else the junk list |
-| `gotify` | postprocess | `[problems]`: only jobs that failed or left files |
+| `notify` | postprocess | `[problems]`: only jobs that failed or left files |
 | `jellyfin` | postprocess | none |
 | `webhook` | postprocess | `[URL]` |
 | `*` | postprocess | none: every script in `/postprocess` |
@@ -442,6 +443,10 @@ Reading commands: `status`, `jobs [--dry] [--limit N] [--before ID]`,
 `unprocessed [--limit N]`, `history [--job JOB] [--limit N] [--before ID]`,
 `scripts`, `report JOB`, `check`, `health [--max-age SECONDS]`, `version`.
 A job is named in full (`movies-0017`) or by number (`17`, `dry-3`).
+
+Sending: `notify [--type info|success|warning|failure] TITLE [BODY]`, a
+message to the places in `APPRISE_URLS` (`BODY` `-` reads standard input;
+[notifications.md](notifications.md#hopper-notify)).
 
 The container's own: `run` (the manager; the default command) and
 `links [--root DIR]` (section 2). The web UI is another image's command

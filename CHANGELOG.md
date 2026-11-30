@@ -3,6 +3,48 @@
 What changed in each version, and what to do when upgrading. The docs
 describe the current version only; this is where the older names live.
 
+## 0.6.0
+
+**Every message through Apprise.** A hopper's messages (its own alerts, the
+message after each job, and now anything a module wants to say) all go to
+one place: the services in `APPRISE_URLS`, one or more
+[Apprise](https://appriseit.com/services/) URLs, each written as Apprise
+documents it for that service. Gotify, ntfy, Discord, Telegram, Pushover,
+email and many more are a line each. [docs/notifications.md](docs/notifications.md)
+has setting it up.
+
+- `hopper notify [--type info|success|warning|failure] TITLE [BODY]`: a
+  message, from you or any script, to the same place. It says where it
+  went (`notify: sent to gotify`) or why it didn't.
+- The **`notify`** step replaces `gotify`, with the same message and the same
+  `problems` argument. It's sent as a success, a warning (files left over)
+  or a failure, the type services like Discord show as a color.
+- Modules get **`notify`** in `_hopper.sh`: `hopper notify` under hopper,
+  printed by hand, and it never stops the script. Refresh the copy in a
+  module of your own's repository (`tools/module-repo`) to use it.
+- `hopper check` asks Apprise how many of the URLs it understands, and says
+  where messages go by scheme only. URLs hold tokens, so nothing hopper
+  shows, logs or records has more of them than that, and Apprise gets them
+  in its environment, not its command line.
+- The image carries Apprise (`APPRISE_VERSION`, 2.3.0) in its own venv; the
+  web UI's image doesn't.
+- Alert titles lose the doubled name: `hopper movies: no process script`,
+  not `hopper movies: movies: no process script`. Their history lines read
+  `no process script: ...`.
+
+Upgrading:
+
+| Up to 0.5 | From 0.6 |
+|---|---|
+| `GOTIFY_URL: http://gotify.home.lan`, `GOTIFY_TOKEN` | `APPRISE_URLS: gotify://gotify.home.lan/${GOTIFY_TOKEN}` (`https://` is `gotifys://`; a port or a path stays) |
+| the `gotify` step, `gotify problems` | `notify`, `notify problems` |
+| `GOTIFY_PRIORITY: 5` | `?priority=normal` on the URL |
+| a failed job sent 3 priorities higher | the URL's priority, like every message; the type is failure, and the title says failed |
+
+A hopper still naming `gotify` is told what to write instead, by `hopper
+check` and when a job reaches the step; `GOTIFY_URL` and the rest get a
+warning from `hopper check` and are otherwise ignored.
+
 ## 0.5.0
 
 **The web UI, refined.**

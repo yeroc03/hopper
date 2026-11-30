@@ -40,7 +40,8 @@ the next one's input, and a compose file of hoppers is a pipeline.
 
 - [Examples](docs/examples.md): hoppers to copy, from the smallest to pipelines of several
 - [Parameters](docs/parameters.md): every setting and mount, and where it's set
-- [What ships with hopper](docs/builtins.md): `copy`/`move`/`rename`, `none`, `delete`, `cleanup`, `gotify` ...
+- [What ships with hopper](docs/builtins.md): `copy`/`move`/`rename`, `none`, `delete`, `cleanup`, `notify` ...
+- [Notifications](docs/notifications.md): every message a hopper sends, to Gotify, ntfy, Discord, email ... through Apprise: one line in `APPRISE_URLS`
 - [Writing modules](docs/scripts.md): `process.sh INPUT OUTPUT [arguments]`, the template, postprocess steps, tool containers, testing by hand
 - [Design](docs/design.md): how it works and why
 - [Web UI](docs/web.md): one page per group, from its own image: its pipelines side by side, every job's changes, revert
@@ -120,6 +121,10 @@ this repo's `examples/modules`.
 
 2. **FileBot's license** goes in `.env` as one line of base64:
    `base64 -w0 FileBot_License_P1234567.psm`. Never in a repo.
+   **Gotify's token** goes there too (`GOTIFY_TOKEN`, an application's):
+   `compose.yaml` sends every hopper's messages to Gotify through
+   `APPRISE_URLS`, and any other service is a line of its own
+   ([notifications](docs/notifications.md)).
 
 3. **Build the images** (both, `hopper` and `hopper-web`):
 
@@ -191,6 +196,7 @@ in `~/.profile`), then `hopper NAME COMMAND`:
 | `hopper movies dry-run --wait` | run the process over the input folder, place nothing, show what would happen |
 | `hopper movies dry-run --source /volume2/movies/sorted --wait` | ... or over the library itself |
 | `hopper movies check` | check everything again |
+| `hopper movies notify "a test" "hello"` | send a message where the hopper sends its own ([notifications](docs/notifications.md)) |
 
 Add `--json` to any reading command for machine-readable output.
 
@@ -260,8 +266,8 @@ Any tool container still running (there shouldn't be one) carries a
 
 ```bash
 cd tests && python3 -m unittest          # everything; no Docker, no NAS needed
-python3 -m pyflakes hopper tests scripts/process/move.py template/_each.py   # lint (pip install pyflakes)
-shellcheck -x scripts/postprocess/*.sh template/*.sh examples/modules/*/*.sh examples/modules/*/*/*.sh tools/*
+python3 -m pyflakes hopper tests tests/bin/apprise scripts/process/move.py template/_each.py   # lint (pip install pyflakes)
+shellcheck -x scripts/postprocess/*.sh template/*.sh examples/modules/*/*.sh examples/modules/*/*/*.sh tools/* tests/bin/hopper
 ```
 
 The tests drive the real manager loop with a fake clock, real scripts and

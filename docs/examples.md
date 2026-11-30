@@ -21,8 +21,7 @@ x-env: &env
   PUID: ${PUID:?set PUID}           # hopper starts as root, then runs as this user
   PGID: ${PGID:?set PGID}
   TZ: America/New_York              # for log times and dates in names
-  GOTIFY_URL: ${GOTIFY_URL:-}       # hopper's own alerts, and the gotify step
-  GOTIFY_TOKEN: ${GOTIFY_TOKEN:-}
+  APPRISE_URLS: gotify://gotify.home.lan/${GOTIFY_TOKEN}   # where every message goes
 ```
 
 And every hopper has the same kinds of mount: its share, once, at its own
@@ -299,7 +298,7 @@ _upload ─[sort: move by kind]─► _sorted/pic  ─[photos: by month]──�
         pic/{parent}/{name}     *.jpg *.jpeg *.heic *.png
         text/{parent}/{name}    *.txt *.md *.pdf
         video/{parent}/{name}   *.mp4 *.mov *.mkv
-      HOPPER_POSTPROCESS: delete; gotify problems
+      HOPPER_POSTPROCESS: delete; notify problems
     volumes:
       - /volume2/home:/volume2/home
       - /volume1/docker/hopper/home/sort/data:/data
@@ -366,7 +365,7 @@ you (SMB) ─► _personal ─[encode: AV1]─► _encoded ─[dated: date in fr
       HOPPER_OUTPUT: _encoded                       # dated's input
       HOPPER_UNPROCESSED: _unsorted
       HOPPER_PROCESS: . -c:v libsvtav1 -crf 32 -preset 6 -c:a copy     # . is the module
-      HOPPER_POSTPROCESS: gotify problems           # failures only: dated announces the rest
+      HOPPER_POSTPROCESS: notify problems           # failures only: dated announces the rest
       HOPPER_MAX_FILES: "1"                         # one video per job: a restart redoes one encode
       HOPPER_PROCESS_TIMEOUT_MINUTES: "0"           # encodes take as long as they take
       FFMPEG_IMAGE: lscr.io/linuxserver/ffmpeg:latest   # pin a version built with SVT-AV1
@@ -388,7 +387,7 @@ you (SMB) ─► _personal ─[encode: AV1]─► _encoded ─[dated: date in fr
       HOPPER_OUTPUT: sorted
       HOPPER_UNPROCESSED: _unsorted
       HOPPER_PROCESS: rename "{parent}/{mtime:%Y-%m-%d} {name}"
-      HOPPER_POSTPROCESS: delete; gotify            # empties _encoded
+      HOPPER_POSTPROCESS: delete; notify            # empties _encoded
       HOPPER_QUIET_SECONDS: "30"
     volumes:                                        # no socket: rename runs inside hopper
       - /volume2/movies:/volume2/movies
@@ -438,7 +437,7 @@ result is a journal: one folder per batch, holding what arrived together.
       HOPPER_INPUT: /volume2/sync/_download         # Syncthing's, left exactly as it is
       HOPPER_UNPROCESSED: _arrivals                 # _arrivals/journal-0001, journal-0002 ...
       HOPPER_PROCESS: none
-      HOPPER_POSTPROCESS: gotify                    # a message per batch
+      HOPPER_POSTPROCESS: notify                    # a message per batch
     volumes:
       - /volume2/sync:/volume2/sync
       - /volume1/docker/hopper/home/journal/data:/data
@@ -488,7 +487,7 @@ services:
       HOPPER_OUTPUT: sorted
       HOPPER_UNPROCESSED: _unsorted
       HOPPER_PROCESS: '. TheMovieDB "{ny} {vf}"'
-      HOPPER_POSTPROCESS: cleanup; gotify; jellyfin   # no delete: _download stays as Syncthing has it
+      HOPPER_POSTPROCESS: cleanup; notify; jellyfin   # no delete: _download stays as Syncthing has it
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - /volume2/movies:/volume2/movies
@@ -505,7 +504,7 @@ services:
       HOPPER_OUTPUT: sorted
       HOPPER_UNPROCESSED: _unsorted
       HOPPER_PROCESS: '. TheTVDB "{ny}/{n} - {s00e00} - {t}"'
-      HOPPER_POSTPROCESS: cleanup; gotify; jellyfin
+      HOPPER_POSTPROCESS: cleanup; notify; jellyfin
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - /volume2/tv:/volume2/tv
@@ -548,7 +547,7 @@ genres from Last.fm, a looser match threshold).
       HOPPER_INPUT: /volume2/music/_download
       HOPPER_OUTPUT: sorted
       HOPPER_UNPROCESSED: _unsorted
-      HOPPER_POSTPROCESS: cleanup; gotify problems    # only hear about albums it skipped
+      HOPPER_POSTPROCESS: cleanup; notify problems    # only hear about albums it skipped
       HOPPER_QUIET_SECONDS: "300"                     # albums arrive track by track
       BEETS_IMAGE: lscr.io/linuxserver/beets:latest
     volumes:
@@ -596,7 +595,7 @@ module's mount.
       HOPPER_POSTPROCESS: |
         cleanup *.nfo *.url *.sfv *.jpg
         calibre-add
-        gotify
+        notify
       CALIBRE_LIBRARY: /volume2/books/_calibre
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
@@ -614,7 +613,7 @@ module's mount.
 ```yaml
       HOPPER_POSTPROCESS: |
         cleanup
-        gotify problems                 # only failures and leftovers
+        notify problems                 # only failures and leftovers
         jellyfin                        # a library scan when something was placed
         webhook https://n8n.home.lan/webhook/hopper
       JELLYFIN_URL: ${JELLYFIN_URL}
@@ -655,9 +654,9 @@ drop scripts in:
 ```
 
 Or name them one by one, mixed with built-ins and library scripts:
-`HOPPER_POSTPROCESS: delete; 10-ntfy; gotify problems`. A name matches a
-file's whole name, with or without its extension, so `10-ntfy`, not
-`ntfy`. And `gotify jellyfin` is gotify with the argument "jellyfin":
+`HOPPER_POSTPROCESS: delete; 10-backup; notify problems`. A name matches a
+file's whole name, with or without its extension, so `10-backup`, not
+`backup`. And `notify jellyfin` is notify with the argument "jellyfin":
 two steps need a `;`.
 
 A step may delete leftovers in its first argument (the job's unprocessed

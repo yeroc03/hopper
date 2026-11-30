@@ -21,7 +21,7 @@
 #   container      HOPPER_CONTAINER, for docker run --name
 #   workspace      HOPPER_WORKSPACE: what the module keeps between jobs (a cache)
 #
-# and two functions:
+# and three functions:
 #
 #   in_job PATH                where a tool container sees PATH, when the job
 #                              folder is mounted once, at /scratch/job.
@@ -34,6 +34,12 @@
 #                              this file): what SCRIPT leaves in OUTDIR goes
 #                              to output; a file it fails on stays, with the
 #                              script's last line as the reason
+#   notify [--type TYPE] TITLE [BODY]
+#                              a message, sent where the hopper sends its own
+#                              (hopper notify, to APPRISE_URLS); TYPE is info
+#                              (the default), success, warning or failure. A
+#                              message that can't be sent never stops the
+#                              script, and by hand it's only printed
 #
 # Mount the job folder once, never input and output separately: a move
 # between two mounts is a copy and a delete, and hopper, which follows files
@@ -105,4 +111,17 @@ each_file() {
     local script=${1:?each_file: give the script to run for each file}
     shift
     python3 "$_hopper_here/_each.py" "$input" "$output" "$script" "$@"
+}
+
+notify() {
+    if [[ ${HOPPER_ENABLED:-} == 1 ]]; then
+        hopper notify "$@" || echo "$(basename "$0"): that message wasn't sent" >&2
+        return 0
+    fi
+    local type=info
+    case ${1:-} in
+        --type=*) type=${1#--type=}; shift ;;
+        --type)   type=${2:-info}; shift $(( $# > 1 ? 2 : 1 )) ;;
+    esac
+    echo "notify ($type): $*" >&2
 }

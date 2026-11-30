@@ -32,7 +32,7 @@ books:
     HOPPER_INPUT: /volume2/books/_download
     HOPPER_OUTPUT: sorted
     HOPPER_MAX_FILES: "25"
-    HOPPER_POSTPROCESS: cleanup; calibre-add; gotify
+    HOPPER_POSTPROCESS: cleanup; calibre-add; notify
   volumes:
     - /var/run/docker.sock:/var/run/docker.sock
     - /volume2/books:/volume2/books

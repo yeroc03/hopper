@@ -336,8 +336,7 @@ class Lifecycle:
         if isinstance(entry, scripts.Missing):
             run_id = self.db.post_runs.start(job.id, job.post_index, entry.name)
             self.db.post_runs.finish(run_id, None, entry.message)
-            self.alerts.raise_(f"post:{entry.name}", f"{self.cfg.name}: postprocess script missing",
-                               entry.message)
+            self.alerts.raise_(f"post:{entry.name}", "postprocess script missing", entry.message)
             self.db.jobs.update(job.id, post_index=job.post_index + 1)
             return
         if isinstance(entry, scripts.Builtin):

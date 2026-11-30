@@ -37,7 +37,7 @@ music:
     HOPPER_NAME: music
     HOPPER_INPUT: /volume2/music/_download
     HOPPER_OUTPUT: sorted
-    HOPPER_POSTPROCESS: cleanup; gotify
+    HOPPER_POSTPROCESS: cleanup; notify
   volumes:
     - /var/run/docker.sock:/var/run/docker.sock
     - /volume2/music:/volume2/music

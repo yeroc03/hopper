@@ -5,7 +5,7 @@
 # stay as they are; calibredb copies them into its own library. It's this
 # module's own step: hopper finds it here when it's named (no mount needed):
 #
-#   HOPPER_POSTPROCESS: cleanup; calibre-add; gotify
+#   HOPPER_POSTPROCESS: cleanup; calibre-add; notify
 #
 #   CALIBRE_LIBRARY    the library folder, default _calibre beside processed
 #   EBOOK_TOOLS_IMAGE  default ghcr.io/yeroc03/ebook-tools:latest (it has calibredb)

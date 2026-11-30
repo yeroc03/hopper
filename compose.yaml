@@ -33,6 +33,11 @@
 #    path to the tool containers they start, and Docker reads that path on
 #    the NAS, so it has to be the real one.
 #
+# Every message a hopper sends (its own alerts, the notify step, a module's)
+# goes to the places in APPRISE_URLS: one or more Apprise URLs, written as
+# Apprise documents each service (https://appriseit.com/services/), the token
+# from .env (docs/notifications.md).
+#
 # In Portainer: Stacks > Add stack > Repository (this repo), then fill in
 # the variables from .env.example.
 
@@ -49,8 +54,7 @@ x-env: &env                       # every hopper in the group
   PUID: ${PUID:?set PUID}         # hopper starts as root, sets up, then runs as this user
   PGID: ${PGID:?set PGID}
   TZ: ${TZ:-America/New_York}
-  GOTIFY_URL: ${GOTIFY_URL:-}     # hopper's own alerts, and the gotify step
-  GOTIFY_TOKEN: ${GOTIFY_TOKEN:-}
+  APPRISE_URLS: gotify://gotify.home.lan/${GOTIFY_TOKEN:?set GOTIFY_TOKEN}   # where messages go
   JELLYFIN_URL: ${JELLYFIN_URL:-}
   JELLYFIN_TOKEN: ${JELLYFIN_TOKEN:-}
 
@@ -69,7 +73,7 @@ services:
       HOPPER_OUTPUT: sorted                       # beside it: /volume2/movies/sorted
       HOPPER_UNPROCESSED: _unsorted
       HOPPER_PROCESS: '. TheMovieDB "{ny} {vf}"'     # . is the module at /process
-      HOPPER_POSTPROCESS: cleanup; gotify; jellyfin   # no delete: _download is Syncthing's
+      HOPPER_POSTPROCESS: cleanup; notify; jellyfin   # no delete: _download is Syncthing's
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - /volume2/movies:/volume2/movies           # the share, once, at its own path
@@ -86,7 +90,7 @@ services:
       HOPPER_OUTPUT: sorted
       HOPPER_UNPROCESSED: _unsorted
       HOPPER_PROCESS: '. TheTVDB "{ny}/{n} - {s00e00} - {t}"'   # same module, other arguments
-      HOPPER_POSTPROCESS: cleanup; gotify; jellyfin
+      HOPPER_POSTPROCESS: cleanup; notify; jellyfin
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - /volume2/tv:/volume2/tv
@@ -102,7 +106,7 @@ services:
       HOPPER_INPUT: /volume2/music/_download
       HOPPER_OUTPUT: sorted
       HOPPER_UNPROCESSED: _unsorted
-      HOPPER_POSTPROCESS: cleanup; gotify; jellyfin
+      HOPPER_POSTPROCESS: cleanup; notify; jellyfin
       BEETS_IMAGE: lscr.io/linuxserver/beets:latest   # beets' settings: the module's _beets.yaml
     volumes:                                      # no arguments: HOPPER_PROCESS unset is .
       - /var/run/docker.sock:/var/run/docker.sock
@@ -122,7 +126,7 @@ services:
       HOPPER_POSTPROCESS: |                       # one step per line works too
         cleanup "*.nfo" "*.url" "*.sfv"
         calibre-add
-        gotify
+        notify
       HOPPER_MAX_FILES: "25"                      # ebook-tools is slow
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock

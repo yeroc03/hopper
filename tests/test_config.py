@@ -32,12 +32,12 @@ class EnvTests(unittest.TestCase):
 
     def test_steps_are_command_lines(self):
         cfg = load({**BASE, "HOPPER_PROCESS": 'rename "{date:%Y %m} {name}"',
-                    "HOPPER_POSTPROCESS": "cleanup '*.nfo' '*.txt'; gotify problems\njellyfin"})
+                    "HOPPER_POSTPROCESS": "cleanup '*.nfo' '*.txt'; notify problems\njellyfin"})
         self.assertEqual(cfg.process, ("rename", "{date:%Y %m} {name}"))
         self.assertEqual(cfg.postprocess,
-                         (("cleanup", "*.nfo", "*.txt"), ("gotify", "problems"), ("jellyfin",)))
-        cfg = load({**BASE, "HOPPER_POSTPROCESS": 'cleanup "a;b";; gotify'})
-        self.assertEqual(cfg.postprocess, (("cleanup", "a;b"), ("gotify",)))
+                         (("cleanup", "*.nfo", "*.txt"), ("notify", "problems"), ("jellyfin",)))
+        cfg = load({**BASE, "HOPPER_POSTPROCESS": 'cleanup "a;b";; notify'})
+        self.assertEqual(cfg.postprocess, (("cleanup", "a;b"), ("notify",)))
         with self.assertRaisesRegex(ConfigError, "one script"):
             load({**BASE, "HOPPER_PROCESS": "copy; none"})
         with self.assertRaisesRegex(ConfigError, "quotation"):

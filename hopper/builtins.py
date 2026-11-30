@@ -3,7 +3,7 @@
 Deleting is hopper's job, never a script's: hopper knows each input's identity
 and outcome, and it is the only thing that changes files. So the two steps
 that delete are built in, and named in ``HOPPER_POSTPROCESS`` like any other
-step: ``cleanup; delete; gotify``.
+step: ``cleanup; delete; notify``.
 
 They are one operation on two folders: remove this job's files that match
 some globs. A step's globs name what it acts on, as a shell command's

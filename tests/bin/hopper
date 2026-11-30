@@ -1,0 +1,7 @@
+#!/bin/bash
+# A stand-in for the hopper command the image installs, for tests: this
+# repository's own hopper package, so scripts that run `hopper notify` (the
+# notify step, a module's notify) run the code under test.
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+export PYTHONPATH="$here/../..${PYTHONPATH:+:$PYTHONPATH}"
+exec python3 -m hopper "$@"

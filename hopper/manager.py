@@ -147,7 +147,7 @@ class Manager:
             return True
         except Exception as exc:                       # the loop must go on
             log.exception("%s: %s", self.cfg.name, exc)
-            self.alerts.raise_("error", f"{self.cfg.name}: error", f"{type(exc).__name__}: {exc}")
+            self.alerts.raise_("error", "error", f"{type(exc).__name__}: {exc}", kind="failure")
             if fn == self.turn:
                 self.db.state.set_status(Status.ERROR, f"{type(exc).__name__}: {exc}")
                 self.resting_until = self.clock() + self.cfg.scan_seconds
@@ -175,7 +175,7 @@ class Manager:
             result = self.inventory.scan()
             if result.errors:
                 self.db.state.set_status(Status.UNAVAILABLE, result.errors[0])
-                self.alerts.raise_("unavailable", f"{cfg.name}: can't read the input folder",
+                self.alerts.raise_("unavailable", "can't read the input folder",
                                    "; ".join(result.errors[:3]))
                 if not cfg.input_dir.is_dir():
                     return
@@ -201,14 +201,14 @@ class Manager:
         try:
             found = repo.sync(self.cfg)
         except repo.RepoError as exc:
-            self.alerts.raise_("module", f"{name}: no module from git", str(exc))
+            self.alerts.raise_("module", "no module from git", str(exc))
             return
         self.module_synced = True
         self.alerts.clear("module")
         self.db.history.add("module", None, f"{self.cfg.process_repo}: {found.summary}")
         log.info("%s: module %s: %s", name, self.cfg.process_repo, found.summary)
         if found.dev:
-            self.alerts.raise_("dev", f"{name}: running dev code", found.summary)
+            self.alerts.raise_("dev", "running dev code", found.summary, kind="info")
         else:
             self.alerts.clear("dev")
 
@@ -227,7 +227,7 @@ class Manager:
         try:
             script = self.lifecycle.resolve()
         except scripts.ScriptError as exc:
-            self.alerts.raise_("script", f"{self.cfg.name}: no process script", str(exc))
+            self.alerts.raise_("script", "no process script", str(exc))
             return None
         self.alerts.clear("script")
         job = self.lifecycle.dispatch(script)
@@ -262,13 +262,13 @@ class Manager:
         problem = self.make_folders()
         if problem:
             self.db.state.set_status(Status.UNAVAILABLE, problem)
-            self.alerts.raise_("unavailable", f"{cfg.name}: folder unavailable", problem)
+            self.alerts.raise_("unavailable", "folder unavailable", problem)
             self.resting_until = self.clock() + cfg.scan_seconds
             return False
         holder = self.lock()
         if holder:
             self.db.state.set_status(Status.LOCKED, holder)
-            self.alerts.raise_("locked", f"{cfg.name}: locked", holder)
+            self.alerts.raise_("locked", "locked", holder)
             self.resting_until = self.clock() + cfg.scan_seconds
             return False
         self.alerts.clear("unavailable")

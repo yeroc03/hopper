@@ -13,7 +13,7 @@ postprocess scripts. Name them in `HOPPER_PROCESS` and
 | [`none`](#none) | process, postprocess | `none` (or `null`), alone | nothing: every file is set aside raw / no steps |
 | [`delete`](#delete-and-cleanup) | postprocess, built in | `delete [GLOB...]` | removes this job's originals from the input folder |
 | [`cleanup`](#delete-and-cleanup) | postprocess, built in | `cleanup [GLOB...]` | throws away this job's matching leftovers |
-| [`gotify`](#gotify) | postprocess | `gotify [problems]` | a message per job |
+| [`notify`](#notify) | postprocess | `notify [problems]` | a message per job, wherever the hopper sends its messages |
 | [`jellyfin`](#jellyfin) | postprocess | `jellyfin` | asks Jellyfin to scan, when something was placed |
 | [`webhook`](#webhook) | postprocess | `webhook [URL]` | POSTs a JSON summary of the job |
 | [`*`](#every-script-in-postprocess) | postprocess | `*`, alone in its step | every script in `/postprocess`, in name order |
@@ -212,7 +212,7 @@ With your input folder only ever changed by `delete`, `none` is useful:
 |---|---|---|---|
 | `none` | `none` | untouched | a journal: a raw copy of each batch, one folder per job |
 | `none` | `delete` | emptied | an inbox moved into a holding area, batch by batch |
-| `none` | `gotify` | untouched | the journal, and a message per batch |
+| `none` | `notify` | untouched | the journal, and a message per batch |
 | `none` | `cleanup` | untouched | the journal, without the junk |
 
 ---
@@ -236,7 +236,7 @@ HOPPER_POSTPROCESS: delete                       # every original of the job
 HOPPER_POSTPROCESS: delete *.mkv                 # only the videos' originals
 HOPPER_POSTPROCESS: cleanup                      # the junk list
 HOPPER_POSTPROCESS: cleanup *.txt *.aae Thumbs.db
-HOPPER_POSTPROCESS: cleanup; delete; gotify
+HOPPER_POSTPROCESS: cleanup; delete; notify
 ```
 
 Neither depends on the other, so their order doesn't matter. **Each alone
@@ -267,22 +267,27 @@ error.
 
 ---
 
-## gotify
+## notify
 
 ```
-gotify [problems]
+notify [problems]
 ```
 
-A message to Gotify for each job: what happened, counted, and the first
-few names that reached the library. A failed job is sent 3 higher (8 by
-default), with the reason. With `problems`, only jobs that failed or left
-files are sent.
+A message for each job: what happened, counted, and the first few names
+that reached the library. It goes where every message of the hopper's
+goes, the places in `APPRISE_URLS` (Gotify, ntfy, Discord, email ...),
+through `hopper notify`. A failed job is sent as a failure, with the
+reason; one that left files as a warning, with where they wait; the rest
+as a success. With `problems`, only jobs that failed or left files are
+sent. Without `APPRISE_URLS` it says so in the job's log, and succeeds.
 
 | Variable | Default | |
 |---|---|---|
-| `GOTIFY_URL` | required | `http://gotify.home.lan`; hopper's own alerts use it too |
-| `GOTIFY_TOKEN` | required | an application token |
-| `GOTIFY_PRIORITY` | `5` | |
+| `APPRISE_URLS` | (none: nothing sent) | one or more Apprise URLs: `gotify://gotify.home.lan/${GOTIFY_TOKEN}`; hopper's own alerts go there too |
+
+[notifications.md](notifications.md) has setting it up, a URL for each
+service, sending from a module, and upgrading from the `gotify` step it
+replaced.
 
 ## jellyfin
 
@@ -324,5 +329,5 @@ drop scripts into works without naming them. Alone in YAML, quote it:
 `HOPPER_POSTPROCESS: "*"`.
 
 A name in `HOPPER_POSTPROCESS` is looked for as a built-in (`delete`,
-`cleanup`), then in `/postprocess`, then in the library, so a `gotify.sh`
+`cleanup`), then in `/postprocess`, then in the library, so a `notify.sh`
 of yours replaces the library's.
