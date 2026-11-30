@@ -163,7 +163,7 @@ tests/          unittest; tests/bin has stand-ins for docker, FileBot, wrtag,
 ```
 cd tests && python3 -m unittest              # ~240 tests, about thirty seconds
 TEST_ROOT=/mnt/btr python3 -m unittest # on btrfs: real reflinks
-python3 -m pyflakes hopper tests scripts/process/move.py template/_each.py examples/modules/hopper-beets/_beets_report.py
+python3 -m pyflakes hopper tests scripts/process/move.py template/_each.py examples/modules/hopper-beets/_beets_report.py examples/modules/hopper-filebot/_ids.py
 shellcheck -x scripts/postprocess/*.sh template/*.sh examples/modules/*/*.sh examples/modules/*/*/*.sh tools/* tests/bin/docker
 ```
 
@@ -224,6 +224,16 @@ shellcheck -x scripts/postprocess/*.sh template/*.sh examples/modules/*/*.sh exa
   path): no module, no snapshot, exit 0, every file set aside.
 
 ## Things learned the hard way
+
+- FileBot in strict mode won't choose between two shows that fit a file
+  ("Multiple options for ambiguous file path: PATH: [A, B]") and exits 3
+  when it renamed nothing. hopper-filebot answers from `ids.txt` (yours to
+  write, in the workspace): a second run over the answered files, moved
+  inside the job folder into a release folder named with the ID, which
+  FileBot reads. The question is the set of candidates, in any order; the
+  candidates' IDs are looked up by `_lookup.groovy` (names passed in a file,
+  never as code). `tests/test_filebot_module.py`; the stand-in FileBot
+  (`tests/bin/fake-filebot`) does all of it.
 
 - ext4 hands a deleted inode number to the next new file at once. Without
   the generation check, an encode that replaced its source looked like the
@@ -317,7 +327,12 @@ shellcheck -x scripts/postprocess/*.sh template/*.sh examples/modules/*/*.sh exa
   taken out of the unprocessed folder by hand as `cleared`. 0.4.0 made the
   web UI its own image. Every version's changes: `CHANGELOG.md`.
 - To confirm on the NAS: the docker CLI against DSM's Docker
-  (`hopper check`), FileBot's exit codes for partial matches, that the
+  (`hopper check`), FileBot's exit codes for partial matches (no match is
+  exit 3 with "Failed to identify or process any files": seen on the NAS),
+  that FileBot reads `{tvdb-ID}` in a folder's name in strict mode (else
+  `FILEBOT_ID_MARKER=%dbid-%id`), the Groovy calls in hopper-filebot's
+  `_lookup.groovy` (`WebServices.TheTVDB.search`, `getSeriesInfo`; try
+  `lookup.sh`), that the
   linuxserver beets image runs as `--user` with `--entrypoint beet` (and
   finds `fpcalc` for chroma), wrtag's exit code for a refused match,
   reflinks on the media shares, an ffmpeg image with SVT-AV1 that runs as
