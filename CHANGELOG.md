@@ -3,6 +3,15 @@
 What changed in each version, and what to do when upgrading. The docs
 describe the current version only; this is where the older names live.
 
+## Unreleased
+
+**hopper-beets: the titlecase plugin works.** `lscr.io/linuxserver/beets`
+lacks the `titlecase` package, so beets skipped the plugin (`** error
+loading plugin titlecase`). The module now carries it in `_python/` (2.4.1,
+pure Python, MIT) and runs beets with `PYTHONPATH` pointing at the job's
+copy, apart from `pluginpath` (where a package named like a plugin would
+shadow it). No custom image, nothing downloaded per job.
+
 ## 0.5.0
 
 **The web UI, refined.**

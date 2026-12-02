@@ -36,6 +36,9 @@
 #   BEETS_CONFIG   a beets config file of yours, as hopper sees it, instead of
 #                  _beets.yaml
 #
+# _python/ beside it holds Python packages beets' plugins need that the image
+# lacks (titlecase, for the titlecase plugin); it goes on beets' PYTHONPATH.
+#
 # Needs _beets_report.py and _hopper.sh beside it. beets reads INPUT and
 # writes OUTPUT, with the folder they're both in mounted once (hopper's job
 # folder, or by hand any folder holding the two side by side):
@@ -101,6 +104,12 @@ fi
 
 mkdir -p "$beetsdir/plugins"
 cp -- "$here/_beets_report.py" "$beetsdir/plugins/hopperreport.py"
+# Packages for beets' plugins, apart from the plugins: beets looks in its
+# pluginpath first, so a titlecase package there would shadow the plugin.
+mkdir -p "$beetsdir/python"
+if [[ -d $here/_python ]]; then
+    cp -R -- "$here/_python/." "$beetsdir/python/"
+fi
 
 # The three layers: config.yaml (the defaults, and an include of yours, which
 # beats them), then hopper.yaml (beet -c; beets 2.14 takes only one -c).
@@ -148,5 +157,6 @@ EOF
 docker run --rm --label "$label" --name "$container-beets" \
     --user "$user" \
     --entrypoint beet -e HOME=/tmp -e BEETSDIR="$inside/beets" \
+    -e PYTHONPATH="$inside/beets/python" \
     -v "$job:$inside" \
     "$image" -c "$inside/beets/hopper.yaml" import "$input"

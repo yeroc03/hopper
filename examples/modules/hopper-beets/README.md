@@ -10,6 +10,7 @@ log says why (similarity, missing tracks, the MusicBrainz release it tried).
 process.sh              the entry hopper runs: process.sh INPUT OUTPUT (no arguments)
 _beets_report.py        a beets plugin that reports each album's decision
 _beets.yaml             your beets config: plugins, paths, thresholds, plugin settings
+_python/                Python packages beets' plugins need that the image lacks (titlecase)
 test.sh                 stand-ins for hopper's variables, for running by hand
 _hopper.sh              the adapter (from hopper's template/; never edit it)
 ```
@@ -71,6 +72,21 @@ Two things learned checking the owner's config against beets 2.14:
   config.
 - `fetchart`'s `sources` must be a list (`[coverart, itunes, amazon]`):
   beets 2 reads a plain string as one source's name.
+
+## Plugins the image can't load
+
+Some of beets' own plugins need a Python package that
+`lscr.io/linuxserver/beets` doesn't install. The `titlecase` plugin is one:
+without the `titlecase` package, beets prints `** error loading plugin
+titlecase`, carries on without it, and nothing is title-cased.
+
+`_python/` carries such packages, pure Python only. Each job copies it into
+its beets folder and runs beets with `PYTHONPATH` pointing there, so the
+image stays linuxserver's and nothing is downloaded per job. To add a
+package, put its import folder in `_python/` (from the package's sdist or
+wheel, with its license) and list it in `_python/README.md`. A package with
+compiled parts has to match the image's Python, so it belongs in an image
+built on linuxserver's instead.
 
 `acoustid.apikey` is only for `beet submit`, never for importing, so it's
 left out; a key doesn't belong in a repo anyway.

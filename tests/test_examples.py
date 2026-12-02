@@ -123,6 +123,24 @@ class ExampleTests(unittest.TestCase):
         self.assertIn(f"--name hopper-{job.name}-beets", runs[0])
         self.assertEqual(runs[0].count(" -v "), 1)
         self.assertIn(f"{env.scratch / job.name}:/scratch/job", runs[0])
+        # The module's _python/ (titlecase, for the plugin) on beets' path, apart from the plugins.
+        self.assertIn("-e PYTHONPATH=/scratch/job/beets/python", runs[0])
+
+    def test_music_python_packages(self):
+        """_python/ carries the titlecase package the image lacks, pure Python:
+        small words lower, a word in capitals kept. A title all in capitals
+        the package recases; the plugin's all_caps: yes is what keeps it."""
+        python = MODULES / "hopper-beets" / "_python"
+        code = ("import titlecase, sys; print(titlecase.__file__);"
+                "[print(titlecase.titlecase(t)) for t in sys.argv[1:]]")
+        result = subprocess.run(
+            ["python3", "-I", "-c", f"import sys; sys.path.insert(0, {str(python)!r}); {code}",
+             "dance the night away", "I CAN'T STOP ME", "Like OOH-AHH"],
+            capture_output=True, text=True, check=True)
+        where, *titles = result.stdout.splitlines()
+        self.assertTrue(where.startswith(str(python)), where)
+        self.assertEqual(titles, ["Dance the Night Away", "I Can't Stop Me", "Like OOH-AHH"])
+        self.assertTrue((python / "titlecase" / "LICENSE.txt").is_file())
 
     def test_music_without_a_config(self):
         """The module's own defaults: flat names, musicbrainz and chroma."""
