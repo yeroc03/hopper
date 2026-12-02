@@ -375,7 +375,8 @@ for running it by hand.
 | `hopper-filebot` | `FILEBOT_LICENSE` | **required** | Your license: the `.psm` file's contents as one line of base64 (`base64 -w0 FileBot_License_P1234567.psm`), or the file's NAS path. Written to `filebot/license.psm` in the workspace, readable only by you. |
 | | `FILEBOT_IMAGE` | `rednoah/filebot:latest` | Pin a version you've tested. |
 | | `FILEBOT_CPUS` | no limit | `docker run --cpus` for FileBot. |
-| | arguments | | `DATABASE FORMAT`, both required: `TheMovieDB "{ny} {vf}"` |
+| | `FILEBOT_ID_MARKER` | `{%db-%id}` | How an ID is written in a folder's name for FileBot to read (`{tvdb-353712}`); `%dbid-%id` is FileBot's other spelling. Used for the answers in `ids.txt` (`filebot/ids.txt` in the workspace) to the files FileBot couldn't choose for: see the module's README. |
+| | arguments | | `DATABASE FORMAT [FILEBOT ARGUMENTS...]`, the first two required: `TheMovieDB "{ny} {vf}"`; anything after them goes to FileBot as it is |
 | `hopper-beets` | `_beets.yaml` | the owner's, in the module | Your beets config: plugins, paths, match thresholds, plugin settings. hopper's own needs (output folder, a throwaway library and log, a quiet moving import) win over it; everything else stands. |
 | | `BEETS_IMAGE` | `lscr.io/linuxserver/beets:latest` | |
 | | `BEETS_PLUGINS` | your config's plugins, else `musicbrainz chroma` | Instead of the config's plugins line. `musicbrainz` is added if missing: since beets 2 it's a plugin. |

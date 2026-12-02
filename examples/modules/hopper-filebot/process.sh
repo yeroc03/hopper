@@ -11,73 +11,132 @@
 # input/ to output/ under its new name; what it can't match stays in input/,
 # so it goes to the unprocessed folder, raw.
 #
-# Arguments: DATABASE FORMAT (both required).
+# When FileBot can't choose between two shows (or movies) for a file, it says
+# so and leaves the file. Your answers go in ids.txt, beside FileBot's state in
+# the workspace: a line per question, the ID you chose, then the candidates
+# (`353712 | DAN DA DAN | Dandan`). After FileBot's run, each file whose question
+# has an answer gets a second run, in a folder named with the ID, so FileBot
+# looks it up by ID; for the questions with none, the job's log and why.txt give
+# the lines you could add, with each candidate's ID (looked up by
+# _lookup.groovy). Then retry the job. See README.md, "When FileBot can't choose".
+#
+# Arguments: DATABASE FORMAT [FILEBOT ARGUMENTS...]. The first two are
+# required; anything after them goes to FileBot as it is, last, e.g.
+#   HOPPER_PROCESS: '. TheTVDB "{ny}/{n} - {s00e00} - {t}" --order Airdate --lang en'
+# except what the module sets itself (-rename -r --action --output --conflict
+# --db --format, and FileBot's other commands), which stops the job.
 #
 # Settings (environment, from compose and .env):
-#   FILEBOT_LICENSE  your license: the .psm file's contents as one line of base64
-#                    (base64 -w0 FileBot_License_P1234567.psm), or the NAS path
-#                    of the file. Required.
-#   FILEBOT_IMAGE    default rednoah/filebot:latest. Pin a version you've tested:
-#                    a FileBot that changes changes your library.
-#   FILEBOT_CPUS     how many CPUs FileBot may use (docker run --cpus), default: no limit
+#   FILEBOT_LICENSE    your license: the .psm file's contents as one line of base64
+#                      (base64 -w0 FileBot_License_P1234567.psm), or the NAS path
+#                      of the file. Required.
+#   FILEBOT_IMAGE      default rednoah/filebot:latest. Pin a version you've tested:
+#                      a FileBot that changes changes your library.
+#   FILEBOT_CPUS       how many CPUs FileBot may use (docker run --cpus), default: no limit
+#   FILEBOT_ID_MARKER  how an ID is written in a folder's name for FileBot to read,
+#                      %db and %id standing for the database and the ID; default
+#                      {%db-%id} ({tvdb-353712}); if your FileBot doesn't read
+#                      that, try %dbid-%id (tvdbid-353712)
 #
 # FileBot keeps its state (cache, logs, the license) in filebot/ in the
-# hopper's workspace, so it lasts between jobs.
+# hopper's workspace, so it lasts between jobs; ids.txt is there too.
 #
-# hopper's process.sh: $1 = input folder, $2 = output folder, then DATABASE FORMAT.
+# hopper's process.sh: $1 = input folder, $2 = output folder, then DATABASE FORMAT [...].
 # By hand: sudo ./process.sh /volume1/tmp/t/input /volume1/tmp/t/output TheMovieDB "{ny}"
 # (test.sh stands in for hopper).
 set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)     # the module's folder: helpers live beside it
 # shellcheck source-path=SCRIPTDIR source=_hopper.sh
-source "$here/_hopper.sh" "$1" "$2"         # job, user, label, container, workspace, in_job
-input=$(in_job "$1")
-output=$(in_job "$2")
+source "$here/_hopper.sh" "$1" "$2"         # input, output, job, user, label, container, workspace, in_job
 db=${3:?filebot: give the database (TheMovieDB, TheTVDB ...) as the first argument}
 format=${4:?filebot: give the naming format as the second argument}
-image=${FILEBOT_IMAGE:-rednoah/filebot:latest}
-data=$workspace/filebot
-mkdir -p "$data"
+shift 4
+extra=("$@")                                # the rest is FileBot's own: --lang de -non-strict ...
 
-# The license: a path is used as it is; anything else is base64, written into
-# FileBot's own folder on every run, so a renewed license is a new value in .env.
-license=${FILEBOT_LICENSE:?filebot: set FILEBOT_LICENSE (base64 -w0 your .psm file)}
-if [[ $license != /* ]]; then
-    if ! (umask 077; printf '%s' "$license" | base64 -d > "$data/license.psm.new" 2>/dev/null); then
-        rm -f "$data/license.psm.new"
-        echo "filebot: FILEBOT_LICENSE isn't a path or valid base64" >&2
-        exit 2
+# What the module owns: hopper follows each file by inode from input/ to
+# output/, so FileBot must move (not copy or link) into output/, never
+# overwrite, and work on input/ alone. DATABASE and FORMAT have their own
+# places. Everything else FileBot takes is yours. After -exec it's the
+# command's, not FileBot's, so the check stops there.
+for arg in "${extra[@]}"; do
+    case ${arg%%=*} in
+        -exec) break ;;
+        -rename|-r|--action|--output|--conflict|--db|--format|-check|-extract|-script|-get-subtitles|-list|-mediainfo|-revert|-find)
+            echo "filebot: $arg is the module's to set, not an extra argument" >&2
+            exit 2 ;;
+    esac
+done
+log=(--log info)                            # unless you gave your own --log
+for arg in "${extra[@]}"; do
+    [[ $arg == -exec ]] && break
+    [[ ${arg%%=*} == --log ]] && log=()
+done
+
+# shellcheck source-path=SCRIPTDIR source=_filebot.sh
+source "$here/_filebot.sh"                  # image, data, license; run_filebot, verdict, lookup_ids
+ids=$data/ids.txt                           # your answers: the module only reads it
+output_c=$(in_job "$output")                # the two folders as FileBot's container sees them
+input_c=$(in_job "$input")
+
+# The module's own folder in the job folder: FileBot's output, the second
+# run's files, the lookup. On the way out, whatever happened, a file waiting
+# for the second run goes back to input/, and the folder goes.
+scratch=$(mktemp -d "$job/.hopper-filebot.XXXXXX")
+own "$scratch"
+tidy() {
+    python3 "$here/_ids.py" restore --scratch "$scratch" || true
+    rm -f "$scratch"/{first,second,lookup}.log "$scratch"/{state.json,names.txt,found.tsv,lookup.groovy}
+    find "$scratch" -depth -type d -empty -delete 2>/dev/null || true
+    if [[ -e $scratch ]]; then
+        echo "filebot: $scratch still holds files: left as they are" >&2
     fi
-    mv "$data/license.psm.new" "$data/license.psm"
-    license=$data/license.psm
+}
+trap tidy EXIT
+
+rename_with_filebot() {                     # NAME FOLDER LOG: FileBot's -rename of FOLDER into output/
+    run_filebot "$1" "$3" -rename -r "$(in_job "$2")" \
+        --db "$db" --action move --conflict skip \
+        --output "$output_c" --format "$format" \
+        "${log[@]}" "${extra[@]}"
+}
+
+# 1. FileBot over everything that came.
+code=0
+rename_with_filebot "$container-filebot" "$input" "$scratch/first.log" || code=$?
+case $(verdict "$code" "$scratch/first.log") in
+    renamed) ;;
+    nothing) echo "filebot: renamed nothing (exit $code): no confident match" ;;
+    license) echo "filebot: license missing or expired" >&2
+             exit 2 ;;
+    *)       echo "filebot: failed with exit code $code" >&2
+             exit "$code" ;;
+esac
+
+# 2. The files FileBot couldn't choose for: those with an answer in ids.txt
+#    wait in the second run's folder, under a release folder named with the ID.
+python3 "$here/_ids.py" plan --log "$scratch/first.log" --scratch "$scratch" \
+    --input "$input" --container-input "$input_c" --job "$job" \
+    --db "$db" --ids "$ids" --marker "${FILEBOT_ID_MARKER:-}"
+
+# 3. FileBot again, over those, looking each up by its ID.
+second=skipped
+if [[ -d $scratch/second ]]; then
+    own "$scratch/second"
+    code=0
+    rename_with_filebot "$container-filebot-ids" "$scratch/second" "$scratch/second.log" || code=$?
+    second=$(verdict "$code" "$scratch/second.log")
+    case $second in
+        license) echo "filebot: license missing or expired" >&2
+                 exit 2 ;;
+        failed)  echo "filebot: the second run, by ID, failed with exit code $code"
+                 second=failed:$code ;;
+    esac
 fi
 
-limits=()
-[[ -n ${FILEBOT_CPUS:-} ]] && limits+=(--cpus "$FILEBOT_CPUS")
+# 4. The questions with no answer yet: their candidates' IDs, for the lines to suggest.
+if [[ -s $scratch/names.txt ]]; then
+    lookup_ids "$scratch" || echo "filebot: the lookup of the candidates' IDs failed (exit $?)"
+fi
 
-# The job folder is mounted once, so FileBot's move from input to output is
-# a rename and each file keeps its inode: that's how hopper knows which output
-# came from which input. Never mount the two separately. (Run by hand, the
-# folder holding INPUT and OUTPUT side by side is the job folder: see _hopper.sh.)
-# The FileBot image switches to PUID:PGID itself, so no --user here.
-code=0
-docker run --rm --label "$label" --name "$container-filebot" "${limits[@]}" \
-    -e PUID="${user%%:*}" -e PGID="${user##*:}" \
-    -v "$data:/data" \
-    -v "$license:/data/filebot/license.txt:ro" \
-    -v "$job:/scratch/job" \
-    "$image" \
-    -rename -r "$input" \
-    --db "$db" --action move --conflict skip \
-    --output "$output" --format "$format" \
-    --log info \
-    || code=$?
-
-case $code in
-    0)     ;;                       # renamed at least one file
-    1|100) echo "filebot: renamed nothing (exit $code): no confident match" ;;
-    2)     echo "filebot: license missing or expired" >&2
-           exit 2 ;;
-    *)     echo "filebot: failed with exit code $code" >&2
-           exit "$code" ;;
-esac
+# 5. What the second run didn't match back in input/, and every leftover's reason.
+python3 "$here/_ids.py" finish --scratch "$scratch" --second "$second"
