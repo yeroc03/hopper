@@ -52,8 +52,12 @@ elif [[ $image == *filebot* ]]; then
 elif [[ $image == *ffmpeg* ]]; then
     set -- "$here/fake-ffmpeg" "$@"
 fi
-translate() {
+translate() {                   # a container path as the host's; name=PATH (FileBot's --def) too
     local path=$1 mount host cont
+    if [[ $path =~ ^([A-Za-z_][A-Za-z0-9_]*)=(/.*)$ ]]; then
+        echo "${BASH_REMATCH[1]}=$(translate "${BASH_REMATCH[2]}")"
+        return
+    fi
     for mount in "${mounts[@]}"; do
         host=${mount%%:*}
         cont=${mount#*:}
@@ -72,5 +76,9 @@ done
 for i in "${envs[@]}"; do
     export "${i%%=*}=$(translate "${i#*=}")"
 done
+# The mounts, HOST:CONTAINER a line, for a stand-in that prints paths as the
+# container would see them (fake-filebot does, like FileBot).
+DOCKER_MOUNTS=$(printf '%s\n' "${mounts[@]}")
+export DOCKER_MOUNTS
 cd "$(translate "$workdir")"
 exec "${args[@]}"

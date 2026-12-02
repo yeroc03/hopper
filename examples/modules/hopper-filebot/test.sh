@@ -21,11 +21,14 @@ export HOPPER_USER=${HOPPER_USER:-${SUDO_UID:-$(id -u)}:${SUDO_GID:-$(id -g)}}
 # A label and a name for tool containers: docker ps --filter label=hopper.job=test
 export HOPPER_LABEL=${HOPPER_LABEL:-hopper.job=test}
 export HOPPER_CONTAINER=${HOPPER_CONTAINER:-hopper-test}
-# What the module keeps from one run to the next.
+# What the module keeps from one run to the next: FileBot's state, and ids.txt
+# in filebot/. To use a hopper's ids.txt by hand, give its workspace:
+# HOPPER_WORKSPACE=/volume2/tv/.hopper/tv
 export HOPPER_WORKSPACE=${HOPPER_WORKSPACE:-/tmp/hopper-test-workspace}
 
 # FileBot: your license (base64 -w0 your .psm, or the .psm's path), given on
-# the command line; the image; a CPU limit.
+# the command line; the image; a CPU limit; how an ID is written in a folder's name.
 export FILEBOT_LICENSE=${FILEBOT_LICENSE:-}
 export FILEBOT_IMAGE=${FILEBOT_IMAGE:-rednoah/filebot:latest}
 export FILEBOT_CPUS=${FILEBOT_CPUS:-}
+export FILEBOT_ID_MARKER=${FILEBOT_ID_MARKER:-}

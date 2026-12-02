@@ -527,6 +527,12 @@ Other formats are only other arguments:
 nothing to do with `move`'s fields.) Give FileBot fewer CPUs with
 `FILEBOT_CPUS: "2"`.
 
+When FileBot can't choose between two shows (or movies) for a file, it
+leaves the file, and the job's log lists the candidates with their IDs.
+You answer once, in `ids.txt` in the hopper's workspace, and retry the job;
+from then on the module answers that question itself. The module's README,
+"When FileBot can't choose", says how.
+
 ---
 
 ## 7. Music with beets
