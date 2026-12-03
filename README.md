@@ -289,4 +289,4 @@ asking it something.
 GitHub runs all of this on every push to `main` and every pull request
 (`.github/workflows/checks.yml`), including building both images from the
 real `Dockerfile`. It publishes nothing. hopper needs only Python's standard
-library (3.11 or later).
+library (3.13 or later).

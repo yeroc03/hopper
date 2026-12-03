@@ -8,7 +8,7 @@
 #                      (`docker build --target hopper -t hopper:test .`, and
 #                      `--target web -t hopper-web:test`)
 #   --base BASE        the image the tool containers run (it needs tar and gzip;
-#                      default python:3.12-slim-trixie). Without --image, test
+#                      default python:3.13-slim-trixie). Without --image, test
 #                      images are built on it instead: BASE plus hopper (and,
 #                      for the hopper, this machine's docker CLI), for machines
 #                      that can't build the real Dockerfile, like the Claude
@@ -39,7 +39,7 @@
 set -euo pipefail
 image=
 web_image=
-base=python:3.12-slim-trixie
+base=python:3.13-slim-trixie
 work=
 usage="usage: $0 [--image IMAGE --web-image IMAGE] [--base BASE] [WORK_FOLDER]"
 while (( $# > 0 )); do
@@ -127,7 +127,7 @@ docker image inspect "$base" > /dev/null 2>&1 || docker pull -q "$base"
 
 say "the library: copy and rename are move"
 checked=$(docker run --rm --entrypoint /usr/share/hopper/scripts/process/copy "$image" --check '*.mkv')
-[[ $checked == "copy: {parent}/{name} *.mkv" ]] || fail "copy in the image says: $checked"
+[[ $checked == "move: *.mkv -> {parent}/{name}" ]] || fail "copy in the image says: $checked"
 
 say "folders in $work"
 rm -rf "$work"

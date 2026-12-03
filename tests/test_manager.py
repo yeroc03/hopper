@@ -333,7 +333,7 @@ exit 3
         job = env.process()
         self.assertEqual(env.files(env.processed), {"Rel/a (new).mkv": "a"})
         self.assertEqual(job.command, ["rename", "{parent}/{stem} (new){suffix}"])
-        self.assertIn("rename: 1 moved, 0 left", env.log(job))
+        self.assertIn("move: 1 moved, 0 left", env.log(job))
         rid = inbox.submit(env.data / "requests", "dry_run", process="rename '{parent}/x {name}'",
                            source=str(env.processed))
         env.tick()

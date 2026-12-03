@@ -2,4 +2,4 @@
 and sends every file to one of two exits: processed (the library) or
 unprocessed (the job's leftovers, raw). See docs/design.md."""
 
-__version__ = "0.6.0"
+__version__ = "0.7.0"

@@ -9,7 +9,7 @@ postprocess scripts. Name them in `HOPPER_PROCESS` and
 
 | Name | Type | Invocation | Does |
 |---|---|---|---|
-| [`move`, `copy`, `rename`](#move-copy-rename) | process | `move [TEMPLATE] [GLOB...] [TEMPLATE GLOB...]...` | puts each file where a template says, choosing files with globs |
+| [`move`, `copy`, `rename`](#move-copy-rename) | process | `move [GLOB...] [TEMPLATE] [GLOB... TEMPLATE]...` | puts each file where a template says, choosing files with globs |
 | [`none`](#none) | process, postprocess | `none` (or `null`), alone | nothing: every file is set aside raw / no steps |
 | [`delete`](#delete-and-cleanup) | postprocess, built in | `delete [GLOB...]` | removes this job's originals from the input folder |
 | [`cleanup`](#delete-and-cleanup) | postprocess, built in | `cleanup [GLOB...]` | throws away this job's matching leftovers |
@@ -57,20 +57,25 @@ and what no glob names is left alone. Name the files you want.
 ## move, copy, rename
 
 ```
-move [TEMPLATE] [GLOB...] [TEMPLATE GLOB...]...
+move [GLOB...] [TEMPLATE] [GLOB... TEMPLATE]...
 ```
 
 One script, three names: write whichever says what you mean. It puts
 each file where a **template** says, and **globs** choose which files.
-Nothing is ever changed inside a file; only its name and folder.
+Rules read like `cp` and `mv`: the files, then where they go. Nothing is
+ever changed inside a file; only its name and folder.
 
 ```yaml
 HOPPER_PROCESS: copy                                          # everything, as it arrived
 HOPPER_PROCESS: copy *.mkv *.srt                              # those, as they arrived
 HOPPER_PROCESS: move {name}                                   # everything, folders dropped
 HOPPER_PROCESS: rename "{parent}/{date:%Y-%m-%d} {name}"      # a date in front of every name
-HOPPER_PROCESS: move "{mtime:%Y/%m}/{name}" *.jpg *.jpeg      # photos into month folders
+HOPPER_PROCESS: move *.jpg *.jpeg "{mtime:%Y/%m}/{name}"      # photos into month folders
 ```
+
+The three names are one operation because a module works on the job's own
+copies: your originals are only ever changed by the [`delete`](#delete-and-cleanup)
+step. `copy` then `delete` is, for your folders, a move.
 
 ### Fields
 
@@ -102,33 +107,46 @@ A field takes a format after a colon:
 
 Outside braces everything is literal, `%` included; `{{` and `}}` are a
 brace. A `/` makes folders. Empty folder parts are dropped, so
-`{parent}/{name}` at the top level is just the name.
+`{parent}/{name}` at the top level is just the name. A template needs at
+least one field: `scripts/{name}`, not `scripts/`.
 
 ### Rules
 
-A word with a `{field}` in it is a template, and starts a **rule**; the
-words after it are that rule's globs. Each file goes to the **first** rule
-whose globs name it, and is moved once.
+A word with a `{field}` in it is a template; any other word is a glob.
+Globs collect until a template closes the **rule**: those globs, to that
+template. Each file goes to the **first** rule whose globs name it, and is
+moved once.
 
 ```yaml
 HOPPER_PROCESS: >-
   move
-  pic/{parent}/{name}    *.jpeg *.jpg *.heic
-  text/{parent}/{name}   *.txt *.md
+  *.jpeg *.jpg *.heic   pic/{parent}/{name}
+  *.txt *.md            text/{parent}/{name}
   other/{parent}/{name}
 ```
 
-- **A rule with no globs takes every file left**, so it can only come
+- **A template with no globs takes every file left**, so it can only come
   last: it's the catch-all. Without one, a file no rule names stays, and
-  hopper sets it aside in the unprocessed folder with the reason ("not
-  named by move's globs").
-- **Globs before the first template** belong to `{parent}/{name}`: those
-  files are placed as they arrived. `copy *.mkv` is that rule alone.
+  hopper sets it aside in the unprocessed folder with the reason ("no rule
+  names it").
+- **Globs with no template after them** go to `{parent}/{name}`: those
+  files are placed as they arrived. `copy *.mkv` is that rule alone, and
+  `move *` places everything.
 - **No arguments at all**: every file, as it arrived.
+- **`""`, an empty glob**, names no file. It's allowed, with a warning
+  ("an empty glob names no file"): `move ""` places nothing, and every file
+  is set aside. In compose an empty glob is more often an unset variable
+  (`move "${TYPES}" books/{name}`), which the warning shows in the job's log.
 
 A long rule list reads best on lines. `HOPPER_PROCESS` is always one
 command, so new lines in it are only spaces: any YAML block (`>-` or `|`)
 works.
+
+**Up to 0.6 the template came first** (`move pic/{name} *.jpg`). Written
+that way now, a template is followed by globs that belong to the *next*
+template, and a template with no globs before it that isn't last is an
+error, so `hopper check` refuses an old setting rather than reading it
+some other way. Swap each template to the end of its globs.
 
 ### What stays, and why
 
@@ -139,7 +157,8 @@ A file stays where it is (so it's set aside, with the reason in
 - its new path is taken by an earlier file of the same job (the first, in
   name order, wins: `move {name}` with two `cover.jpg` in different
   folders keeps one);
-- the template gives it no usable path.
+- the template gives it no path inside the output (nothing left, or a `..`
+  made from a name).
 
 A name already taken **in the output folder** is hopper's to decide when
 it places the job: the same bytes make a duplicate, different bytes a
@@ -149,14 +168,15 @@ clash, which is set aside too. Nothing is ever overwritten.
 
 The rules are checked first, and a mistake moves nothing: the job fails
 and every file goes to unprocessed, raw. `hopper check` runs the same
-check at start (`move --check RULES`), so you see it before the first
-job:
+check at start (`move --check RULES`, which also prints each rule as
+`globs -> template`), so you see it before the first job:
 
 | Written | Said |
 |---|---|
 | `move {nmae}` | no field `{nmae}` (and the list of fields) |
 | `move "{name"` | expected `}` before end of string |
-| `move x/{name} y/{name} *.jpg` | `x/{name}` has no globs, so it takes every file and the rules after it would never be used |
+| `move *.{jpg,png} pics/{name}` | no field `{jpg,png}`: there are no braces in globs, write `*.jpg *.png` |
+| `move x/{name} *.jpg y/{name}` | `x/{name}` has no globs, so it takes every file and the rules after it would never be used |
 | `move /x/{name}`, `move ../{name}` | a template is a path inside the output |
 | `move "{stem:%Y}"` | a date format on a name |
 | `move "{{x}}"` | no field: write `{name}` (or another) |
@@ -164,11 +184,12 @@ job:
 ### Run by hand, and from your own module
 
 `move.py` keeps hopper's one contract, `move.py INPUT OUTPUT RULES...`,
-so it runs on any two folders, no hopper needed:
+so it runs on any two folders, no hopper needed (Python 3.13 or later; on
+an older system Python, `uv run move.py ...` fetches one):
 
 ```bash
 mkdir -p t/input t/output && cp ~/samples/* t/input/
-/volume1/docker/hopper/repo/scripts/process/move.py t/input t/output "{mtime:%Y/%m}/{name}" '*.jpg'
+/volume1/docker/hopper/repo/scripts/process/move.py t/input t/output '*.jpg' "{mtime:%Y/%m}/{name}"
 ```
 
 What it couldn't move it lists, and writes to `t/.reasons`. Quote the

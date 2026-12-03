@@ -1,51 +1,47 @@
 #!/usr/bin/env python3
-"""move (also copy and rename): put each file where a template says, choosing files with globs.
+# /// script
+# requires-python = ">=3.13"
+# ///
+"""move (also copy and rename, links to it): put each file where a template says,
+choosing files with globs. Runs on any two folders: move.py INPUT OUTPUT [GLOB...] [TEMPLATE]...
 
-    HOPPER_PROCESS: copy                                     everything, as it arrived
-    HOPPER_PROCESS: copy *.mkv *.srt                         those, as they arrived
-    HOPPER_PROCESS: rename "{parent}/{date:%Y-%m-%d} {name}"  a date in front of every name
-    HOPPER_PROCESS: move "{mtime:%Y/%m}/{name}" *.jpg *.jpeg  photos into month folders
-    HOPPER_PROCESS: move pic/{parent}/{name} *.jpg  text/{parent}/{name} *.txt *.md
+A module works on the job's own copies, so the three names do the same thing:
+your originals are only ever changed by the delete step.
 
-copy, move and rename are three names for this one script. Whichever you
-write, it works on the job's own copies: your input folder isn't touched
-(only the postprocess step delete removes originals).
+Rules read like cp and mv: the files, then where they go.
 
-The arguments are rules. A word with a {field} in it is a template and
-starts a rule; the words after it are its globs, naming the files it takes.
-Globs before the first template belong to {parent}/{name}: each file where
-it arrived. Each file goes to the first rule that names it; a rule with no
-globs takes every file left, so it can only come last. A file no rule names
-stays, and hopper sets it aside in the unprocessed folder with the reason.
+    move *.sh scripts/{name}                     the scripts into scripts/, flattened
+    move *.txt *.md {parent}/text/{name}         two kinds, one destination
+    move *.pdf {parent}/{stem}_{mtime}{suffix}   a date before the extension
+    move {mtime:%Y/%m}/{name}                    every file, into month folders
+    move                                         every file, as it arrived
+    move ""                                      nothing placed: every file left
+
+A token with a {field} in it is a destination; any other token is a glob. Globs collect
+until a destination closes the rule. Globs with no destination after them, or no tokens
+at all, place files as they arrived ({parent}/{name}). A destination with no globs
+takes every file left, so it can only come last. The first rule that names a file
+takes it; a file no rule names stays, with the reason.
 
 The fields, for a file that arrived as Taxes/w2.pdf:
 
-    {parent}   the folder it arrived in       Taxes    (at the top: nothing)
-    {name}     its name                       w2.pdf
-    {stem}     its name without the extension w2
-    {suffix}   the extension, with its dot    .pdf     (none: nothing)
-    {date}     when the job ran               {date:%Y-%m-%d} -> 2026-11-25
-    {mtime}    when the file was modified     {mtime:%Y/%m}   -> 2024/07
+    {parent}   the folder it arrived in        Taxes   (at the top: nothing)
+    {name}     its name                        w2.pdf
+    {stem}     its name without the extension  w2
+    {suffix}   the extension, with its dot     .pdf
+    {date}     when the job ran                {date:%Y-%m-%d}  -> 2026-11-25
+    {mtime}    when the file was modified      {mtime:%Y/%m}    -> 2024/07
 
-A field takes a format after a colon: strftime codes for {date} and {mtime}
-(alone they're %Y-%m-%d), Python's string formats for the others ({stem:.40}
-cuts a name to 40 characters). {{ and }} are a brace. The parts of a name
-are pathlib's: only the last extension counts (archive.tar.gz is archive.tar
-and .gz), and a name starting with a dot has none (.bashrc).
+A field takes a format after a colon: strftime codes for {date} and {mtime} (alone
+they're %Y-%m-%d), Python's string formats for the others ({stem:.40}). {{ and }}
+are a brace.
 
-Globs match the file's path where it arrived, case ignored: *.jpg is a name
-at any depth, Album/*.jpg a folder and a name, /*.jpg only at the top,
-Sample/** everything in a Sample folder (the same rule as hopper's built-in
-delete and cleanup).
+Globs are pathlib's (PurePath.full_match), matched against the file's path where it
+arrived, case ignored: *.jpg is a name at any depth, a leading / anchors at the top,
+** is any number of folders. Quote them when running this by hand.
 
-A file whose new path is taken (by an earlier file of the job, or something
-already in the output) stays, as does one whose template gives no path.
-
-hopper process script: $1 = the input folder, $2 = the output folder, then
-the rules. Run by hand, it moves between any two folders. --check RULES only
-checks the rules (hopper check runs it): exit 0 if they're fine.
+What a file couldn't be placed for goes, one line each, into the job's .reasons.
 """
-import fnmatch
 import os
 import shutil
 import string
@@ -53,183 +49,183 @@ import sys
 from datetime import datetime
 from pathlib import Path, PurePosixPath
 
+ME = "move"                                 # how its messages begin
 FIELDS = ("parent", "name", "stem", "suffix", "date", "mtime")
-TIMES = ("date", "mtime")
 DEFAULT_TEMPLATE = "{parent}/{name}"
-DEFAULT_TIME_FORMAT = "%Y-%m-%d"
 
 
 class RuleError(Exception):
     """The rules can't be used: nothing is moved."""
 
 
-# -- globs: the same as hopper.globs (a test keeps the two the same) --------------------------
+class Date:
+    """A time in a template: strftime codes as its format, %Y-%m-%d when there's none."""
+    def __init__(self, dt):
+        self.dt = dt
 
-def match(rel, pattern):
-    """Whether a relative path (with /) matches one glob."""
-    parts = [p.lower() for p in pattern.split("/") if p]
-    if not parts:
-        return False
-    if not pattern.startswith("/"):
-        parts = ["**"] + parts              # not anchored: it may start in any folder
-    return _match([n.lower() for n in rel.split("/") if n], parts)
+    def __format__(self, spec):
+        return self.dt.strftime(spec or "%Y-%m-%d")
 
 
-def _match(names, parts):
-    if not parts:
-        return not names
-    head, rest = parts[0], parts[1:]
-    if head == "**":
-        if not rest:                        # at the end: one or more parts
-            return len(names) > 0
-        return any(_match(names[i:], rest) for i in range(len(names) + 1))
-    return bool(names) and fnmatch.fnmatchcase(names[0], head) and _match(names[1:], rest)
+SAMPLE = {"parent": "a", "name": "b.c", "stem": "b", "suffix": ".c",
+          "date": Date(datetime(2026, 1, 2)), "mtime": Date(datetime(2026, 1, 2))}
 
 
-# -- rules ------------------------------------------------------------------------------------
+# -- the rules --------------------------------------------------------------------------------
 
-def parse_template(text):
-    """A template as [(literal, field or None, format)], checked."""
+def is_template(token):
+    return "{" in token or "}" in token
+
+
+def is_valid_template(text):
+    """Raise RuleError, saying what's wrong, if a destination can't be used."""
     try:
-        pieces = list(string.Formatter().parse(text))
+        fields = [f for _, f, _, _ in string.Formatter().parse(text) if f is not None]
     except ValueError as exc:
         raise RuleError(f"{text!r}: {exc}") from None
-    found = []
-    for literal, field, spec, conversion in pieces:
-        if field is not None:
-            if field not in FIELDS:
-                raise RuleError(f"{text!r}: no field {{{field}}}; the fields are "
-                                + " ".join("{%s}" % f for f in FIELDS))
-            if conversion or "{" in (spec or ""):
-                raise RuleError(f"{text!r}: {{{field}}} takes only a format after a colon")
-        found.append((literal, field, spec or ""))
-    if not any(field for _, field, _ in found):
+    for f in fields:
+        if f not in FIELDS:
+            raise RuleError(f"{text!r}: no field {{{f}}}; the fields are "
+                            + " ".join("{%s}" % f for f in FIELDS))
+    if not fields:
         raise RuleError(f"{text!r} has no field: write {{name}} (or another) for the file's name")
     if text.startswith("/") or ".." in text.split("/"):
-        raise RuleError(f"{text!r}: a template is a path inside the output (no leading /, no ..)")
-    sample = {f: datetime(2026, 1, 2, 3, 4, 5) if f in TIMES else "x" for f in FIELDS}
+        raise RuleError(f"{text!r}: a destination is a path inside the output (no leading /, no ..)")
     try:
-        fill(found, sample)
-    except (ValueError, TypeError) as exc:
+        text.format_map(SAMPLE)
+    except (ValueError, TypeError, KeyError, IndexError) as exc:
         raise RuleError(f"{text!r}: {exc}") from None
-    return found
 
 
-def parse(words):
-    """The rules, from the words after INPUT and OUTPUT: [(template text, parsed, [globs])]."""
-    rules = [[DEFAULT_TEMPLATE, parse_template(DEFAULT_TEMPLATE), []]]
-    for word in words:
-        if "{" in word or "}" in word:
-            rules.append([word, parse_template(word), []])
-        elif word == "":
-            raise RuleError("an empty glob names nothing")
+def parse(tokens):
+    """[(template, filter_pattern)], in order, checked."""
+    rules, filter_pattern = [], []
+    for token in tokens:
+        if is_template(token):
+            is_valid_template(token)
+            rules.append((token, filter_pattern))
+            filter_pattern = []
         else:
-            rules[-1][2].append(word)
-    if len(rules) > 1 and not rules[0][2]:
-        rules.pop(0)                        # no globs before the first template
-    for text, _parsed, globs in rules[:-1]:
-        if not globs:
+            if token == "":
+                print(f"{ME}: warning: an empty glob names no file", file=sys.stderr)
+            filter_pattern.append(token)
+    if filter_pattern or not rules:
+        rules.append((DEFAULT_TEMPLATE, filter_pattern))
+    for text, filter_pattern in rules[:-1]:
+        if not filter_pattern:
             raise RuleError(f"{text!r} has no globs, so it takes every file and the rules "
                             "after it would never be used: give it globs, or put it last")
     return rules
 
 
-def fill(parsed, values):
-    out = []
-    for literal, field, spec in parsed:
-        out.append(literal)
-        if field is not None:
-            value = values[field]
-            if field in TIMES and not spec:
-                spec = DEFAULT_TIME_FORMAT
-            out.append(format(value, spec))
-    return "".join(out)
+# -- one file ---------------------------------------------------------------------------------
+
+def match(rel, pattern):
+    """Whether a relative path (with /) matches one glob: pathlib's full_match, case
+    ignored, with a pattern that doesn't start with / allowed to start in any folder.
+    The same as hopper.globs.match (a test keeps the two the same)."""
+    if not pattern.strip("/"):
+        return False                        # "" and "/" name nothing
+    anchored = pattern if pattern.startswith("/") else "/**/" + pattern
+    return PurePosixPath("/" + rel).full_match(anchored, case_sensitive=False)
 
 
-def destination(parsed, rel, mtime, started):
-    """Where a file goes in the output, or None if the template gives no usable path."""
-    path = PurePosixPath(rel)
-    parent = str(path.parent)
-    values = {"parent": "" if parent == "." else parent, "name": path.name, "stem": path.stem,
-              "suffix": path.suffix, "date": started, "mtime": datetime.fromtimestamp(mtime)}
-    parts = [p for p in fill(parsed, values).split("/") if p not in ("", ".")]
-    if not parts or ".." in parts:
-        return None
-    return "/".join(parts)
+def destination(text, rel, mtime, started):
+    """The template filled in for one file, as a path inside the output, or None."""
+    p = PurePosixPath(rel)
+    values = {"parent": "" if p.parent == PurePosixPath(".") else str(p.parent),
+              "name": p.name, "stem": p.stem, "suffix": p.suffix,
+              "date": Date(started), "mtime": Date(datetime.fromtimestamp(mtime))}
+    parts = [x for x in text.format_map(values).split("/") if x not in ("", ".")]
+    return PurePosixPath(*parts) if parts else None
+
+
+def path_invalid(dst, output_dir):
+    """Why a file can't go to dst in output_dir, or None if it can."""
+    if dst is None:
+        return "the destination gives it no path"
+    if ".." in dst.parts:
+        return f"{dst} isn't inside the output"
+    if (output_dir / dst).exists(follow_symlinks=False):
+        return f"{dst} is taken by an earlier file"
+    return None
 
 
 # -- doing it ---------------------------------------------------------------------------------
 
+def shown(filter_pattern):
+    """Globs as a message shows them: an empty one as ''."""
+    return " ".join(repr(g) if g == "" else g for g in filter_pattern)
+
+
 def files_under(root):
-    found = []
-    for folder, dirs, names in os.walk(root):
-        dirs.sort()
-        for name in names:
-            found.append(os.path.relpath(os.path.join(folder, name), root).replace(os.sep, "/"))
-    return sorted(found)
+    return {PurePosixPath(os.path.relpath(os.path.join(d, n), root)).as_posix()
+            for d, _dirs, names in os.walk(root) for n in names}
+
+
+def run(input_dir, output_dir, rules):
+    started = datetime.now()                    # once: every file of the job gets one {date}
+    remaining = files_under(input_dir)
+    leftovers, moved = {}, 0
+    for text, filter_pattern in rules:
+        chosen = {f for f in remaining
+                  if not filter_pattern or any(match(f, g) for g in filter_pattern)}
+        for f in sorted(chosen):
+            dst = destination(text, f, (input_dir / f).lstat().st_mtime, started)
+            if reason := path_invalid(dst, output_dir):
+                leftovers[f] = reason
+                continue
+            (output_dir / dst).parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(input_dir / f, output_dir / dst)         # a rename: the file keeps its inode
+            moved += 1
+        remaining -= chosen
+    named = shown(g for _, fp in rules for g in fp)
+    for f in remaining:
+        leftovers[f] = f"no rule names it ({named})"
+    write_reasons(input_dir, leftovers)
+    print(f"{ME}: {moved} moved, {len(leftovers)} left")
+
+
+def write_reasons(input_dir, leftovers):
+    if not leftovers:
+        return
+    job = Path(os.environ.get("HOPPER_JOB_DIR") or input_dir.parent)
+    with open(job / ".reasons", "a") as fh:
+        for f, why in sorted(leftovers.items()):
+            fh.write(f"{escape(f)}\t{escape(why)}\n")
+            print(f"{ME}: left {f}: {why}")
 
 
 def escape(text):
     return text.replace("\\", "\\\\").replace("\t", "\\t").replace("\n", "\\n")
 
 
-def run(me, inp, out, rules, started):
-    job = Path(os.environ.get("HOPPER_JOB_DIR") or inp.parent)
-    taken = {}                              # new path -> the file that took it
-    moved, stayed = 0, []
-    for rel in files_under(inp):
-        rule = next((r for r in rules if not r[2] or any(match(rel, g) for g in r[2])), None)
-        if rule is None:
-            globs = " ".join(g for r in rules for g in r[2])
-            stayed.append((rel, f"not named by {me}'s globs ({globs})"))
-            continue
-        src = inp / rel
-        dst = destination(rule[1], rel, src.lstat().st_mtime, started)
-        if dst is None:
-            stayed.append((rel, f"{rule[0]} gives it no path"))
-        elif dst in taken:
-            stayed.append((rel, f"{dst} is taken by {taken[dst]}"))
-        elif os.path.lexists(out / dst):
-            stayed.append((rel, f"{dst} is already taken in the output"))
-        else:
-            try:
-                (out / dst).parent.mkdir(parents=True, exist_ok=True)
-                shutil.move(str(src), str(out / dst))
-            except OSError as exc:
-                stayed.append((rel, f"can't move it to {dst}: {exc.strerror or exc}"))
-                continue
-            taken[dst] = rel
-            moved += 1
-    if stayed:
-        with open(job / ".reasons", "a") as fh:
-            for rel, why in stayed:
-                fh.write(f"{escape(rel)}\t{escape(why)}\n")
-                print(f"{me}: left {rel}: {why}")
-    print(f"{me}: {moved} moved, {len(stayed)} left")
-
-
 def main(argv):
-    me = Path(argv[0]).stem
+    args = argv[1:]
+    check = args[:1] == ["--check"]
+    if check:
+        args.pop(0)
     try:
-        if argv[1:2] == ["--check"]:
-            rules = parse(argv[2:])
+        if check:
+            rules = parse(args)
             rest = "(every file)" if len(rules) == 1 else "(every file left)"
-            print(f"{me}: " + "; ".join(f"{t} " + (" ".join(g) or rest) for t, _p, g in rules))
+            for text, filter_pattern in rules:
+                print(f"{ME}: {shown(filter_pattern) if filter_pattern else rest} -> {text}")
             return 0
-        if len(argv) < 3:
-            print(f"usage: {me} INPUT OUTPUT [TEMPLATE] [GLOB...] [TEMPLATE GLOB...]...",
-                  file=sys.stderr)
+        if len(args) < 2:
+            print(f"usage: {ME} INPUT OUTPUT [GLOB...] [TEMPLATE]...", file=sys.stderr)
             return 2
-        rules = parse(argv[3:])
+        input_dir, output_dir, *tokens = args
+        rules = parse(tokens)
     except RuleError as exc:
-        print(f"{me}: {exc}", file=sys.stderr)
+        print(f"{ME}: {exc}", file=sys.stderr)
         return 2
-    inp, out = Path(argv[1]), Path(argv[2])
-    if not inp.is_dir():
-        print(f"{me}: {inp} isn't a folder", file=sys.stderr)
+    input_dir, output_dir = Path(input_dir), Path(output_dir)
+    if not input_dir.is_dir():
+        print(f"{ME}: {input_dir} isn't a folder", file=sys.stderr)
         return 2
-    out.mkdir(parents=True, exist_ok=True)
-    run(me, inp, out, rules, datetime.now())
+    output_dir.mkdir(parents=True, exist_ok=True)
+    run(input_dir, output_dir, rules)
     return 0
 
 

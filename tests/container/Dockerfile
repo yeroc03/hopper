@@ -1,9 +1,9 @@
 # Test images: hopper and hopper-web as the real Dockerfile makes them, on any
-# base with python3 (3.11+), bash, tar and gzip, with the docker CLI copied in
+# base with python3 (3.13+), bash, tar and gzip, with the docker CLI copied in
 # rather than downloaded (for machines that can't reach download.docker.com),
 # and the package put on PYTHONPATH rather than installed with pip. Built by
 # run.sh; not for use on the NAS.
-ARG BASE=python:3.12-slim-trixie
+ARG BASE=python:3.13-slim-trixie
 
 FROM ${BASE} AS base
 COPY hopper /opt/hopper/hopper

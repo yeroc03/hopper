@@ -18,7 +18,7 @@ class CheckTests(unittest.TestCase):
         self.assertEqual(errors, [])
         text = " ".join(f.message for f in findings)
         self.assertIn("copy (in hopper's library)", text)
-        self.assertIn("copy: {parent}/{name} (every file)", text)      # move checks its rules
+        self.assertIn("move: (every file) -> {parent}/{name}", text)   # move checks its rules
 
     def test_move_checks_its_own_rules(self):
         env = Env(self, process="move {nmae}")

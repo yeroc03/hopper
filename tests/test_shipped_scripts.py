@@ -186,7 +186,7 @@ class ShippedScriptTests(unittest.TestCase):
     def test_copy_places_everything_as_it_arrived(self):
         files = {"A/b c/d.txt": ("d", 1_700_000_000), "e.txt": ("e", 1_700_000_000)}
         self.assertEqual(self.process("copy", files), ([], ["A/b c/d.txt", "e.txt"]))
-        self.assertIn("copy: 2 moved, 0 left", self.last.stdout)
+        self.assertIn("move: 2 moved, 0 left", self.last.stdout)
 
     def test_globs_name_what_to_place(self):
         t = 1_709_294_400          # 2024-03-01 12:00 UTC
@@ -195,7 +195,7 @@ class ShippedScriptTests(unittest.TestCase):
         left, out = self.process("copy", files, "*.mkv", "*.srt")
         self.assertEqual(out, ["Rel/Sample/s.mkv", "Rel/a.MKV", "Rel/a.srt"])   # case ignored
         self.assertEqual(left, ["Rel/a.nfo"])
-        self.assertEqual(self.reasons(), "Rel/a.nfo\tnot named by copy's globs (*.mkv *.srt)\n")
+        self.assertEqual(self.reasons(), "Rel/a.nfo\tno rule names it (*.mkv *.srt)\n")
         self.again()
         left, out = self.process("copy", files, "Rel/*.srt", "Sample/**")      # folders, any depth
         self.assertEqual(out, ["Rel/Sample/s.mkv", "Rel/a.srt"])
@@ -209,7 +209,7 @@ class ShippedScriptTests(unittest.TestCase):
                                            "A/CD2/02.flac": ("c", t)}, "{name}")
         self.assertEqual(out, ["01.flac", "02.flac"])
         self.assertEqual(left, ["A/CD2/01.flac"])                  # the first one wins the name
-        self.assertIn("01.flac is taken by A/CD1/01.flac", self.reasons())
+        self.assertIn("01.flac is taken by an earlier file", self.reasons())
 
     def test_dates(self):
         march = 1_709_294_400      # 2024-03-01 12:00 UTC
@@ -250,20 +250,34 @@ class ShippedScriptTests(unittest.TestCase):
         t = 1_700_000_000
         files = {"Vacation/IMG.JPG": ("p", t), "notes/todo.md": ("t", t), "readme.txt": ("r", t),
                  "clip.mov": ("c", t), "x.jpg.txt": ("j", t)}
-        rules = ["pic/{parent}/{name}", "*.jpeg", "*.jpg", "text/{parent}/{name}", "*.txt", "*.md"]
+        rules = ["*.jpeg", "*.jpg", "pic/{parent}/{name}", "*.txt", "*.md", "text/{parent}/{name}"]
         left, out = self.process("move", files, *rules)
         self.assertEqual(out, ["pic/Vacation/IMG.JPG", "text/notes/todo.md", "text/readme.txt",
                                "text/x.jpg.txt"])
         self.assertEqual(left, ["clip.mov"])
         self.again()
-        left, out = self.process("move", files, "*.jpg", "other/{name}")      # then a catch-all
+        left, out = self.process("move", files, "*.jpg", "{parent}/{name}", "other/{name}")  # catch-all
         self.assertEqual(out, ["Vacation/IMG.JPG", "other/clip.mov", "other/readme.txt",
                                "other/todo.md", "other/x.jpg.txt"])
+
+    def test_an_empty_glob_places_nothing_and_warns(self):
+        files = {"a.txt": ("a", 1_700_000_000), "B/c.txt": ("c", 1_700_000_000)}
+        left, out = self.process("move", files, "")
+        self.assertEqual((left, out), (["B/c.txt", "a.txt"], []))
+        self.assertIn("warning: an empty glob names no file", self.last.stderr)
+        self.assertIn("a.txt\tno rule names it ('')", self.reasons())
+
+    def test_the_old_order_is_refused_not_misread(self):
+        move = LIBRARY / "process" / "move.py"
+        old = subprocess.run([str(move), "--check", "pic/{name}", "*.jpg", "text/{name}", "*.txt"],
+                             capture_output=True, text=True)
+        self.assertEqual(old.returncode, 2)
+        self.assertIn("has no globs, so it takes every file", old.stderr)
 
     def test_a_path_that_would_leave_the_output_stays(self):
         _left, out = self.process("move", {"...x": ("a", 1_700_000_000)}, "{stem}/{name}")
         self.assertEqual(out, [])
-        self.assertIn("gives it no path", self.reasons())
+        self.assertIn("isn't inside the output", self.reasons())
 
     def test_bad_rules_move_nothing(self):
         for rules in (["{nmae}"], ["{name"], ["x/{name}", "y/{name}", "*.jpg"], ["/x/{name}"],
@@ -279,10 +293,11 @@ class ShippedScriptTests(unittest.TestCase):
 
     def test_check_says_what_the_rules_are(self):
         move = LIBRARY / "process" / "move.py"
-        ok = subprocess.run([str(move), "--check", "pic/{name}", "*.jpg", "other/{name}"],
+        ok = subprocess.run([str(move), "--check", "*.jpg", "pic/{name}", "other/{name}"],
                             capture_output=True, text=True)
         self.assertEqual(ok.returncode, 0)
-        self.assertEqual(ok.stdout.strip(), "move: pic/{name} *.jpg; other/{name} (every file left)")
+        self.assertEqual(ok.stdout.splitlines(), ["move: *.jpg -> pic/{name}",
+                                                  "move: (every file left) -> other/{name}"])
         bad = subprocess.run([str(move), "--check", "{nmae}"], capture_output=True, text=True)
         self.assertEqual(bad.returncode, 2)
         self.assertIn("no field {nmae}", bad.stderr)

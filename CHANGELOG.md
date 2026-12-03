@@ -3,6 +3,48 @@
 What changed in each version, and what to do when upgrading. The docs
 describe the current version only; this is where the older names live.
 
+## 0.7.0
+
+**move reads like cp and mv: the files, then where they go.** A rule's globs
+now come before its template, the order everyone reads without being told:
+
+```yaml
+HOPPER_PROCESS: >-
+  move
+  *.jpg *.jpeg  pic/{parent}/{name}
+  *.txt *.md    text/{parent}/{name}
+  other/{parent}/{name}
+```
+
+Globs collect until a template closes the rule. Globs with no template after
+them are placed as they arrived (`copy *.mkv` and `move *` are unchanged), and
+a template with no globs is still the catch-all, last.
+
+- **Globs are pathlib's own rule**, `PurePath.full_match`, in `move`,
+  `delete` and `cleanup`, instead of a copy of it. That needs **Python
+  3.13**: both images, CI and `requires-python` move to it. By hand on an
+  older system Python, `uv run move.py ...` (the script declares 3.13).
+- **An empty glob (`""`) is allowed**, with a warning ("an empty glob names
+  no file"): `move ""` places nothing, every file set aside. In compose it's
+  usually an unset variable, which the warning shows in the job's log.
+- `move.py`'s messages begin `move:` under any of its names, and leftovers
+  say "no rule names it (...)". `move --check` prints one rule per line:
+  `*.jpg -> pic/{name}`.
+- `move.py` is shorter: one set of files, each rule taking what its globs
+  name from what's left; templates filled by `str.format_map`; each new path
+  checked in one place (`path_invalid`).
+
+Upgrading: swap every template in a `move`, `copy` or `rename` setting to the
+end of its globs. A setting left in the old order is refused, never read some
+other way: `hopper check` says the first template "has no globs, so it takes
+every file", and a job using it fails with every file set aside raw.
+
+| Up to 0.6 | From 0.7 |
+|---|---|
+| `move pic/{name} *.jpg text/{name} *.txt` | `move *.jpg pic/{name} *.txt text/{name}` |
+| `move "{mtime:%Y/%m}/{name}" *.jpg` | `move *.jpg "{mtime:%Y/%m}/{name}"` |
+| `copy *.mkv`, `move {name}`, `rename "{parent}/x {name}"` | the same: a template alone, or globs alone |
+
 ## 0.6.0
 
 **Every message through Apprise.** A hopper's messages (its own alerts, the

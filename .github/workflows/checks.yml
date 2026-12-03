@@ -23,7 +23,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: "3.13"
 
       - name: Lint
         run: |
@@ -75,4 +75,4 @@ jobs:
       - name: Run hopper and the web UI in containers
         run: |
           sudo tests/container/run.sh --image hopper:ci --web-image hopper-web:ci \
-              --base python:3.12-slim-trixie "$RUNNER_TEMP/ctest"
+              --base python:3.13-slim-trixie "$RUNNER_TEMP/ctest"

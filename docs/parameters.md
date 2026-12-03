@@ -84,8 +84,8 @@ reads well:
 ```yaml
 HOPPER_PROCESS: >-
   move
-  pic/{parent}/{name}   *.jpg *.jpeg
-  text/{parent}/{name}  *.txt *.md
+  *.jpg *.jpeg  pic/{parent}/{name}
+  *.txt *.md    text/{parent}/{name}
 HOPPER_POSTPROCESS: |
   cleanup *.nfo Sample/**
   notify problems
@@ -101,7 +101,7 @@ settings, is in [builtins.md](builtins.md). In short:
 
 | Name | In | Does |
 |---|---|---|
-| `move`, `copy`, `rename` | process | each file where a template says, chosen by globs: `copy *.mkv`, `move "{mtime:%Y/%m}/{name}" *.jpg` |
+| `move`, `copy`, `rename` | process | each file where a template says, chosen by globs: `copy *.mkv`, `move *.jpg "{mtime:%Y/%m}/{name}"` |
 | `none` | either | nothing: every file kept raw / no steps |
 | `delete [globs]` | postprocess | removes this job's originals from the input folder (default: all) |
 | `cleanup [globs]` | postprocess | throws away this job's matching leftovers (default: the junk list) |
@@ -354,7 +354,7 @@ And their arguments:
 
 | Script or step | Kind | Arguments |
 |---|---|---|
-| `move`, `copy`, `rename` | process | `[TEMPLATE] [GLOB...] [TEMPLATE GLOB...]...`: rules; each file goes to the first whose globs name it ([builtins.md](builtins.md#move-copy-rename)) |
+| `move`, `copy`, `rename` | process | `[GLOB...] [TEMPLATE] [GLOB... TEMPLATE]...`: rules, the files then where they go; each file goes to the first whose globs name it ([builtins.md](builtins.md#move-copy-rename)) |
 | `none` (`null`) | either | none, and alone |
 | `delete` | built-in step | `[GLOB...]`, default `*` |
 | `cleanup` | built-in step | `[GLOB...]`, default `CLEANUP_PATTERNS`, else the junk list |
