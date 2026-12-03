@@ -29,11 +29,11 @@ jobs:
         run: |
           pip install -q pyflakes
           python -m pyflakes hopper tests tests/bin/fake-filebot tests/bin/fake-wrtag \
-              tests/bin/fake-beet tests/bin/fake-ffmpeg scripts/process/move.py template/_each.py \
+              tests/bin/fake-beet tests/bin/fake-ffmpeg tests/bin/apprise scripts/process/move.py template/_each.py \
               scripts/postprocess/webhook.py examples/modules/hopper-beets/_beets_report.py
           command -v shellcheck > /dev/null || sudo apt-get install -y -q shellcheck
           shellcheck -x scripts/postprocess/*.sh template/*.sh examples/modules/*/*.sh examples/modules/*/*/*.sh \
-              tools/hopper.bash tools/module-repo tests/bin/docker tests/container/run.sh
+              tools/hopper.bash tools/module-repo tests/bin/docker tests/bin/hopper tests/container/run.sh
 
       - name: Tests on ext4
         working-directory: tests
@@ -64,12 +64,13 @@ jobs:
         run: |
           docker run --rm hopper:ci version
           docker run --rm --entrypoint docker hopper:ci --version
+          docker run --rm --entrypoint apprise hopper:ci --version
           docker run --rm --entrypoint ls hopper:ci -l \
               /usr/share/hopper/scripts/process /usr/share/hopper/scripts/postprocess
           docker run --rm hopper-web:ci --version
-          # The web UI's image has no docker CLI, git or library
+          # The web UI's image has no docker CLI, git, Apprise or library
           docker run --rm --entrypoint sh hopper-web:ci -c \
-              '! command -v docker && ! command -v git && ! test -e /usr/share/hopper'
+              '! command -v docker && ! command -v git && ! command -v apprise && ! test -e /usr/share/hopper'
 
       - name: Run hopper and the web UI in containers
         run: |

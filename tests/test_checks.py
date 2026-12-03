@@ -1,7 +1,7 @@
 """hopper check: what it catches before a job runs."""
 import unittest
 
-from helpers import Env
+from helpers import FAKE_BIN, Env
 
 from hopper import checks
 
@@ -72,9 +72,9 @@ class CheckTests(unittest.TestCase):
                             if lvl == checks.ERROR))
 
     def test_a_forgotten_semicolon(self):
-        env = Env(self, process="copy", postprocess="gotify jellyfin")
+        env = Env(self, process="copy", postprocess="notify jellyfin")
         findings = checks.run(env.config(), use_docker=False)
-        self.assertTrue(any(f.level == checks.WARN and "(gotify; jellyfin)" in f.message
+        self.assertTrue(any(f.level == checks.WARN and "(notify; jellyfin)" in f.message
                             for f in findings))
 
     def test_builtins(self):
@@ -111,6 +111,55 @@ class CheckTests(unittest.TestCase):
         self.assertIn((checks.OK, "calibre-add.sh (the module's)"), found)
         self.assertTrue(any(lvl == checks.WARN and "instead of the module's own" in m
                             for lvl, m in found))
+
+
+class NotifyCheckTests(unittest.TestCase):
+    """Where messages go: APPRISE_URLS, asked of (the stand-in) apprise with a dry run,
+    and shown by scheme only."""
+
+    def findings(self, postprocess="none", **env):
+        hopper = Env(self, process="copy", postprocess=postprocess)
+        environment = {"PATH": f"{FAKE_BIN}:/usr/bin:/bin", **env}
+        return levels(checks.run(hopper.config(), use_docker=False, env=environment), "notify")
+
+    def test_not_set(self):
+        self.assertEqual(self.findings(), [(checks.OK, "APPRISE_URLS isn't set: hopper's alerts "
+                                            "are only logged")])
+
+    def test_not_set_with_a_notify_step(self):
+        self.assertEqual(self.findings("cleanup; notify"),
+                         [(checks.WARN, "APPRISE_URLS isn't set: hopper's alerts and the notify "
+                           "step are only logged")])
+
+    def test_where_messages_go_by_scheme_only(self):
+        found = self.findings(APPRISE_URLS="gotify://gotify.home.lan/s3cr3t discord://1111/2222")
+        self.assertEqual(found, [(checks.OK, "messages go to 2 places: gotify, discord")])
+
+    def test_a_url_apprise_doesn_t_understand(self):
+        (level, message), = self.findings(
+            APPRISE_URLS="gotify://gotify.home.lan/s3cr3t bogus://s3cr3t")
+        self.assertEqual(level, checks.ERROR)
+        self.assertIn("apprise understands 1 of the 2 URLs in APPRISE_URLS (gotify, bogus): "
+                      "Unparseable URL bogus://…", message)
+        self.assertNotIn("s3cr3t", message)
+
+    def test_set_but_apprise_isn_t_installed(self):
+        hopper = Env(self, process="copy")
+        found = levels(checks.run(hopper.config(), use_docker=False,
+                                  env={"PATH": "/nonexistent", "APPRISE_URLS": "json://h/x"}),
+                       "notify")
+        self.assertEqual(found, [(checks.ERROR, "APPRISE_URLS is set, but the apprise command "
+                                  "isn't installed in this container")])
+
+    def test_gotify_s_old_settings_and_step(self):
+        found = self.findings(GOTIFY_URL="http://gotify.home.lan", GOTIFY_TOKEN="x")
+        self.assertIn((checks.WARN, "GOTIFY_URL and GOTIFY_TOKEN are no longer read: messages go "
+                       "where APPRISE_URLS says, gotify://HOST/TOKEN for Gotify "
+                       "(docs/notifications.md)"), found)
+        hopper = Env(self, process="copy", postprocess="cleanup; gotify")
+        errors = [m for lvl, m in levels(checks.run(hopper.config(), use_docker=False),
+                                         "postprocess") if lvl == checks.ERROR]
+        self.assertTrue(any("the gotify step is now notify" in m for m in errors), errors)
 
 
 if __name__ == "__main__":

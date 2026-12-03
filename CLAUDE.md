@@ -4,7 +4,8 @@ Notes for an AI agent picking up this repository. Read this first, then
 `docs/design.md` for the reasoning, `docs/scripts.md` for the module and
 postprocess contracts, `docs/builtins.md` for what ships (move/copy/rename,
 none, delete, cleanup ...), `docs/parameters.md` for every setting and
-mount, `docs/web.md` for the web UI, `docs/edge-cases.md` for what's been
+mount, `docs/web.md` for the web UI, `docs/notifications.md` for where
+messages go (Apprise), `docs/edge-cases.md` for what's been
 decided and what's open, and `CHANGELOG.md` for what each version changed.
 
 ## What hopper is
@@ -114,7 +115,9 @@ hopper/
   revert.py     a finished job's placing taken back: plan (check), record, move, resume
   controls.py   carries out requests (start and revert wait for a ready manager)
   inbox.py      request files: write, read, validate, answer
-  alerts.py     Gotify, once per condition
+  notify.py     every message: send() runs Apprise's apprise command with APPRISE_URLS
+                in its environment; shows only schemes, masks what Apprise says
+  alerts.py     hopper's own warnings, once per condition, through notify
   manager.py    the loop: requests, the hopper's turn, heartbeat, the lock, its id
   view.py       read-only, JSON-ready: the web UI's (and CLI's) side; logs read from
                 their end (tail_lines)
@@ -134,7 +137,7 @@ hopper/
 scripts/        the library, in the image at /usr/share/hopper/scripts:
                 process/ (move.py, with copy and rename as links to it: files
                 by template and rules, with its own copy of globs.match,
-                tested equal), postprocess/ (gotify, jellyfin, webhook)
+                tested equal), postprocess/ (notify, jellyfin, webhook)
 template/       a module that works as it is (places everything): process.sh,
                 test.sh, and the adapter _hopper.sh (hopper's variables, or
                 test.sh's stand-ins by hand; in_job; each_file) with _each.py
@@ -153,7 +156,8 @@ tools/          hopper.bash (host-side helper); module-repo (a module's own
                 adapter refreshed from template/: examples/modules is the
                 source)
 tests/          unittest; tests/bin has stand-ins for docker, FileBot, wrtag,
-                beets, ffmpeg; tests/fixtures/schema_v1.sql and schema_v2.sql for
+                beets, ffmpeg, apprise (logs to APPRISE_LOG, acts as APPRISE_FAKE says)
+                and hopper (this repo's package, for scripts that run hopper notify); tests/fixtures/schema_v1.sql and schema_v2.sql for
                 the upgrade tests; test_revert.py, test_web.py (group, App, HTTP,
                 the hopper-web command); container/ (both images in real Docker)
 ```
@@ -278,7 +282,7 @@ shellcheck -x scripts/postprocess/*.sh template/*.sh examples/modules/*/*.sh exa
   period. The web UI starts no processes, so it runs without an init, as PID
   1, with its own SIGTERM handler.
 - Step settings are shell command lines (`config.split_commands`):
-  `gotify jellyfin` is gotify with an argument, `gotify; jellyfin` is two
+  `notify jellyfin` is notify with an argument, `notify; jellyfin` is two
   steps. The tests themselves fell for the old space-separated form, so
   `hopper check` warns about arguments that are step names.
 - A test variable named `HOPPER_...` is itself an unknown hopper setting
@@ -313,13 +317,28 @@ shellcheck -x scripts/postprocess/*.sh template/*.sh examples/modules/*/*.sh exa
   `for i; do`.
 - awk: laid out like his `fstab.sh`: a BEGIN block, then one pattern per
   line, patterns in a left column, `{ action }` blocks aligned to the right
-  (see `scripts/postprocess/gotify.sh`).
+  (see `scripts/postprocess/notify.sh`).
 - Explain in plain terms. The owner knows Python and Unix well, SQL and
   testing less. Every module's docstring says what it's responsible for.
-- No dependencies beyond Python's standard library.
+- No dependencies beyond Python's standard library. Tools the image carries
+  (git, the docker CLI, Apprise in its own venv at /opt/apprise) are run as
+  commands, never imported.
+- Messages: everything goes through `notify.send` (scripts: `hopper notify`),
+  to APPRISE_URLS. Never print, log or record a URL from it, only its schemes
+  (`notify.schemes`), and run anything Apprise says through `notify.mask`.
+  The URLs must never be a `HOPPER_` setting or a step's argument: the config
+  snapshot and the web UI show those. Alert titles say what happened without
+  the hopper's name (`send` adds `hopper NAME: `).
 
 ## Status
 
+- 0.6.0 (branch `apprise-notify`): every message through Apprise, to
+  `APPRISE_URLS`: `hopper/notify.py`, `hopper notify`, alerts through it,
+  the `notify` step (was `gotify`; `scripts.RETIRED` gives the hint),
+  `notify` in `_hopper.sh`, `hopper check`'s dry run, Apprise in the image;
+  `docs/notifications.md`. `tests/test_notify.py` runs against the real
+  Apprise too when it's installed (`pip install apprise`): the workspace has
+  PyPI.
 - 0.5.0 (branch `web-refinements`): the web UI titled after its group's
   folder (mounted at its NAS path), the hopper icon, a sideways funnel with
   the name in the box, Hoppers and Unprocessed tabs, breadcrumbs,

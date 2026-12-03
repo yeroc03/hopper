@@ -276,6 +276,7 @@ shift 2
 | `workspace` | `HOPPER_WORKSPACE`: what the module keeps between jobs (FileBot's cache) |
 | `in_job PATH` | where a tool container sees `PATH`, with the job folder mounted at `/scratch/job` |
 | `each_file SCRIPT [args]` | runs `SCRIPT FILE OUTDIR [args]` once per file (below) |
+| `notify [--type TYPE] TITLE [BODY]` | a message, where the hopper sends its own; by hand it's printed (below) |
 
 Under hopper, `HOPPER_ENABLED` is 1 and these come from hopper's variables.
 By hand they come from `test.sh` (see [Testing a module by
@@ -389,13 +390,29 @@ needs Docker's socket mounted; one that doesn't (`copy`, `move`, `rename`)
 doesn't. `hopper-archive` in `examples/modules` is the smallest module of
 this shape, the one to copy.
 
+### Saying something: notify
+
+A module that wants to tell you something (two candidates and no way to
+choose, a license about to run out) uses `notify`, from `_hopper.sh`:
+
+```bash
+notify --type warning "$release" "two TVDB matches: put the right one in choices and retry"
+```
+
+Under hopper it's `hopper notify`: the message goes where the hopper's own
+alerts and the notify step's go (`APPRISE_URLS`), titled `hopper movies:
+<title>`. By hand it's printed instead (`notify (warning): ...`). A message
+that can't be sent never stops the script. `TYPE` is `info` (the default),
+`success`, `warning` or `failure`; with one argument, that's the whole
+message. [notifications.md](notifications.md) has the rest.
+
 ## Postprocess steps
 
 ```
 SCRIPT UNPROCESSED OUTPUT CHANGES [arguments]
 ```
 
-`HOPPER_POSTPROCESS` lists the steps, in order: `cleanup *.nfo; gotify
+`HOPPER_POSTPROCESS` lists the steps, in order: `cleanup *.nfo; notify
 problems; delete`. Each is a built-in, a script in `/postprocess`, one of
 the module's own, or one from the library. Process is one transformation,
 so it's one module;
@@ -428,7 +445,7 @@ mounting at `/postprocess` for them, so a module from git
 **The built-ins**, `delete [globs]` (this job's originals, from the input
 folder) and `cleanup [globs]` (this job's junk leftovers, from the
 unprocessed folder), are done by hopper itself, because only hopper knows
-each file's identity. With the library's `gotify`, `jellyfin` and
+each file's identity. With the library's `notify`, `jellyfin` and
 `webhook`, they're in [builtins.md](builtins.md). `delete` is what makes a
 hopper consume its input: a hopper fed by another hopper usually has it,
 so the hand-off folder empties as it goes.
@@ -473,6 +490,12 @@ else: hopper notes each one as `trashed`, rewrites `why.txt` and `CHANGES`
 for the next step, and removes the folder once it's empty. Deleting
 anywhere else is hopper's job (`delete`).
 
+**Sending a message**: `hopper notify [--type TYPE] TITLE [BODY]` goes where
+all the hopper's messages go (`APPRISE_URLS`); `TYPE` is `info`, `success`,
+`warning` or `failure`. A step only ever runs under hopper, so it calls the
+command itself: `hopper notify --type warning "$HOPPER_JOB" "calibre didn't
+take 2 books"` ([notifications.md](notifications.md)).
+
 Steps run after **every** job, failed ones too (that's how you hear about
 failures), one after another, each limited to
 `HOPPER_POSTPROCESS_TIMEOUT_SECONDS` (default 300). One failing doesn't
@@ -483,7 +506,7 @@ restart), so make them safe to repeat.
 ## What ships in the image
 
 [builtins.md](builtins.md): `move` (also `copy` and `rename`) and `none`
-for process; `delete`, `cleanup`, `gotify`, `jellyfin`, `webhook` and `*`
+for process; `delete`, `cleanup`, `notify`, `jellyfin`, `webhook` and `*`
 for postprocess.
 
 **Example modules** (in the repository, `examples/modules`, each with a

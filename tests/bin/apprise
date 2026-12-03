@@ -1,0 +1,53 @@
+#!/usr/bin/env python3
+"""A stand-in for Apprise's apprise command, for tests.
+
+Every call is appended to $APPRISE_LOG as a line of JSON: its arguments and
+the APPRISE_URLS it was given. Then it does what $APPRISE_FAKE says:
+
+    sent      (the default) exit 0
+    refused   a warning like Apprise's for a service that's down, exit 1
+    echo      an error line holding every URL, as Apprise's "Unparseable URL"
+              does (for testing that hopper masks them), exit 1
+    partial   that error for the first URL, but exit 0, as Apprise does when
+              the others were sent
+    slow      sleep 5, then exit 0
+
+--dry-run lists the URLs the way Apprise does ("   1. URL"), except those whose
+scheme is bogus, which get the "Unparseable URL" error instead.
+"""
+import json
+import os
+import re
+import sys
+import time
+
+STAMP = "2026-01-01 12:00:00,000"
+urls = re.findall(r"(?<![A-Za-z0-9])[A-Za-z0-9]+://\S*?(?=$|[\s,;]+[A-Za-z0-9]+://)",
+                  os.environ.get("APPRISE_URLS", "").strip())
+with open(os.environ.get("APPRISE_LOG", os.devnull), "a") as log:
+    log.write(json.dumps({"argv": sys.argv[1:], "urls": os.environ.get("APPRISE_URLS")}) + "\n")
+
+if "--dry-run" in sys.argv:
+    good = [u for u in urls if not u.startswith("bogus://")]
+    for u in urls:
+        if u.startswith("bogus://"):
+            print(f"{STAMP} - ERROR - Unparseable URL {u}", file=sys.stderr)
+    for n, u in enumerate(good, 1):
+        print(f"   {n}. {u}\n       uid: 0000000{n}")
+    sys.exit(0 if good else 3)
+
+fake = os.environ.get("APPRISE_FAKE", "sent")
+if fake == "refused":
+    print(f"{STAMP} - WARNING - A Connection error occurred sending Gotify notification "
+          "to gotify.home.lan.", file=sys.stderr)
+    sys.exit(1)
+if fake == "echo":
+    for u in urls:
+        print(f"{STAMP} - ERROR - Unparseable URL {u}", file=sys.stderr)
+    sys.exit(1)
+if fake == "partial":
+    print(f"{STAMP} - ERROR - Unparseable URL {urls[0]}", file=sys.stderr)
+    sys.exit(0)
+if fake == "slow":
+    time.sleep(5)
+sys.exit(0)

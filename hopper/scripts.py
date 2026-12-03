@@ -51,6 +51,9 @@ NONE = "none"                     # HOPPER_PROCESS none (or null): nothing runs
 ALL_STEPS = "*"                   # in HOPPER_POSTPROCESS: every script in /postprocess
 
 NOT_SCRIPTS = (".disabled", ".md", ".txt", ".bak", ".orig")
+# Library steps that have gone, and what to write instead (CHANGELOG.md).
+RETIRED = {"gotify": "the gotify step is now notify, which sends where APPRISE_URLS says: "
+                     "APPRISE_URLS=gotify://HOST/TOKEN (docs/notifications.md)"}
 
 
 class ScriptError(Exception):
@@ -203,8 +206,9 @@ def find_postprocess(name: str, postprocess_dir: Path, library_dir: Path,
     if module_dir is not None:
         places.append(f"the module's {POSTPROCESS}/")
     places.append(f"hopper's library ({library_dir / POSTPROCESS})")
+    hint = f": {RETIRED[name]}" if name in RETIRED else ""
     raise ScriptError(f"no postprocess script named {name!r} in "
-                      + ", ".join(places[:-1]) + f" or {places[-1]}")
+                      + ", ".join(places[:-1]) + f" or {places[-1]}{hint}")
 
 
 def postprocess_steps(named: Optional[Sequence[Sequence[str]]], postprocess_dir: Path,

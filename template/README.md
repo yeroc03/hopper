@@ -17,7 +17,7 @@ HOPPER_PROCESS: . TheMovieDB "{ny} {vf}"      # process.sh gets TheMovieDB and {
 |---|---|
 | `process.sh` | the script hopper runs: yours to change. As it comes, it places every file as it arrived. |
 | `test.sh` | stand-ins for hopper's variables, for running by hand; add your module's own settings to it |
-| `_hopper.sh` | the adapter: hopper's variables (or `test.sh`'s), the job folder, `in_job` for tool containers, `each_file`. Never edit it |
+| `_hopper.sh` | the adapter: hopper's variables (or `test.sh`'s), the job folder, `in_job` for tool containers, `each_file`, `notify` (a message where the hopper sends its own; printed by hand). Never edit it |
 | `_each.py` | runs a script once per file, for `each_file`. Never edit it |
 
 The script can be in any language (`process.py` with a `#!` line works too);

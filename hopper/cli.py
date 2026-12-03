@@ -24,6 +24,9 @@ Inside a hopper container (``docker exec hopper-movies hopper status``):
     hopper post JOB                    run a job's postprocess steps again
     hopper dry-run [--source DIR] [--process ENTRY] [--limit N]
     hopper report DRY                  a dry run's report
+    hopper notify [--type TYPE] TITLE [BODY]
+                                       a message to wherever the hopper sends its own
+                                       (APPRISE_URLS); BODY - reads it from stdin
     hopper version
 
 A job is named in full (movies-0017), by its number (17), or as dry-3.
@@ -44,7 +47,7 @@ import time
 from pathlib import Path
 from typing import Dict, List, Optional
 
-from . import __version__, checks, config, fsops, inbox, repo, scripts, user, view
+from . import __version__, checks, config, fsops, inbox, notify, repo, scripts, user, view
 from .model import KIND_DRY
 
 
@@ -107,6 +110,11 @@ def build_parser() -> argparse.ArgumentParser:
     cmd("scripts", cmd_scripts, "which scripts run", True)
     p = cmd("report", cmd_report, "a dry run's report", True)
     p.add_argument("job")
+    p = cmd("notify", cmd_notify, "send a message where the hopper sends its own (APPRISE_URLS)")
+    p.add_argument("--type", choices=notify.TYPES, default="info",
+                   help="how services that show it mark the message (default: info)")
+    p.add_argument("title", help="the title (after 'hopper NAME: '); alone, it's the message")
+    p.add_argument("body", nargs="?", default="", help="the message; - reads it from stdin")
     cmd("version", cmd_version, "print the version")
 
     for name, help in (("pause", "start no new jobs"), ("resume", "start jobs again")):
@@ -472,6 +480,16 @@ def cmd_revert(args) -> int:
         for line in _table(rows):
             print("  " + line)
     return 0 if answer["ok"] else 1
+
+
+def cmd_notify(args) -> int:
+    """A message to the hopper's places, the same as its own alerts. Works in a script
+    (a step's environment has no hopper settings, only HOPPER_NAME): nothing here reads
+    the config. Not being set up isn't a failure; a message that couldn't be sent is."""
+    body = sys.stdin.read().strip() if args.body == "-" else args.body
+    result = notify.send(args.title, body, args.type)
+    print(f"notify: {result.message}", file=sys.stderr)
+    return 0 if result.sent or not result.configured else 1
 
 
 def cmd_version(args) -> int:

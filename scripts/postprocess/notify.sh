@@ -1,15 +1,18 @@
 #!/bin/bash
-# gotify: tell Gotify what a job did.
+# notify: say what a job did, wherever the hopper sends its messages.
 #
 #   hopper movies: movies-0017
 #   2 processed, 1 trashed
 #   + Some Movie (2020)/Some Movie (2020).mkv
 #
-# A failed job is sent at a higher priority, with the reason.
+# Sent with `hopper notify`, so it goes to the places in APPRISE_URLS, like
+# hopper's own alerts (docs/notifications.md). A job that failed is sent as a
+# failure, with the reason; one that left files unprocessed as a warning,
+# with where they wait; the rest as a success. Without APPRISE_URLS it only
+# says so in the job's log.
 #
-# Needs GOTIFY_URL (http://gotify.home.lan) and GOTIFY_TOKEN (an application
-# token). Optional GOTIFY_PRIORITY (default 5). Give the argument "problems"
-# to hear only about jobs that failed or left files unprocessed.
+# Give the argument "problems" to hear only about jobs that failed or left
+# files unprocessed.
 #
 # hopper postprocess script: $1 = UNPROCESSED, $2 = PROCESSED, $3 = CHANGES.
 set -euo pipefail
@@ -20,11 +23,9 @@ only_problems=0
 for i in "$@"; do
     case $i in
         problems) only_problems=1 ;;
-        *)        echo "gotify: unknown argument $i" >&2; exit 2 ;;
+        *)        echo "notify: unknown argument $i" >&2; exit 2 ;;
     esac
 done
-: "${GOTIFY_URL:?set GOTIFY_URL, e.g. http://gotify.home.lan}"
-: "${GOTIFY_TOKEN:?set GOTIFY_TOKEN to a Gotify application token}"
 
 # Counts by status, and the first few names that reached the library.
 summary=$(awk '
@@ -41,16 +42,17 @@ END                                     { for (s in count) line = line (line ? "
 verdict=${summary%%$'\n'*}
 message=${summary#*$'\n'}
 
-priority=${GOTIFY_PRIORITY:-5}
-title="hopper ${HOPPER_NAME:-?}: ${HOPPER_JOB:-?}"
+title=${HOPPER_JOB:-?}
 if [[ ${HOPPER_RESULT:-ok} == failed ]]; then
     title="$title failed"
-    priority=$((priority + 3))
+    type=failure
     message="${HOPPER_REASON:-the process script failed}"$'\n'"$message"
-elif [[ $verdict == fine ]]; then
-    if (( only_problems )); then
-        exit 0
-    fi
+elif [[ $verdict == problems ]]; then
+    type=warning
+elif (( only_problems )); then
+    exit 0
+else
+    type=success
 fi
 if [[ $verdict == problems ]]; then
     message="$message"$'\n'"leftovers: $unprocessed"
@@ -59,8 +61,4 @@ if [[ -z ${message//[[:space:]]/} ]]; then
     exit 0                               # nothing happened worth a message
 fi
 
-curl -fsS --max-time 15 -o /dev/null -X POST "${GOTIFY_URL%/}/message" \
-    -H "X-Gotify-Key: $GOTIFY_TOKEN" \
-    --form-string "title=$title" \
-    --form-string "message=$message" \
-    --form-string "priority=$priority"
+exec hopper notify --type "$type" "$title" "$message"

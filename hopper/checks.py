@@ -13,9 +13,9 @@ import shutil
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, List
+from typing import Dict, List, Mapping, Optional
 
-from . import docker, fsops, repo, scripts
+from . import docker, fsops, notify, repo, scripts
 from .config import Config
 
 OK, WARN, ERROR = "ok", "warn", "error"
@@ -32,7 +32,8 @@ class Finding:
         return {"level": self.level, "subject": self.subject, "message": self.message}
 
 
-def run(cfg: Config, use_docker: bool = True) -> List[Finding]:
+def run(cfg: Config, use_docker: bool = True,
+        env: Optional[Mapping[str, str]] = None) -> List[Finding]:
     out: List[Finding] = [Finding(OK, "config", f"{cfg.name}, watching {cfg.input_dir}")]
     out += check_data_dir(cfg.data_dir)
     if os.getuid() == 0:
@@ -46,11 +47,7 @@ def run(cfg: Config, use_docker: bool = True) -> List[Finding]:
     out += check_postprocess(cfg)
     if use_docker:
         out += check_docker(cfg)
-    if os.environ.get("GOTIFY_URL") and os.environ.get("GOTIFY_TOKEN"):
-        out.append(Finding(OK, "alerts", f"hopper's own alerts go to {os.environ['GOTIFY_URL']}"))
-    else:
-        out.append(Finding(OK, "alerts", "GOTIFY_URL/GOTIFY_TOKEN not set: hopper's own alerts "
-                           "are only logged"))
+    out += check_notify(cfg, os.environ if env is None else env)
     return out
 
 
@@ -227,9 +224,52 @@ def check_postprocess(cfg: Config) -> List[Finding]:
     return out
 
 
+def check_notify(cfg: Config, env: Mapping[str, str]) -> List[Finding]:
+    """Where messages go: APPRISE_URLS, read by Apprise itself (a dry run), shown by
+    scheme only, since the URLs hold tokens."""
+    out: List[Finding] = []
+    old = [name for name in ("GOTIFY_URL", "GOTIFY_TOKEN", "GOTIFY_PRIORITY") if env.get(name)]
+    if old:
+        names = " and ".join([", ".join(old[:-1]), old[-1]] if len(old) > 1 else old)
+        out.append(Finding(WARN, "notify", f"{names} {'is' if len(old) == 1 else 'are'} "
+                           "no longer read: messages go where APPRISE_URLS says, "
+                           "gotify://HOST/TOKEN for Gotify (docs/notifications.md)"))
+    named = any(entry[0] == "notify" for entry in cfg.postprocess or ())
+    value = notify.urls(env)
+    if not value:
+        what = "hopper's alerts and the notify step are" if named else "hopper's alerts are"
+        out.append(Finding(WARN if named else OK, "notify",
+                           f"{notify.URLS} isn't set: {what} only logged"))
+        return out
+    places = notify.schemes(value)
+    program = shutil.which(notify.APPRISE, path=env.get("PATH"))
+    if program is None:
+        out.append(Finding(ERROR, "notify", f"{notify.URLS} is set, but the {notify.APPRISE} "
+                           "command isn't installed in this container"))
+        return out
+    try:
+        done = subprocess.run([program, "--dry-run", "--body", "check"], env=dict(env),
+                              stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                              timeout=30)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        out.append(Finding(WARN, "notify", f"couldn't ask {notify.APPRISE} about "
+                           f"{notify.URLS}: {exc}"))
+        return out
+    understood = sum(1 for line in done.stdout.splitlines() if line.strip()[:1].isdigit())
+    if places and understood == len(places):
+        out.append(Finding(OK, "notify", f"messages go to {len(places)} "
+                           f"place{'s' if len(places) != 1 else ''}: {', '.join(places)}"))
+    else:
+        said, _ = notify.explain(done.stderr, value)
+        out.append(Finding(ERROR, "notify", f"{notify.APPRISE} understands {understood} of the "
+                           f"{len(places)} URLs in {notify.URLS} ({', '.join(places) or 'none'})"
+                           + (f": {'; '.join(said[-3:])}" if said else "")))
+    return out
+
+
 def check_arguments(cfg: Config, step: scripts.Script) -> List[Finding]:
     """An argument that's itself a step's name is probably a missing `;`:
-    `gotify jellyfin` runs gotify with the argument "jellyfin"."""
+    `notify jellyfin` runs notify with the argument "jellyfin"."""
     out = []
     for arg in step.args:
         known = arg in scripts.BUILTINS

@@ -28,7 +28,11 @@
 #   5. the web UI, from its own image and hardened as compose.yaml runs it
 #      (read-only, every capability dropped but the two it needs to become
 #      PUID): it runs as PUID, reads the hopper, and its request is answered;
-#      it has no docker CLI, refuses to serve as root, and stops at once.
+#      it has no docker CLI, refuses to serve as root, and stops at once;
+#   6. hopper notify, run as root by docker exec, becomes PUID and sends through
+#      the image's Apprise to a listener in the container: title, body and type
+#      arrive, and nothing it prints shows the URL's token. (Skipped for an
+#      image without Apprise, like the test images built here.)
 #
 # WORK_FOLDER should be on btrfs to exercise reflinks. Needs root (or the
 # docker group) and a running dockerd.
@@ -204,8 +208,8 @@ wait_for 90 job_is test-0003 "done" || fail "test-0003 didn't finish after the r
 [[ -f $work/share/processed/3.txt.tar.gz ]] || fail "test-0003's archive is missing"
 
 say "5. the web UI, from its own image"
-docker run --rm --entrypoint sh "$web_image" -c 'command -v docker || command -v git' > /dev/null 2>&1 \
-    && fail "the web UI's image has docker or git in it"
+docker run --rm --entrypoint sh "$web_image" -c 'command -v docker || command -v git || command -v apprise' > /dev/null 2>&1 \
+    && fail "the web UI's image has docker, git or apprise in it"
 refusal=$(docker run --rm -v "$work:/hoppers:ro" "$web_image" 2>&1) && fail "it served as root"
 [[ $refusal == *"won't serve as root"* ]] || fail "without PUID it said: $refusal"
 docker run -d --name "$web" -e PUID="$uid" -e PGID="$uid" \
@@ -229,6 +233,35 @@ started=$SECONDS
 docker stop -t 20 "$web" > /dev/null
 (( SECONDS - started < 10 )) || fail "the web UI took $((SECONDS - started)) seconds to stop"
 [[ $(docker inspect -f '{{.State.ExitCode}}' "$web") == 0 ]] || fail "the web UI didn't stop cleanly"
+
+say "6. hopper notify, through Apprise"
+if docker exec "$name" sh -c 'command -v apprise' > /dev/null; then
+    docker exec -d "$name" python3 -c '
+import http.server, json
+class Listener(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        with open("/tmp/notified.json", "w") as fh:
+            json.dump({"path": self.path, **body}, fh)
+        self.send_response(200)
+        self.end_headers()
+    def log_message(self, *args):
+        pass
+http.server.HTTPServer(("127.0.0.1", 8765), Listener).handle_request()'
+    sleep 2
+    said=$(docker exec -e APPRISE_URLS=json://127.0.0.1:8765/s3cr3t-t0ken "$name" \
+        hopper notify --type warning "a test" "from the container test" 2>&1) \
+        || fail "hopper notify failed: $said"
+    [[ $said == "notify: sent to json" ]] || fail "hopper notify said: $said"
+    got=$(docker exec "$name" cat /tmp/notified.json) || fail "nothing reached the listener"
+    python3 -c 'import json, sys; m = json.loads(sys.argv[1]); assert m["path"] == "/s3cr3t-t0ken", m; assert m["title"] == "hopper test: a test", m; assert m["message"] == "from the container test", m; assert m["type"] == "warning", m' "$got" \
+        || fail "the listener got: $got"
+    said=$(docker exec -e APPRISE_URLS=json://127.0.0.1:1/s3cr3t-t0ken "$name" \
+        hopper notify "nobody listens" 2>&1) && fail "a message nobody took counted as sent"
+    [[ $said == *"not sent"* && $said != *s3cr3t* ]] || fail "a failed message said: $said"
+else
+    echo "skipped: $image has no apprise"
+fi
 
 say "history"
 in_hopper history --limit 30

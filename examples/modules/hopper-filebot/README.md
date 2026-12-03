@@ -38,7 +38,7 @@ movies:
     HOPPER_INPUT: /volume2/movies/_download
     HOPPER_OUTPUT: sorted
     HOPPER_PROCESS: '. TheMovieDB "{ny} {vf}"'      # . is this module, then its arguments
-    HOPPER_POSTPROCESS: cleanup; gotify
+    HOPPER_POSTPROCESS: cleanup; notify
     FILEBOT_LICENSE: ${FILEBOT_LICENSE}
   volumes:
     - /var/run/docker.sock:/var/run/docker.sock

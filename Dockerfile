@@ -9,16 +9,17 @@
 #
 #   hopper      the `hopper` command, git (HOPPER_PROCESS_REPO), the docker
 #               CLI (no daemon: modules run tool containers through the NAS's
-#               own Docker), bash and curl for scripts, and the library at
+#               own Docker), Apprise (hopper notify: every message, to
+#               APPRISE_URLS), bash and curl for scripts, and the library at
 #               /usr/share/hopper/scripts: process/ (move, also copy and
-#               rename) and postprocess/ (gotify, jellyfin, webhook). Modules
+#               rename) and postprocess/ (notify, jellyfin, webhook). Modules
 #               aren't in the image: one is mounted at /process (a folder with
 #               a process.sh) or cloned by hopper itself. It starts as root:
 #               `hopper run` makes its links, takes over its data folder, then
 #               runs as PUID:PGID with the Docker socket's group (hopper/user.py).
 #
 #   web         the `hopper-web` command and nothing else: no docker CLI, no
-#               git, no library, no shares. It's the part on the network, so
+#               git, no Apprise, no library, no shares. It's the part on the network, so
 #               it's the small one. It starts as root only to become PUID:PGID,
 #               and won't serve as root.
 #
@@ -64,6 +65,16 @@ RUN apt-get update \
  && curl -fsSL "https://download.docker.com/linux/static/stable/$(uname -m)/docker-${DOCKER_VERSION}.tgz" \
     | tar -xz --strip-components=1 -C /usr/local/bin docker/docker \
  && docker --version
+
+# Apprise sends every message a hopper sends (hopper notify, docs/notifications.md).
+# It's a tool in the image, like git and the docker CLI, not a dependency of the
+# package: in a venv of its own, so hopper's Python stays the standard library alone
+# and an Apprise update can't touch it. Pin the version you've tried.
+ARG APPRISE_VERSION=2.3.0
+RUN python -m venv /opt/apprise \
+ && /opt/apprise/bin/pip install --no-cache-dir "apprise==${APPRISE_VERSION}" \
+ && ln -s /opt/apprise/bin/apprise /usr/local/bin/apprise \
+ && apprise --version | head -n 1
 
 COPY scripts /usr/share/hopper/scripts
 RUN chmod -R a+rX /usr/share/hopper \

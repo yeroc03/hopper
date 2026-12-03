@@ -268,7 +268,7 @@ def split_commands(raw: str, var: str = "scripts") -> List[List[str]]:
     """Script command lines, written as in a shell: words are separated by spaces
     and can be quoted; scripts are separated by ; or new lines.
 
-    'cleanup "*.nfo" "*.txt"; gotify problems'  ->  [[cleanup, *.nfo, *.txt], [gotify, problems]]
+    'cleanup "*.nfo" "*.txt"; notify problems'  ->  [[cleanup, *.nfo, *.txt], [notify, problems]]
     """
     commands: List[List[str]] = []
     for line in raw.splitlines():
