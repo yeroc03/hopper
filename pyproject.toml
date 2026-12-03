@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "hopper"
 description = "Watches a folder, runs each new batch of files through a module, and sends every file to processed or unprocessed."
 readme = "README.md"
-requires-python = ">=3.11"
+requires-python = ">=3.13"
 license = { text = "MIT" }
 authors = [{ name = "Douglas Campbell" }]
 dynamic = ["version"]

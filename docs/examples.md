@@ -140,7 +140,7 @@ HOPPER_PROCESS: move "{mtime:%Y}/{mtime:%Y-%m-%d} {name}"       # 2024/2024-07-0
 HOPPER_PROCESS: rename "{parent}/{stem}_{date:%Y%m%d}{suffix}"  # report_20261125.pdf
 HOPPER_PROCESS: rename "{parent}/{stem} (copy){suffix}"         # report (copy).pdf
 HOPPER_PROCESS: move {name}                                     # every file at the top, folders dropped
-HOPPER_PROCESS: move "Scans/{date:%Y}/{name}" *.pdf             # PDFs only; the rest set aside
+HOPPER_PROCESS: move *.pdf "Scans/{date:%Y}/{name}"             # PDFs only; the rest set aside
 HOPPER_PROCESS: rename "{parent}/{stem:.40}{suffix}"            # names cut to 40 characters
 ```
 
@@ -230,9 +230,9 @@ choose its files, and each file goes to the first rule that names it.
       HOPPER_OUTPUT: Library                      # /volume2/phone/Library
       HOPPER_PROCESS: >-
         move
-        "Photos/{mtime:%Y/%m}/{name}"    *.jpg *.jpeg *.heic *.png
-        "Videos/{mtime:%Y}/{name}"       *.mp4 *.mov
-        "Documents/{name}"               *.pdf *.docx
+        *.jpg *.jpeg *.heic *.png   "Photos/{mtime:%Y/%m}/{name}"
+        *.mp4 *.mov                 "Videos/{mtime:%Y}/{name}"
+        *.pdf *.docx                "Documents/{name}"
       HOPPER_POSTPROCESS: cleanup *.aae Thumbs.db; delete
     volumes:
       - /volume2/phone:/volume2/phone
@@ -243,7 +243,7 @@ choose its files, and each file goes to the first rule that names it.
 a clip `Library/Videos/2024/clip.mov`, a PDF `Library/Documents/scan.pdf`.
 (The output can't be the share itself: the input would be inside it, and
 `hopper check` refuses that.) Anything else
-(a `.zip`, say) is set aside with "not named by move's globs", and the
+(a `.zip`, say) is set aside with "no rule names it", and the
 originals of everything placed or set aside are deleted; the `.aae`
 sidecars are thrown away for good.
 
@@ -295,9 +295,9 @@ _upload ─[sort: move by kind]─► _sorted/pic  ─[photos: by month]──�
       HOPPER_OUTPUT: _sorted
       HOPPER_PROCESS: >-
         move
-        pic/{parent}/{name}     *.jpg *.jpeg *.heic *.png
-        text/{parent}/{name}    *.txt *.md *.pdf
-        video/{parent}/{name}   *.mp4 *.mov *.mkv
+        *.jpg *.jpeg *.heic *.png   pic/{parent}/{name}
+        *.txt *.md *.pdf            text/{parent}/{name}
+        *.mp4 *.mov *.mkv           video/{parent}/{name}
       HOPPER_POSTPROCESS: delete; notify problems
     volumes:
       - /volume2/home:/volume2/home
@@ -858,7 +858,7 @@ docker exec hopper-movies hopper dry-run \
     --source /volume2/movies/sorted \
     --process '. TheMovieDB "{ny}/{ny} {vf}"' --wait                # a new format, over the library
 docker exec hopper-photos hopper dry-run \
-    --process 'move "{mtime:%Y}/{name}" *.jpg' --wait               # a different template
+    --process 'move *.jpg "{mtime:%Y}/{name}"' --wait               # a different template
 docker exec hopper-movies hopper report movies-dry-0003             # the report again
 ```
 

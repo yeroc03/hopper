@@ -98,7 +98,7 @@ combined without any machinery between them:
   `sorted`, each never overwriting the other).
 - **Never two hoppers on one folder.** To feed two pipelines from one
   folder, a first hopper splits it into two output folders: `move` with a
-  rule per kind (`pic/{parent}/{name} *.jpg text/{parent}/{name} *.txt`)
+  rule per kind (`*.jpg pic/{parent}/{name} *.txt text/{parent}/{name}`)
   does it without a module.
 
 A **group** is a compose stack of related hoppers (media, documents), their

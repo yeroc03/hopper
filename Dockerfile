@@ -27,7 +27,7 @@
 # job it cut off).
 
 # The Debian release is named so a base update can't change it underneath.
-ARG PYTHON_IMAGE=python:3.12-slim-trixie
+ARG PYTHON_IMAGE=python:3.13-slim-trixie
 
 # -- what both have: Python and the package -------------------------------------------------
 FROM ${PYTHON_IMAGE} AS base

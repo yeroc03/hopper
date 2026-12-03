@@ -46,8 +46,6 @@ class GlobTests(unittest.TestCase):
             self.assertEqual(globs.match(path, glob), expected, (path, glob))
 
     def test_the_same_as_pathlib(self):
-        if not hasattr(PurePosixPath, "full_match"):
-            self.skipTest("PurePath.full_match is Python 3.13 or later")
         for path, glob, _ in CASES:
             pattern = glob if glob.startswith("/") else "/**/" + glob
             expected = PurePosixPath("/" + path).full_match(pattern, case_sensitive=False)

@@ -221,9 +221,9 @@ shellcheck -x scripts/postprocess/*.sh template/*.sh examples/modules/*/*.sh exa
 - `HOPPER_PROCESS`'s first word: `scripts.is_module_name` (`.`, `process`,
   `process.<ext>`), else the library, else an error with a hint (old
   `filebot ...` settings are told to write `.`).
-- One glob rule: `hopper/globs.py` and `move.py`'s copy must agree, and
-  with `PurePath.full_match` on 3.13 (`tests/test_globs.py`). The image is
-  3.12, so neither may use `full_match` itself.
+- One glob rule: pathlib's `PurePath.full_match` (Python 3.13), case ignored,
+  an unanchored pattern allowed to start in any folder. `hopper/globs.py` and
+  `move.py`'s copy (it runs without hopper) must agree (`tests/test_globs.py`).
 - `none` is `Config.process == ()` and `scripts.NOTHING` (a Script with no
   path): no module, no snapshot, exit 0, every file set aside.
 
@@ -332,6 +332,13 @@ shellcheck -x scripts/postprocess/*.sh template/*.sh examples/modules/*/*.sh exa
 
 ## Status
 
+- 0.7.0 (branch `move-rules`): `move`'s rules are globs then template (like
+  `cp`); globs are `PurePath.full_match` in `globs.py` and `move.py` (Python
+  3.13 everywhere); `""` allowed with a warning; `move.py` rewritten around a
+  set of remaining files and `path_invalid`. Next, from the plan in the Claude
+  project (`claude/hopper/refactor.md`): one path for `/process` (hopper
+  resolves `copy`, `cp`, `mv`, `rename`, `none` in one case switch; the
+  built-in becomes a module), schema 4, thin Job and Manifest wrappers.
 - 0.6.0 (branch `apprise-notify`): every message through Apprise, to
   `APPRISE_URLS`: `hopper/notify.py`, `hopper notify`, alerts through it,
   the `notify` step (was `gotify`; `scripts.RETIRED` gives the hint),

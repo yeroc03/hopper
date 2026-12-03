@@ -44,8 +44,8 @@ class EnvTests(unittest.TestCase):
             load({**BASE, "HOPPER_PROCESS": 'rename "unclosed'})
 
     def test_process_is_one_command_on_any_number_of_lines(self):
-        cfg = load({**BASE, "HOPPER_PROCESS": "move\n  pic/{name} *.jpg\n  text/{name} *.txt\n"})
-        self.assertEqual(cfg.process, ("move", "pic/{name}", "*.jpg", "text/{name}", "*.txt"))
+        cfg = load({**BASE, "HOPPER_PROCESS": "move\n  *.jpg pic/{name}\n  *.txt text/{name}\n"})
+        self.assertEqual(cfg.process, ("move", "*.jpg", "pic/{name}", "*.txt", "text/{name}"))
 
     def test_none_is_nothing_and_stands_alone(self):
         for word in ("none", "null"):
