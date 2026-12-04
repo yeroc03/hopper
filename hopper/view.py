@@ -26,6 +26,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from .config import ConfigError, split_repo
 from .db import Database
 from .jobs import unescape
 from .model import KIND_DRY, Event, FileState, Job, JobState, Outcome, job_ref
@@ -123,11 +124,27 @@ def status(h: Hopper, now: Optional[float] = None) -> Data:
         "folders": {name: cfg.get(key) for name, key in FOLDERS.items()},
         "process": _as_written(cfg.get("process")),
         "postprocess": _as_written(cfg.get("postprocess")),
+        "module": repo_name(cfg.get("process_repo")),
         "active_job": job_summary(active) if active else None,
         "last_job": job_summary(last) if last else None,
         "leftovers": leftovers(h),
         "schema": h.db.version(),
     }
+
+
+def repo_name(url: Optional[str]) -> Optional[str]:
+    """The name a module from git goes by on the board: its repository's name, without
+    the host, any user or token in the address, the version (as split_repo reads it),
+    ".git" or "hopper-" (http://user:t0k3n@gitea.lan/hopper/hopper-filebot.git@v1.4.0
+    is "filebot")."""
+    if not url:
+        return None
+    try:
+        address, _ref = split_repo(url.strip())
+    except ConfigError:
+        return None
+    name = address.rstrip("/").rsplit("/", 1)[-1].rsplit(":", 1)[-1]
+    return name.removesuffix(".git").removeprefix("hopper-") or None
 
 
 def leftovers(h: Hopper) -> Data:

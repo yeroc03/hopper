@@ -74,7 +74,7 @@ WAIT_SECONDS = 8.0
 DEFAULT_PORT = 8380
 
 # Sent with everything. The page's markup uses style attributes, hence 'unsafe-inline'
-# for styles only: scripts come from app.js alone.
+# for styles only: scripts come from shapes.js and app.js alone.
 HEADERS = {
     "Cache-Control": "no-store",
     "X-Content-Type-Options": "nosniff",
