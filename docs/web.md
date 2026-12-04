@@ -68,6 +68,7 @@ The command is `hopper-web`, and these are its options (as `command:`):
 | `--port N` | `8380` | inside the container: to reach it on another port, publish it there (`"9000:8380"`), because the healthcheck asks 8380 |
 | `--bind ADDR` | `0.0.0.0` | |
 | `--read-only` | off | no buttons, and every request refused |
+| `--yard URL` | `YARD_URL` | hopper-yard's address: the bar links to this group's stack there (`URL/#<group>`, the group's folder being the stack's name). Set `YARD_URL` in the stack's env file (hopper-yard's Variables tab offers it); none, no link |
 | `--health` | | don't serve: exit 0 if the UI on `--port` answers (the healthcheck) |
 | `--version` | | |
 

@@ -53,7 +53,7 @@ from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional, Tuple
-from urllib.parse import parse_qs, unquote, urlsplit
+from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 from .. import __version__, group, inbox, view
 from ..db import SCHEMA_VERSION, DatabaseError
@@ -104,9 +104,10 @@ class Response:
 
 class App:
     def __init__(self, root: Path, read_only: bool = False, wait_seconds: float = WAIT_SECONDS,
-                 clock: Callable[[], float] = time.time):
+                 clock: Callable[[], float] = time.time, yard: Optional[str] = None):
         self.root = Path(root)
         self.read_only = read_only
+        self.yard = yard_link(yard, self.root.name)
         self.wait_seconds = wait_seconds
         self.clock = clock
         self.routes = [
@@ -209,7 +210,7 @@ class App:
         return Response.json({"title": self.title, "group": g.name, "root": str(self.root),
                               "version": __version__, "read_only": self.read_only,
                               "hoppers": sorted(g.members),
-                              "unprocessed": group.unprocessed_count(g)})
+                              "unprocessed": group.unprocessed_count(g), "yard": self.yard})
 
     def board(self, **_) -> Response:
         data = group.board(self.group(), self.clock())
@@ -340,6 +341,17 @@ class App:
 
 # -- HTTP ---------------------------------------------------------------------------------------
 
+def yard_link(yard: Optional[str], group_name: str) -> Optional[str]:
+    """Where this group's stack is in hopper-yard, the editor its compose file
+    comes from: hopper-yard's address (YARD_URL) and the stack's name, which is
+    the group's folder's (<hoppers>/<stack>). Only an http(s) address: it's a
+    link on the page."""
+    yard = (yard or "").strip().rstrip("/")
+    if not yard or urlsplit(yard).scheme not in ("http", "https") or not urlsplit(yard).netloc:
+        return None
+    return f"{yard}/#{quote(group_name)}" if group_name and group_name != "hoppers" else f"{yard}/"
+
+
 def handler_for(app: App):
     class Handler(BaseHTTPRequestHandler):
         server_version = f"hopper-web/{__version__}"
@@ -378,20 +390,21 @@ class Server(ThreadingHTTPServer):
     daemon_threads = True
 
 
-def make_server(root: Path, bind: str, port: int, read_only: bool = False) -> Tuple[Server, App]:
-    app = App(root, read_only=read_only)
+def make_server(root: Path, bind: str, port: int, read_only: bool = False,
+                yard: Optional[str] = None) -> Tuple[Server, App]:
+    app = App(root, read_only=read_only, yard=yard)
     return Server((bind, port), handler_for(app)), app
 
 
 def serve(root: Path, bind: str = "0.0.0.0", port: int = DEFAULT_PORT,
-          read_only: bool = False) -> int:
+          read_only: bool = False, yard: Optional[str] = None) -> int:
     """Serve the group's UI until SIGTERM (docker stop) or SIGINT."""
     root = Path(root)
     if not root.is_dir():
         log.error("%s isn't a folder: mount the group's folder there (see docs/web.md)", root)
         return 2
     try:
-        server, _app = make_server(root, bind, port, read_only)
+        server, _app = make_server(root, bind, port, read_only, yard)
     except OSError as exc:
         log.error("can't listen on %s:%d: %s", bind, port, exc.strerror)
         return 2
