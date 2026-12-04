@@ -36,10 +36,21 @@ class ViewTests(unittest.TestCase):
         self.assertEqual(data["folders"]["input"], str(self.env.watch))
         self.assertEqual(data["folders"]["workspace"], str(self.env.scratch))
         self.assertEqual(data["process"], ["none"])
+        self.assertIsNone(data["module"])                 # no module from git
         self.assertEqual(data["last_job"]["name"], "movies-0001")
         self.assertEqual(data["last_job"]["counts"], {"unprocessed": 1})
         self.assertTrue(data["heartbeat"]["up"])
         json.dumps(data)                        # all plain data
+
+    def test_a_module_from_git_goes_by_its_repository_s_name_only(self):
+        for url, name in [("http://gitea.lan/hopper/hopper-filebot.git@v1.4.0", "filebot"),
+                          ("http://user:t0k3n@gitea.lan/hopper/beets@main", "beets"),
+                          ("git@gitea.lan:hopper/hopper-ebooks.git", "ebooks"),
+                          ("https://gitea.lan/hopper/ffmpeg/", "ffmpeg"),
+                          ("http://gitea.lan/hopper/archive.git@0123abc", "archive"), ("bad url@", None),
+                          ("", None), (None, None)]:
+            self.assertEqual(view.repo_name(url), name, url)
+            self.assertNotIn("t0k3n", str(view.repo_name(url)))
 
     def test_job_and_unprocessed(self):
         with view.Hopper(self.env.data) as h:

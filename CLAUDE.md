@@ -130,7 +130,8 @@ hopper/
                 serve, --health), server.py (stdlib ThreadingHTTPServer, a JSON API,
                 App testable without sockets, security headers, SIGTERM; App.title
                 from the root folder's name) and
-                static/ (index.html, app.css, app.js: no build step; Barlow woff2 +
+                static/ (index.html, app.css, app.js, shapes.js: the board drawn
+                with hopper-yard's shapes, live loops and tallies; no build step; Barlow woff2 +
                 OFL.txt in fonts/)
   checks.py     hopper check
   cli.py        the hopper command

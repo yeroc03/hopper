@@ -84,57 +84,68 @@ main:focus { outline: none; }
 
 /* -- the board: lanes of folders and hoppers -------------------------------------------- */
 .lanes { display: grid; grid-template-columns: minmax(0, 1fr); gap: 28px; }
+.lanes.vertical { display: flex; flex-wrap: wrap; align-items: flex-start; }
 .lane { position: relative; min-width: 0; }
 .lane-name { font-size: 15px; color: var(--steel); margin-bottom: 8px; font-family: var(--sans);
   font-weight: 600; }
 .lane-scroll { overflow-x: auto; padding-bottom: 6px; }
-.lane-grid { position: relative; display: grid; grid-auto-flow: column; column-gap: 56px;
-  row-gap: 18px; align-items: center; justify-content: start; width: max-content;
-  padding: 6px 4px; }
-.lane-grid.has-bus { padding-bottom: 34px; }
-.wires { position: absolute; inset: 0; pointer-events: none; overflow: visible; }
-.wires path { fill: none; stroke: var(--steel); stroke-width: 1.5; }
-.wires path.inside { stroke-dasharray: 2 4; }
-.wires path.flowing { stroke: var(--grain); stroke-width: 2.5; stroke-dasharray: 6 6;
-  animation: flow 0.9s linear infinite; }
-.wires marker path { fill: var(--steel); stroke: none; }
-@keyframes flow { to { stroke-dashoffset: -12; } }
-@media (prefers-reduced-motion: reduce) { .wires path.flowing { animation: none; } }
+.board-defs { position: absolute; }
+.head .board-switches { display: flex; gap: 8px; margin-left: auto; }
+.switch { display: inline-flex; border: 1.5px solid var(--line); border-radius: 6px; overflow: hidden; }
+.switch button { font: inherit; font-size: 13px; border: none; background: var(--panel); color: var(--steel);
+  padding: 4px 10px; cursor: pointer; }
+.switch button + button { border-left: 1.5px solid var(--line); }
+.switch button.on { background: var(--ink); color: var(--panel); }
 
-/* folders: bins, shaped by what they're for */
-.folder { position: relative; z-index: 1; max-width: 220px; padding: 7px 12px;
-  border: 1.5px solid var(--line); border-radius: 999px; background: var(--panel); }
-.folder .path { display: block; }
-.folder .role { display: block; font-size: 12px; color: var(--steel); }
-.folder.role-source { border-style: dashed; border-color: var(--steel); }
-.folder.role-handoff { background: transparent; }
-.folder.role-library { border-color: var(--grain); background: var(--grain-wash); }
+/* the board's shapes (shapes.js): hoppers in steel, or grain; folders as bowls and pipes */
+.b-lane { display: block; overflow: visible; font-family: var(--sans); }
+.b-hopper-funnel, .b-hopper-pipe { fill: url(#b-steel); stroke: #22364a; stroke-width: .6; }
+.b-hopper-side { fill: url(#b-steel-side); stroke: #22364a; stroke-width: .6; }
+.b-hopper-mouth { stroke: #8eaac4; stroke-width: .8; }
+.look-grain .b-hopper-funnel, .look-grain .b-hopper-pipe { fill: url(#b-grain); stroke: #6b4b05; }
+.look-grain .b-hopper-side { fill: url(#b-grain-side); stroke: #6b4b05; }
+.look-grain .b-hopper-mouth { stroke: #f7d778; }
+.b-hopper.has-problem .b-hopper-funnel, .b-hopper.has-problem .b-hopper-pipe { stroke: var(--rust); stroke-width: 2.5; }
+.b-hopper:hover polygon, .b-hopper:focus-visible polygon { filter: brightness(1.12); }
+.b-cap { fill: var(--ink); }
+.b-edge { stroke: rgba(15, 25, 35, .55); stroke-width: .6; }
+.b-outline, .b-bowl { stroke: #5f6e7d; stroke-width: 1; }
+.b-outline { fill: none; }
+.b-spigot rect { stroke: #36414c; stroke-width: .75; }
+.b-line { fill: none; stroke: #4f6f8f; stroke-width: 3; }
+.b-line.inside { stroke-dasharray: 3 5; stroke-width: 2; }
+.b-line.aside { stroke: #b7791f; stroke-width: 1.25; }
+.b-name { font: 600 14px var(--cond); fill: var(--ink); }
+.b-state { font-size: 11.5px; fill: var(--steel); }
+.b-state.busy { fill: var(--moss); font-weight: 600; }
+.b-state.bad { fill: var(--rust); font-weight: 600; }
+.b-folder-name { font-size: 12px; font-weight: 500; fill: var(--ink); }
+.b-tally { font-size: 11px; fill: var(--steel); }
+.b-tally.up { fill: var(--moss); } .b-tally.down { fill: var(--rust); }
+.b-sleeve { font-size: 10px; font-weight: 600; fill: #fff; text-anchor: middle; dominant-baseline: central;
+  paint-order: stroke; stroke: rgba(10, 20, 30, .35); stroke-width: 1.5px; }
 
-/* hoppers: a funnel on its side, its wide mouth taking the wire in, then the box (name,
-   state, what it's doing), with the wire out of its far side and what's unprocessed below */
-.hopper { position: relative; z-index: 1; display: flex; align-items: center; width: 272px;
-  text-decoration: none; color: inherit; }
-.hopper .mouth { flex: none; width: 28px; height: 62px; background: var(--ink);
-  clip-path: polygon(0 0, 100% 20%, 100% 80%, 0 100%); }
-.hopper .body { flex: 1; min-width: 0; padding: 9px 12px 11px; background: var(--panel);
-  border: 1.5px solid var(--ink); display: grid; gap: 3px; font-size: 14px; }
-.hopper:hover .body { background: var(--bg); }
-.hopper .name { font: 600 20px/1.1 var(--cond); white-space: nowrap; overflow: hidden;
-  text-overflow: ellipsis; }
-.hopper .state { font-weight: 600; display: flex; align-items: center; gap: 6px; }
-.hopper .detail { color: var(--steel); overflow-wrap: anywhere; }
-.hopper .detail time { white-space: nowrap; }
-.hopper .chaff { justify-self: start; margin-top: 4px; padding: 1px 8px; border-radius: 2px;
-  background: var(--husk-wash); color: var(--husk); font-weight: 600; font-size: 13px;
-  cursor: pointer; }
-.hopper .chaff:hover, .hopper .chaff:focus-visible { background: var(--husk); color: var(--panel); }
-.hopper.st-running .mouth { background: var(--grain); }
-.hopper.st-running .body { border-color: var(--grain); }
-.hopper.st-error .mouth, .hopper.st-unavailable .mouth, .hopper.st-locked .mouth,
-.hopper.st-down .mouth { background: var(--rust); }
-.hopper.st-error .body, .hopper.st-unavailable .body, .hopper.st-locked .body,
-.hopper.st-down .body { border-color: var(--rust); }
-.hopper.st-paused .mouth { background: var(--steel); }
+/* what's happening, as loops: liquid rising and falling in the folders, streaks along a
+   running module. Loops, not gauges: a still board is an idle group. */
+.b-fluid { fill: #4a86c5; fill-opacity: .78; transform-box: fill-box; }
+.b-fluid.arrive { transform-origin: 50% 100%; animation: b-rise 4s ease-in-out infinite; }
+.b-fluid.place { transform-origin: 50% 100%; animation: b-rise 2.7s ease-out infinite; }
+.b-fluid.drain { transform-origin: 50% 100%; animation: b-fall 4s ease-in infinite; }
+.b-fluid.grow-h { transform-origin: 0 50%; animation: b-grow-x 3.7s ease-in-out infinite; }
+.b-fluid.ebb-h { transform-origin: 100% 50%; animation: b-ebb-x 3.7s ease-in infinite; }
+.b-fluid.grow-v { transform-origin: 50% 0; animation: b-grow-y 3.7s ease-in-out infinite; }
+.b-fluid.ebb-v { transform-origin: 50% 100%; animation: b-ebb-y 3.7s ease-in infinite; }
+.b-flow { transform-box: fill-box; animation: b-slide .7s linear infinite; }
+@keyframes b-rise { 0% { transform: scaleY(0); opacity: 1 } 70% { transform: scaleY(.92); opacity: 1 } 100% { transform: scaleY(.92); opacity: 0 } }
+@keyframes b-fall { 0% { transform: scaleY(.92); opacity: 0 } 12% { opacity: 1 } 100% { transform: scaleY(0); opacity: 1 } }
+@keyframes b-grow-x { 0% { transform: scaleX(0); opacity: 1 } 75% { transform: scaleX(1); opacity: 1 } 100% { transform: scaleX(1); opacity: 0 } }
+@keyframes b-ebb-x { 0% { transform: scaleX(1); opacity: 0 } 12% { opacity: 1 } 100% { transform: scaleX(0); opacity: 1 } }
+@keyframes b-grow-y { 0% { transform: scaleY(0); opacity: 1 } 75% { transform: scaleY(1); opacity: 1 } 100% { transform: scaleY(1); opacity: 0 } }
+@keyframes b-ebb-y { 0% { transform: scaleY(1); opacity: 0 } 12% { opacity: 1 } 100% { transform: scaleY(0); opacity: 1 } }
+@keyframes b-slide { from { transform: translateX(0) } to { transform: translateX(12px) } }
+@media (prefers-reduced-motion: reduce) {
+  .b-fluid, .b-flow { animation-duration: 0s !important; animation-iteration-count: 1 !important; }
+}
 
 .beat { width: 8px; height: 8px; border-radius: 50%; background: var(--steel); flex: none; }
 .beat.up { background: var(--moss); }

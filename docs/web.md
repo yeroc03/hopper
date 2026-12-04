@@ -117,15 +117,42 @@ inside it, after a splitter) is the next stage:
 
 That's three lanes. A lane is the hoppers joined by folders: a series,
 streams that merge into one output folder, a splitter and what follows it.
-Each is named after where it ends up (`movies/sorted`). Folders are drawn
-by what they're for: where files arrive (dashed), a hand-off between
-hoppers, and an output nothing in the group reads (the library). A
-hopper is a funnel on its side, the wire from its input folder going into
-its mouth, then a box: its name, its status, the running job (how long it
-has been going, and its progress), the last job (what it did, and when:
-hover for the exact time), and a badge with how many files are
-unprocessed, which opens the Unprocessed tab for that hopper. The output wire leaves from
-the box's far side. Wires into and out of a running hopper move.
+Each is named after where it ends up (`movies/sorted`).
+
+**Drawn with hopper-yard's shapes** (`static/shapes.js`), laid out by a fixed
+rule, a column per step and a row per branch, nothing placed by hand:
+
+- **A hopper** is a funnel (its input) narrowing into a shaft (its output),
+  with a side pipe off it (what it sets aside), all one piece of steel, or
+  grain (the old yellow). Its module is a green sleeve on the shaft with the
+  module's name (its repository's, for a module from git: never the address);
+  hopper's own `move`, `copy`, `rename` and `none` leave a bare shaft. Its
+  steps are bands where they act: `delete` a red ring on the funnel's bell,
+  `cleanup` a red ring on the side pipe, the rest at the outlet end (`notify`
+  white). Above it, its name and what it's doing (the running job and its step
+  and progress, settling, paused, not running in red). A paused hopper's mouth
+  is capped. It links to its page.
+- **A folder** is a bowl that grows a pipe out of each side a line joins: where
+  files arrive, a bowl with a pipe out and a spigot on top; an output, a bowl
+  with a pipe in; a hand-off between hoppers, a straight pipe (striped when it's
+  a hidden folder). Each hopper's unprocessed folder is drawn too, in the column
+  of the folder the hopper fills, its thin amber line dropping from the side
+  pipe and running forward into it; it opens the Unprocessed tab for that
+  hopper.
+- **Under each folder's name, a tally**: what's waiting in it (or settling),
+  what's left in an unprocessed folder, and the last change a job made to it
+  (`+3 · movies-0016` placed, `−5 · tv-0021` taken by a hopper with `delete`).
+- **Loops show what's happening**, not how much: a folder's liquid rises while
+  files arrive and settle, and drains while a hopper stages its job from it; a
+  hand-off pipe fills along the flow or empties out of its far end; a sleeve
+  streams while its module runs; an output takes a splash while a job places.
+  A still board is an idle group. With the system's "reduce motion" on, the
+  loops stand still.
+
+Two switches at the top of the board, remembered in the browser: **Steel or
+Grain**, and **Across or Down**. Down turns the same drawing top to bottom:
+the lanes side by side, files falling from an upturned flask to one that
+catches them.
 
 **Problems it points out**, at the top of the board:
 
@@ -164,7 +191,7 @@ right says the version (hover: the group's folder).
 
 | Page | Shows | Can |
 |---|---|---|
-| **Board** `#/` | each lane: folders and hoppers, as above; problems; the latest events | open a hopper; its unprocessed badge opens the Unprocessed tab for it |
+| **Board** `#/` | each lane: folders and hoppers, as above, with what each is doing; problems; the latest events | open a hopper; an unprocessed folder opens the Unprocessed tab for its hopper |
 | **Hoppers** `#/hoppers` | every hopper in one table: status, what it's doing (and for how long), files waiting, its last job and when, how many unprocessed, which folder it reads and which it files into | open a hopper, a job, or its unprocessed files |
 | **A hopper** `#/h/movies` | what it's doing, files waiting, what's unprocessed and why, its settings, its jobs and dry runs, what feeds it and what it feeds | **Start now**, pause or resume, stop the running job, start a dry run (another process, folder or limit), reset |
 | **A job** `#/h/movies/j/movies-0017` | what happened to every file (one bar of outcomes; filter by outcome), where each is now and why, each file's trail, its postprocess steps, its log (live while it runs), its history; a dry run's report | **revert** the job or the files you pick, retry what's unprocessed, run its postprocess again, stop it, follow a file |
@@ -209,15 +236,16 @@ survives.
   merged history, every unprocessed file. Built only on `hopper.view` (a test checks the web UI and
   the group import nothing else of hopper's but `inbox`, and that the
   command uses only `hopper.user`'s `wanted` and `become`).
-- `hopper/web/static/`: one HTML file, one stylesheet, one script, no build
-  step, no framework. Barlow (SIL Open Font License, `fonts/OFL.txt`) is
+- `hopper/web/static/`: one HTML file, one stylesheet, two scripts
+  (`shapes.js`, the board's shapes, kept in step with hopper-yard's by hand;
+  `app.js`, everything else), no build step, no framework. Barlow (SIL Open Font License, `fonts/OFL.txt`) is
   bundled so the page looks the same offline.
 
 A request is a POST with the header `X-Hopper: web`: a browser won't send
 that header to another site without asking first, so another page can't
 make your browser revert a job. Nor can another page show this one in a
 frame and trick a click on it (`X-Frame-Options: DENY`, `frame-ancestors
-'none'`), and the page runs only its own script (`Content-Security-Policy:
+'none'`), and the page runs only its own scripts (`Content-Security-Policy:
 script-src 'self'`), so a downloaded file's name can never become a script,
 whatever it holds. The server waits a few seconds for the hopper's answer;
 a hopper that's down gets the request when it starts, and the page says so.

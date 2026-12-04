@@ -7,7 +7,7 @@ const main = document.getElementById("main");
 const dialog = document.getElementById("dialog");
 const state = {
   route: null, last: "", timer: null, readOnly: true, title: "hopper", hoppers: [],
-  picked: new Set(), filter: null, wholeLog: false, edges: {}, data: null,
+  picked: new Set(), filter: null, wholeLog: false, data: null,
 };
 
 // -- small things ---------------------------------------------------------------------------
@@ -157,7 +157,7 @@ function parse() {
 }
 
 const pages = {
-  board: { load: () => get("/api/board"), view: boardView, every: 4000, after: drawWires },
+  board: { load: () => get("/api/board"), view: boardView, every: 4000 },
   hoppers: { load: () => get("/api/board"), view: hoppersView, every: 5000 },
   unprocessed: {
     load: (r) => get(`/api/unprocessed${r.hopper ? "?hopper=" + enc(r.hopper) : ""}`),
@@ -255,7 +255,6 @@ function go() {
 
 window.addEventListener("hashchange", go);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
-window.addEventListener("resize", () => { if (state.route?.page === "board") drawWires(); });
 
 // -- the board -------------------------------------------------------------------------------
 
@@ -277,17 +276,36 @@ function summaryOf(b) {
     busy ? `${busy} busy` : "",
     left ? `${left} unprocessed` : "",
   ].filter(Boolean).join(", ");
+  return summary;
+}
+
+// The board: each lane drawn with the same shapes as hopper-yard's board (shapes.js),
+// left to right or top to bottom, steel or grain: remembered in this browser.
+function setting(name, start) {
+  try { const kept = localStorage.getItem(`hopper.board.${name}`); return kept === null ? start : JSON.parse(kept); }
+  catch { return start; }
+}
+function remember(name, value) {
+  try { localStorage.setItem(`hopper.board.${name}`, JSON.stringify(value)); } catch { /* lasts until reload */ }
+}
+
+function switches(name, now, options) {
+  return `<span class="switch" role="radiogroup" aria-label="${esc(name)}">${options.map(([value, text]) =>
+    `<button type="button" role="radio" aria-checked="${value === now}" class="${value === now ? "on" : ""}"
+      data-set="${esc(name)}" data-value='${esc(JSON.stringify(value))}'>${esc(text)}</button>`).join("")}</span>`;
 }
 
 function boardView(b) {
   titled("");
   const summary = summaryOf(b);
-  state.edges = {};
-  const lanes = b.lanes.map((lane) => laneView(lane, b.hoppers)).join("");
+  const vertical = setting("vertical", false), look = setting("look", "steel");
+  const lanes = b.lanes.map((lane, i) => laneView(lane, b.hoppers, i, vertical)).join("");
   return `
-    <div class="head"><h1>Board</h1><p class="sub">${esc(summary)}</p></div>
+    <div class="head"><h1>Board</h1><p class="sub">${esc(summary)}</p>
+      ${lanes ? `<div class="board-switches">${switches("look", look, [["steel", "Steel"], ["grain", "Grain"]])}
+        ${switches("vertical", vertical, [[false, "→ Across"], [true, "↓ Down"]])}</div>` : ""}</div>
     ${problemsView(b.problems)}
-    ${lanes ? `<div class="lanes">${lanes}</div>` : `<div class="panel"><p class="empty">
+    ${lanes ? `${Board.defs()}<div class="lanes look-${look}${vertical ? " vertical" : ""}">${lanes}</div>` : `<div class="panel"><p class="empty">
       No hoppers found in <span class="path">${esc(b.root)}</span>. The web UI finds each
       hopper by its data folder: <span class="path">${esc(b.root)}/&lt;name&gt;/data/hopper.db</span>.
       Mount the group's folder there and start a hopper.</p></div>`}
@@ -300,28 +318,15 @@ function problemsView(problems) {
   return `<ul class="problems">${problems.map((p) => `<li>${esc(p.message)}</li>`).join("")}</ul>`;
 }
 
-function laneView(lane, hoppers) {
+function laneView(lane, hoppers, index, vertical) {
   // An edge that skips a column (a hopper filing into a folder further on, beside a
   // series) runs along the bottom of the lane; its source goes last in its column.
   const depth = Object.fromEntries(lane.nodes.map((n) => [n.id, n.depth]));
-  const long = (e) => depth[e.to] - depth[e.from] > 1;
-  const skips = new Set(lane.edges.filter(long).map((e) => e.from));
-  state.edges[lane.id] = lane.edges.map((e) => ({ ...e, bus: long(e) }));
-  const order = arrange(lane.nodes, lane.edges, skips);
-  const cells = lane.nodes.map((n) => {
-    const place = `style="grid-column:${n.depth + 1};grid-row:${order[n.id] + 1}"`;
-    if (n.type === "folder") {
-      const role = { source: "arrives here", handoff: "between hoppers", library: "output" }[n.role];
-      return `<div class="folder role-${n.role}" data-node="${esc(n.id)}" ${place}
-        title="${esc(n.path)}"><span class="path">${esc(n.label)}</span>
-        <span class="role">${role}</span></div>`;
-    }
-    return hopperNode(hoppers[n.name] || { name: n.name, error: "missing" }, n, place);
-  }).join("");
+  const skips = new Set(lane.edges.filter((e) => depth[e.to] - depth[e.from] > 1).map((e) => e.from));
+  const rows = arrange(lane.nodes, lane.edges, skips);
   return `<section class="lane" data-lane="${esc(lane.id)}">
     <h2 class="lane-name">${esc(lane.name)}</h2>
-    <div class="lane-scroll"><div class="lane-grid${skips.size ? " has-bus" : ""}">${cells}
-      <svg class="wires" aria-hidden="true"></svg></div></div></section>`;
+    <div class="lane-scroll">${Board.lane(lane, hoppers, rows, { vertical, index })}</div></section>`;
 }
 
 // Each node's row in its column: next to what it's wired to, so wires cross as little as
@@ -348,66 +353,6 @@ function arrange(nodes, edges, skips) {
   if (depths.length > 1) place(cols[depths[0]], after);
   for (const d of depths.slice(1)) place(cols[d], before);
   return row;
-}
-
-function hopperNode(h, n, place) {
-  const [cls, word] = statusOf(h);
-  const job = h.active_job;
-  const last = h.last_job;
-  const lines = [];                                        // each one HTML, escaped here
-  if (job) lines.push(esc(`${job.name}: ${job.state}`) +
-    (job.started_at ? esc(` for ${since(job.started_at)}`) : "") +
-    (job.progress ? esc(`, ${job.progress}`) : ""));
-  else if (h.detail) lines.push(esc(h.detail));
-  if (h.waiting && !job) lines.push(esc(`${plural(h.waiting, "file")} waiting`));
-  if (last) lines.push(esc(last.ok === false ? `Last: ${last.name} failed` :
-    `Last: ${last.name}, ${counts(last.counts)}`) + (last.finished_at ? `, ${when(last.finished_at)}` : ""));
-  const unprocessed = h.leftovers?.files ? `<span class="chaff" role="link" tabindex="0"
-    data-go="#/unprocessed?hopper=${enc(h.name)}" title="in ${esc(h.folders?.unprocessed)}: show them">
-    ${h.leftovers.files} unprocessed</span>` : "";
-  return `<a class="hopper st-${esc(cls)}" href="#/h/${enc(h.name)}" data-node="${esc(n.id)}" ${place}>
-    <span class="mouth" aria-hidden="true"></span>
-    <span class="body">
-      <span class="name">${esc(h.name)}</span>
-      <span class="state"><i class="beat ${h.heartbeat?.up ? "up" : "down"}"></i>${esc(word)}</span>
-      ${lines.map((l) => `<span class="detail">${l}</span>`).join("")}
-      ${unprocessed}
-    </span></a>`;
-}
-
-function drawWires() {
-  for (const lane of main.querySelectorAll(".lane")) {
-    const grid = lane.querySelector(".lane-grid");
-    const svg = lane.querySelector(".wires");
-    const edges = state.edges[lane.dataset.lane] || [];
-    const box = grid.getBoundingClientRect();
-    svg.setAttribute("width", box.width);
-    svg.setAttribute("height", box.height);
-    svg.setAttribute("viewBox", `0 0 ${box.width} ${box.height}`);
-    const node = (id) => grid.querySelector(`[data-node="${CSS.escape(id)}"]`);
-    const paths = edges.map((e) => {
-      const a = node(e.from), b = node(e.to);
-      if (!a || !b) return "";
-      const ra = (a.querySelector(".body") || a).getBoundingClientRect();   // out of a box
-      const rb = (b.querySelector(".mouth") || b).getBoundingClientRect();  // into a funnel
-      const x1 = ra.right - box.left, y1 = ra.top + ra.height / 2 - box.top;
-      const x2 = rb.left - box.left - 3, y2 = rb.top + rb.height / 2 - box.top;
-      const bend = Math.max(24, (x2 - x1) / 2);
-      const running = (el) => el.classList.contains("st-running");
-      const flowing = e.kind === "in" && running(b) || e.kind === "out" && running(a);
-      let d = `M${x1},${y1} C${x1 + bend},${y1} ${x2 - bend},${y2} ${x2},${y2}`;
-      if (e.bus) {                                 // round the bottom of the lane
-        const r = 16, yb = box.height - 10;
-        d = `M${x1},${y1} Q${x1 + r},${y1} ${x1 + r},${y1 + r} L${x1 + r},${yb - r}
-          Q${x1 + r},${yb} ${x1 + 2 * r},${yb} L${x2 - 2 * r},${yb}
-          Q${x2 - r},${yb} ${x2 - r},${yb - r} L${x2 - r},${y2 + r} Q${x2 - r},${y2} ${x2},${y2}`;
-      }
-      return `<path class="${e.kind === "inside" ? "inside" : ""}${flowing ? " flowing" : ""}"
-        d="${d}" marker-end="url(#tip)"/>`;
-    }).join("");
-    svg.innerHTML = `<defs><marker id="tip" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7"
-      markerHeight="7" orient="auto"><path d="M0,0 L8,4 L0,8z"/></marker></defs>${paths}`;
-  }
 }
 
 // -- activity --------------------------------------------------------------------------------
@@ -873,6 +818,8 @@ async function followDialog(path, kind) {
 // -- clicks -----------------------------------------------------------------------------------
 
 document.addEventListener("click", (ev) => {
+  const set = ev.target.closest("[data-set]");             // the board's switches
+  if (set) { remember(set.dataset.set, JSON.parse(set.dataset.value)); rerender(); return; }
   const go = ev.target.closest("[data-go]");                // inside a hopper's box (a link)
   if (go) { ev.preventDefault(); location.hash = go.dataset.go; return; }
   const c = ev.target.closest("[data-copy]");

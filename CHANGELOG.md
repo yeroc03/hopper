@@ -3,6 +3,26 @@
 What changed in each version, and what to do when upgrading. The docs
 describe the current version only; this is where the older names live.
 
+## Unreleased
+
+**The web UI's board is drawn with hopper-yard's shapes**, and shows what
+each hopper is doing on them. Nothing to change when upgrading: the web UI's
+image only.
+
+- A hopper is a funnel, a shaft and a side pipe (steel, or grain); its module
+  a green sleeve with its name; its steps as bands where they act (`delete` on
+  the funnel's bell, `cleanup` on the side pipe, the rest at the outlet). A
+  folder is a bowl or a pipe by what joins it; each hopper's unprocessed
+  folder is drawn too, and opens the Unprocessed tab for it.
+- Loops for what's happening (files settling, a job staging, running,
+  placing), and a tally under each folder's name: waiting, left, the last
+  job's change.
+- Across or down, steel or grain: two switches, remembered in the browser.
+- `view.status` gains `module`: a module from git's repository name, never its
+  address (`view.repo_name`), for the sleeve.
+- The board's subtitle ("2 hoppers, all running ...") shows again: its
+  function had stopped returning it.
+
 ## 0.7.0
 
 **move reads like cp and mv: the files, then where they go.** A rule's globs

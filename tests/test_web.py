@@ -357,10 +357,67 @@ class BoundaryTests(unittest.TestCase):
         self.assertNotIn("web", cli.build_parser()._subparsers._group_actions[0].choices)
 
     @unittest.skipUnless(shutil.which("node"), "needs node")
-    def test_the_page_s_script_parses(self):
-        script = REPO / "hopper" / "web" / "static" / "app.js"
-        result = subprocess.run(["node", "--check", str(script)], capture_output=True, text=True)
+    def test_the_page_s_scripts_parse(self):
+        for name in ("shapes.js", "app.js"):
+            script = REPO / "hopper" / "web" / "static" / name
+            result = subprocess.run(["node", "--check", str(script)], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, f"{name}: {result.stderr}")
+
+    @unittest.skipUnless(shutil.which("node"), "needs node")
+    def test_the_board_draws_what_each_hopper_is_doing(self):
+        """shapes.js under node: a lane of two hoppers, one settling and one running, drawn
+        both ways: the loops on the right shapes, the bands where their steps act."""
+        def folder(path, depth, role):
+            return {"id": "folder:" + path, "type": "folder", "path": path, "label": path,
+                    "hidden": False, "depth": depth, "role": role}
+        lane = {"id": "lane:filter", "name": "tv/sorted",
+                "nodes": [folder("/volume2/tv/_download", 0, "source"),
+                          {"id": "hopper:filter", "type": "hopper", "name": "filter", "depth": 1},
+                          folder("/volume2/tv/pass", 2, "handoff"),
+                          {"id": "hopper:tv", "type": "hopper", "name": "tv", "depth": 3},
+                          folder("/volume2/tv/sorted", 4, "library")],
+                "edges": [{"from": "folder:/volume2/tv/_download", "to": "hopper:filter", "kind": "in"},
+                          {"from": "hopper:filter", "to": "folder:/volume2/tv/pass", "kind": "out"},
+                          {"from": "folder:/volume2/tv/pass", "to": "hopper:tv", "kind": "in"},
+                          {"from": "hopper:tv", "to": "folder:/volume2/tv/sorted", "kind": "out"}]}
+        up = {"up": True}
+        hoppers = {
+            "filter": {"name": "filter", "heartbeat": up, "status": "settling", "waiting": 5,
+                       "process": ["move", "*.mkv"], "module": None, "postprocess": ["none"],
+                       "folders": {"input": "/volume2/tv/_download", "output": "/volume2/tv/pass",
+                                   "unprocessed": "/volume2/tv/_unprocessed"},
+                       "leftovers": {"files": 0}, "active_job": None, "last_job": None},
+            "tv": {"name": "tv", "heartbeat": up, "status": "running", "waiting": 0,
+                   "process": ["."], "module": "filebot",
+                   "postprocess": [["delete"], ["cleanup"], ["notify"]],
+                   "folders": {"input": "/volume2/tv/pass", "output": "/volume2/tv/sorted",
+                               "unprocessed": "/volume2/tv/_unsorted"},
+                   "leftovers": {"files": 2},
+                   "active_job": {"name": "tv-0021", "state": "staging"},
+                   "last_job": {"name": "tv-0020", "counts": {"processed": 3}, "finished_at": "x"}}}
+        rows = {node["id"]: 0 for node in lane["nodes"]}
+        script = (REPO / "hopper" / "web" / "static" / "shapes.js").read_text()
+        program = script + f"""
+            const lane = {json.dumps(lane)}, hoppers = {json.dumps(hoppers)}, rows = {json.dumps(rows)};
+            console.log(JSON.stringify([Board.lane(lane, hoppers, rows),
+                                        Board.lane(lane, hoppers, rows, {{vertical: true}})]));"""
+        result = subprocess.run(["node", "-e", program], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
+        across, down = json.loads(result.stdout)
+        for svg in (across, down):
+            self.assertIn('class="b-fluid arrive"', svg)        # filter settles: _download fills
+            self.assertEqual(svg.count("b-fluid"), 2)            # tv stages: the hand-off drains
+            self.assertIn(">filebot</text>", svg)                # tv's sleeve, by its repository
+            self.assertNotIn(">move</text>", svg)                # hopper's own move: a bare shaft
+            self.assertEqual(svg.count('fill="#c53030"'), 2)     # delete's ring and cleanup's
+            self.assertIn('fill="#f4f6f8"', svg)                 # notify, white
+            self.assertIn("tv/_unsorted", svg)                   # the unprocessed folders, drawn
+            self.assertIn("2 left", svg)
+            self.assertIn("+3 · tv-0020", svg)
+            self.assertIn('href="#/unprocessed?hopper=tv"', svg)
+        self.assertIn("ebb-h", across)
+        self.assertIn("ebb-v", down)
+        self.assertIn('matrix(0 1 1 0 0 0)', down)
 
 
 if __name__ == "__main__":
