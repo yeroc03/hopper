@@ -197,6 +197,14 @@ class AppTests(unittest.TestCase):
         self.assertEqual(server.App(Path("/hoppers")).title, "hopper")   # the image's default
         self.assertEqual(server.App(Path("/volume1/docker/hopper/media")).title, "hopper (media)")
 
+    def test_a_link_to_the_group_s_stack_in_hopper_yard(self):
+        self.assertIsNone(self.get("/api/summary")[1]["yard"])           # no YARD_URL: no link
+        media = server.App(Path("/volume1/docker/hopper/media"), yard="http://yard.home.lan/")
+        self.assertEqual(media.yard, "http://yard.home.lan/#media")      # the stack is the group's folder
+        self.assertEqual(server.App(Path("/hoppers"), yard="https://yard.lan").yard, "https://yard.lan/")
+        for wrong in ("javascript:alert(1)", "yard.home.lan", "ftp://yard", " "):
+            self.assertIsNone(server.App(self.root, yard=wrong).yard, wrong)
+
     def test_unprocessed_lists_every_waiting_file_with_its_path(self):
         music = self.joined("music", process="none", postprocess="none")
         music.drop("Album/01.flac", "1")
@@ -312,6 +320,17 @@ class AppTests(unittest.TestCase):
 
 class CommandTests(unittest.TestCase):
     """hopper-web, the web UI image's command."""
+
+    def test_hopper_yard_s_address_from_yard_url(self):
+        saved = os.environ.get("YARD_URL")
+        os.environ["YARD_URL"] = "http://yard.home.lan"
+        try:
+            self.assertEqual(web_cli.build_parser().parse_args([]).yard, "http://yard.home.lan")
+            self.assertEqual(web_cli.build_parser().parse_args(["--yard", "http://x"]).yard, "http://x")
+        finally:
+            os.environ.pop("YARD_URL")
+            if saved is not None:
+                os.environ["YARD_URL"] = saved
 
     def test_health_says_so_when_nothing_answers(self):
         import socket

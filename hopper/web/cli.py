@@ -39,6 +39,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--bind", default="0.0.0.0", help="the address to listen on (default all)")
     p.add_argument("--read-only", action="store_true",
                    help="show everything, change nothing (no buttons, no requests)")
+    p.add_argument("--yard", default=os.environ.get("YARD_URL", ""), metavar="URL",
+                   help="hopper-yard's address, for a link to this group's stack there "
+                        "(default: YARD_URL from the environment; none: no link)")
     p.add_argument("--health", action="store_true",
                    help="don't serve: exit 0 if the UI on --port answers, else 1")
     p.add_argument("--version", action="version", version=f"hopper-web {__version__}")
@@ -84,4 +87,4 @@ def main(argv: Optional[List[str]] = None) -> int:
     if problem:
         print(f"hopper-web: {problem}", file=sys.stderr)
         return 2
-    return server.serve(args.root, args.bind, args.port, read_only=args.read_only)
+    return server.serve(args.root, args.bind, args.port, read_only=args.read_only, yard=args.yard)

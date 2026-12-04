@@ -22,6 +22,10 @@ image only.
   address (`view.repo_name`), for the sleeve.
 - The board's subtitle ("2 hoppers, all running ...") shows again: its
   function had stopped returning it.
+- **A link to the group's stack in hopper-yard**, in the bar, when the web UI
+  is told where hopper-yard is: `--yard URL`, or `YARD_URL` in its
+  environment (the stack's env file). `/api/summary` gains `yard`, the link,
+  or null. hopper-yard links to each deployed stack's web UI the other way.
 
 ## 0.7.0
 

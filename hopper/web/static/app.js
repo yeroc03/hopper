@@ -210,7 +210,8 @@ async function refresh(soon = false) {
 }
 
 // The bar along the top, on every page: the group's title, the count on the Unprocessed tab,
-// the version (and where the group's folder is, on hover).
+// the version (and where the group's folder is, on hover), and a link to the group's stack
+// in hopper-yard when the web UI knows where that is (YARD_URL).
 function header(s) {
   if (!s) return;
   state.title = s.title || "hopper";
@@ -220,6 +221,9 @@ function header(s) {
   const where = document.getElementById("where");
   where.textContent = `hopper ${s.version}` + (s.read_only ? ", read-only" : "");
   where.title = s.root;
+  const yard = document.getElementById("yard");
+  if (s.yard) yard.href = s.yard;
+  yard.hidden = !s.yard;
   const n = s.unprocessed?.files || 0;
   const count = document.getElementById("unprocessed-count");
   count.textContent = n;
