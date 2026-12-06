@@ -28,8 +28,10 @@ when the hopper restarts. Nothing here runs while a job is staging, and
 every job runs from its own copy of the module anyway (``jobs.snapshot``,
 which leaves ``.git`` out), so a checkout is never seen half done.
 
-A token (``HOPPER_GIT_TOKEN_FILE``) is sent as an HTTP header through git's
-environment, never in the URL or on a command line.
+A token is sent as an HTTP header through git's environment, never in the
+URL or on a command line. It's ``HOPPER_GIT_TOKEN`` (the token itself, in the
+stack's env file with the group's other secrets) or ``HOPPER_GIT_TOKEN_FILE``
+(a file holding it): never both (config refuses).
 """
 from __future__ import annotations
 
@@ -42,7 +44,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional
 
-from .config import Config, split_repo
+from .config import GIT_TOKEN, Config, split_repo
 
 CLONE = "process"                 # hopper's own clone, in the data folder
 NAMESPACE = "refs/hopper"         # where the setting's branches and tags are fetched to
@@ -101,12 +103,9 @@ def git_env(cfg: Optional[Config] = None) -> Dict[str, str]:
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_CONFIG_")}
     env["GIT_TERMINAL_PROMPT"] = "0"
     settings = [("safe.directory", "*")]
-    if cfg is not None and cfg.git_token_file is not None:
-        try:
-            token = cfg.git_token_file.read_text().strip()
-        except OSError as exc:
-            raise RepoError(f"can't read HOPPER_GIT_TOKEN_FILE {cfg.git_token_file}: "
-                            f"{exc.strerror}") from None
+    token = git_token(cfg, env) if cfg is not None else None
+    env.pop(GIT_TOKEN, None)                          # in the header, if anywhere: git needn't carry it
+    if token:
         # Gitea takes a token as the password of HTTP basic authentication.
         cred = base64.b64encode(f"x-access-token:{token}".encode()).decode()
         settings.append(("http.extraHeader", f"Authorization: Basic {cred}"))
@@ -115,6 +114,24 @@ def git_env(cfg: Optional[Config] = None) -> Dict[str, str]:
         env[f"GIT_CONFIG_KEY_{i}"] = key
         env[f"GIT_CONFIG_VALUE_{i}"] = value
     return env
+
+
+def git_token(cfg: Config, env: Dict[str, str]) -> Optional[str]:
+    """The token for the module's repo: HOPPER_GIT_TOKEN's value, else
+    HOPPER_GIT_TOKEN_FILE's contents, else none. Only for a hopper that has a
+    repo: the env file gives the token to every hopper of the group."""
+    if not cfg.process_repo:
+        return None
+    value = env.get(GIT_TOKEN, "").strip()
+    if value:
+        return value
+    if cfg.git_token_file is None:
+        return None
+    try:
+        return cfg.git_token_file.read_text().strip() or None
+    except OSError as exc:
+        raise RepoError(f"can't read HOPPER_GIT_TOKEN_FILE {cfg.git_token_file}: "
+                        f"{exc.strerror}") from None
 
 
 def git(folder: Path, *args: str, env: Dict[str, str], check: bool = True

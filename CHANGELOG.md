@@ -5,6 +5,13 @@ describe the current version only; this is where the older names live.
 
 ## Unreleased
 
+**The Gitea token can sit in the env file** with the group's other secrets:
+`HOPPER_GIT_TOKEN`, the token itself, beside `HOPPER_GIT_TOKEN_FILE` (still
+read; not both). It's a secret, not a setting: never in the config snapshot,
+`hopper check` or the web UI, not given to scripts or to git's environment.
+Every hopper of the group gets it from the env file; only one with
+`HOPPER_PROCESS_REPO` uses it.
+
 **The web UI's board is drawn with hopper-yard's shapes**, and shows what
 each hopper is doing on them. Nothing to change when upgrading: the web UI's
 image only.

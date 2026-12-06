@@ -94,7 +94,13 @@ or commit (without `@`, the default branch):
 ```yaml
     environment:
       HOPPER_PROCESS_REPO: https://gitea.home.lan/doug/hopper-filebot.git@v1.3
-      HOPPER_GIT_TOKEN_FILE: /run/secrets/gitea_ro    # a read-only token, for a private repo
+```
+
+For a private repo, a read-only token in the stack's env file, beside the
+group's other secrets (or `HOPPER_GIT_TOKEN_FILE`, a file holding it):
+
+```
+HOPPER_GIT_TOKEN=3f9a...          # stack.env
 ```
 
 There's only ever one repo, the one the setting names, in one of two places:
