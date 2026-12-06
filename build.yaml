@@ -1,0 +1,21 @@
+# The two images, hopper and hopper-web, from this clone, and nothing else:
+#
+#   sudo docker compose -f build.yaml build
+#   sudo docker compose -f build.yaml push      # to a registry, when REGISTRY is set
+#
+# Its own file so that building needs no settings: compose fills in every
+# ${...} in a file before it does anything, and compose.yaml (a group to
+# run) requires PUID, GOTIFY_TOKEN and the like, which an image never uses.
+# REGISTRY and IMAGE_TAG are read here if they're set (a .env beside it, or
+# the shell), and both have defaults. The images carry one tag, from one
+# commit, so the hoppers and their web UI always agree.
+name: hopper-build
+
+services:
+  hopper:
+    build: { context: ., target: hopper }
+    image: ${REGISTRY:-}hopper:${IMAGE_TAG:-latest}
+
+  hopper-web:
+    build: { context: ., target: web }
+    image: ${REGISTRY:-}hopper-web:${IMAGE_TAG:-latest}

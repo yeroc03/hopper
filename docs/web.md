@@ -37,7 +37,7 @@ In the group's compose file (it's in `compose.yaml` already):
     security_opt: ["no-new-privileges:true"]
 ```
 
-`docker compose --profile build build` builds it with the hoppers' image;
+`docker compose -f build.yaml build` builds it with the hoppers' image;
 `docker compose up -d ui` starts or updates it alone, and no hopper
 restarts. Then `http://<nas>:8380`, or a proxy host in Nginx Proxy Manager
 (`hopper.home.lan` to port 8380). There's no login: put an access list on

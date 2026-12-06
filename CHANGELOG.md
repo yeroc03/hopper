@@ -5,6 +5,12 @@ describe the current version only; this is where the older names live.
 
 ## Unreleased
 
+**The images build from their own file**, `build.yaml`: `docker compose -f
+build.yaml build` (was `docker compose --profile build build`). It needs no
+`.env`: compose fills in every `${...}` in a file before doing anything, so
+building from `compose.yaml` stopped at the group's required settings
+(PUID, GOTIFY_TOKEN, FILEBOT_LICENSE ...), which an image never uses.
+
 **The Gitea token can sit in the env file** with the group's other secrets:
 `HOPPER_GIT_TOKEN`, the token itself, beside `HOPPER_GIT_TOKEN_FILE` (still
 read; not both). It's a secret, not a setting: never in the config snapshot,
