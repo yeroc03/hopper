@@ -195,6 +195,15 @@ SETTINGS: Dict[str, Tuple[str, Callable]] = {
     "HOPPER_LIBRARY_DIR": ("library_dir", _text),
 }
 
+# Secrets a hopper reads from its environment but never keeps as settings:
+# they're not in Config, so not in the config snapshot (the database, the web
+# UI, hopper check), and scripts don't get them (Lifecycle.env drops every
+# HOPPER_ variable). The value itself, so it can sit in the stack's env file
+# with the group's other secrets; every hopper of the group gets it, so it's
+# never an error where it isn't used.
+GIT_TOKEN = "HOPPER_GIT_TOKEN"     # the token for HOPPER_PROCESS_REPO (HOPPER_GIT_TOKEN_FILE: from a file)
+SECRETS = {GIT_TOKEN}
+
 # Set by hopper for the scripts it runs, so a script that calls `hopper`
 # itself doesn't trip over them. (HOPPER_NAME, HOPPER_WORKSPACE and
 # HOPPER_LIBRARY_DIR are settings too: scripts get them as well.)
@@ -212,7 +221,8 @@ def load(env: Optional[Mapping[str, str]] = None) -> Config:
     import os
     env = dict(os.environ if env is None else env)
     for var in env:
-        if var.startswith("HOPPER_") and var not in SETTINGS and var not in SCRIPT_VARIABLES:
+        if var.startswith("HOPPER_") and var not in SETTINGS and var not in SCRIPT_VARIABLES \
+                and var not in SECRETS:
             raise ConfigError(_unknown(var, sorted(SETTINGS)))
     raw = {field: read(env[var], var) for var, (field, read) in SETTINGS.items()
            if env.get(var, "").strip() != ""}
@@ -249,6 +259,9 @@ def load(env: Optional[Mapping[str, str]] = None) -> Config:
         split_repo(raw["process_repo"])                   # says what's wrong, if anything is
     elif "git_token_file" in raw:
         raise ConfigError("HOPPER_GIT_TOKEN_FILE is only for HOPPER_PROCESS_REPO, which isn't set")
+    if "git_token_file" in raw and env.get(GIT_TOKEN, "").strip():
+        raise ConfigError("both HOPPER_GIT_TOKEN and HOPPER_GIT_TOKEN_FILE are set: keep one "
+                          "(the token itself in the env file, or a file holding it)")
     for key in ("data_dir", "process_dir", "postprocess_dir", "library_dir", "git_token_file"):
         if key in raw:
             raw[key] = Path(raw[key])

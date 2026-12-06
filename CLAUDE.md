@@ -373,7 +373,9 @@ shellcheck -x scripts/postprocess/*.sh template/*.sh examples/modules/*/*.sh exa
   and follow by path and inode, problems (circle, duplicate name, old
   schema), revert/retry/start/dry run from the page; `docs/web.md`.
 - Branch `process-repo`: modules from git. `HOPPER_PROCESS_REPO`
-  (`URL@ref`) and `HOPPER_GIT_TOKEN_FILE`; `hopper/repo.py`; the manager
+  (`URL@ref`) and `HOPPER_GIT_TOKEN_FILE` (or `HOPPER_GIT_TOKEN`, the token
+  itself: `config.SECRETS`, read from the environment, never in Config, so
+  never in the snapshot or the web UI); `hopper/repo.py`; the manager
   syncs on its first turn and every scan until it works (alerts `module`,
   `dev`); `/process` a link to `data/process` when nothing's mounted
   (`user.process_link`); each job's "job started" history line names the

@@ -1,10 +1,14 @@
 """Modules from git (HOPPER_PROCESS_REPO): one repo, hopper's own clone in the data
 folder or your clone mounted at /process. Real git, against file:// repos."""
+import base64
+import json
 import os
 import shutil
 import subprocess
 import unittest
+from dataclasses import asdict
 from pathlib import Path
+from unittest import mock
 
 from helpers import Env, temp_root
 
@@ -102,6 +106,32 @@ class RepoTests(unittest.TestCase):
         self.assertTrue(env["GIT_CONFIG_VALUE_1"].startswith("Authorization: Basic "))
         self.assertNotIn("s3cret", env["GIT_CONFIG_VALUE_1"])          # base64, and not in argv
         self.assertEqual(env["GIT_TERMINAL_PROMPT"], "0")
+
+    def test_the_token_itself_from_the_env_file_goes_in_the_header_and_nowhere_else(self):
+        env = {"HOPPER_NAME": "m", "HOPPER_INPUT": "/in",
+               "HOPPER_PROCESS_REPO": "https://gitea.lan/doug/m.git@v1", "HOPPER_GIT_TOKEN": " s3cret\n"}
+        cfg = config.load(env)
+        self.assertNotIn("s3cret", json.dumps(asdict(cfg), default=str))   # not a setting: never in the snapshot
+        with mock.patch.dict(os.environ, env):
+            found = repo.git_env(cfg)
+        cred = base64.b64encode(b"x-access-token:s3cret").decode()
+        self.assertEqual(found["GIT_CONFIG_VALUE_1"], f"Authorization: Basic {cred}")
+        self.assertNotIn("HOPPER_GIT_TOKEN", found)                       # git doesn't carry it
+
+    def test_the_token_reaches_every_hopper_but_only_one_with_a_repo_uses_it(self):
+        env = {"HOPPER_NAME": "m", "HOPPER_INPUT": "/in", "HOPPER_GIT_TOKEN": "s3cret"}
+        cfg = config.load(env)                                             # no error without a repo
+        with mock.patch.dict(os.environ, env):
+            found = repo.git_env(cfg)
+        self.assertEqual(found["GIT_CONFIG_COUNT"], "1")                   # safe.directory only
+        self.assertNotIn("s3cret", json.dumps(found))
+
+    def test_the_token_and_a_token_file_are_one_too_many(self):
+        with self.assertRaises(config.ConfigError) as refused:
+            config.load({"HOPPER_NAME": "m", "HOPPER_INPUT": "/in",
+                         "HOPPER_PROCESS_REPO": "https://gitea.lan/doug/m.git",
+                         "HOPPER_GIT_TOKEN": "s3cret", "HOPPER_GIT_TOKEN_FILE": "/run/secrets/t"})
+        self.assertIn("keep one", str(refused.exception))
 
     # -- hopper's own clone ----------------------------------------------------------------
 
