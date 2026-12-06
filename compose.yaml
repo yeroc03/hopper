@@ -1,8 +1,8 @@
 # hopper-media: the media group, one hopper per share, and the group's web UI.
 # A model to copy.
 #
+#   docker compose -f build.yaml build      # both images, hopper and hopper-web: no .env needed
 #   cp .env.example .env                    # then fill it in
-#   docker compose --profile build build    # builds both images: hopper and hopper-web
 #   docker compose up -d
 #
 # A hopper is a service here and nothing else: nothing to make on the NAS
@@ -157,14 +157,3 @@ services:
     cap_drop: [ALL]
     cap_add: [SETUID, SETGID]     # to become PUID:PGID, then never again
     security_opt: ["no-new-privileges:true"]
-
-  # -- the images, built here, never started as services ----------------------------------
-  hopper-image:
-    build: { context: ., target: hopper }
-    image: ${REGISTRY:-}hopper:${IMAGE_TAG:-latest}
-    profiles: ["build"]
-
-  hopper-web-image:
-    build: { context: ., target: web }
-    image: ${REGISTRY:-}hopper-web:${IMAGE_TAG:-latest}
-    profiles: ["build"]

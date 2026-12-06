@@ -463,7 +463,7 @@ The group's web UI is its own image, `hopper-web`, with the hoppers' tag
 
 | Where | What | |
 |---|---|---|
-| `image:` | `hopper-web:<the hoppers' tag>` | built with them (`docker compose --profile build build`), so the two agree |
+| `image:` | `hopper-web:<the hoppers' tag>` | built with them (`docker compose -f build.yaml build`), so the two agree |
 | `environment:` | `PUID`, `PGID` | required: the hoppers' user, so its requests are theirs. It won't serve as root |
 | `volumes:` | the group's folder, at the path it has on the NAS | `${HOPPERS}/media:${HOPPERS}/media`: each hopper's data folder is `<name>/data` inside. The same path in and out means the paths the page shows (and copies) are the NAS's |
 | `ports:` | `"8380:8380"` | another port outside: `"9000:8380"`; the port inside stays 8380 (the healthcheck asks it) |

@@ -129,8 +129,12 @@ this repo's `examples/modules`.
 3. **Build the images** (both, `hopper` and `hopper-web`):
 
    ```bash
-   sudo docker compose --profile build build
+   sudo docker compose -f build.yaml build
    ```
+
+   `build.yaml` builds the images and nothing else, so it needs no `.env`
+   (compose fills in every `${...}` in a file first, and `compose.yaml`
+   requires settings an image never uses).
 
    To pull them from a registry instead (your Gitea's, say), set
    `REGISTRY` and `PULL_POLICY` in `.env` (`.env.example` says how).
@@ -237,7 +241,7 @@ module's `test.sh` stands in for hopper's variables
 ([details](docs/scripts.md#testing-a-module-by-hand)):
 `sudo ./process.sh /volume1/tmp/t/input /volume1/tmp/t/output`, in the module's folder.
 
-**Upgrading**: `git pull`, `sudo docker compose --profile build build`,
+**Upgrading**: `git pull`, `sudo docker compose -f build.yaml build`,
 `sudo docker compose up -d`. Each database upgrades itself when its hopper
 restarts. To update only the web UI (a fix to the page, say),
 `sudo docker compose up -d ui`: no hopper restarts, and no job is cut off.
