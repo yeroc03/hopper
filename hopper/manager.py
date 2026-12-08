@@ -90,7 +90,8 @@ class Manager:
         self.id = hopper_id(self.db)
         self.alerts = alerts or Alerts(cfg.name, env, history=self._alert_history)
         self.inventory = Inventory(self.db, cfg, clock)
-        self.lifecycle = Lifecycle(cfg, self.db, self.alerts, clock, env, hopper_id=self.id)
+        self.lifecycle = Lifecycle(cfg, self.db, self.alerts, clock, env, hopper_id=self.id,
+                                   beat=self.beat)
         self.controls = Controls(cfg, self.db, self.inventory, self.lifecycle,
                                  ready=lambda: self.ready)
         self.lock_fd: Optional[int] = None
@@ -325,6 +326,14 @@ class Manager:
         os.pwrite(fd, f"{self.cfg.name} pid {os.getpid()} on {os.uname().nodename}\n".encode(), 0)
         self.lock_fd = fd
         return None
+
+    def beat(self) -> None:
+        """The heartbeat from inside a long part of the hopper's turn (comparing big
+        files while publishing a job), which the loop only comes back round to when that
+        part is done. Without it the web UI and `hopper health` call a hopper that's busy
+        for more than two minutes down. As often as the loop's (HEARTBEAT_SECONDS), and
+        guarded: it never stops the work it beats for."""
+        self.guard(self.heartbeat)
 
     def heartbeat(self) -> None:
         now = self.clock()

@@ -76,7 +76,10 @@ for folder in view.discover(Path("/hoppers")):
 `discover(root)` finds `root` itself if it holds `hopper.db`, a folder in it
 that does, or the `data/` folder of one. A hopper whose heartbeat is older
 than `view.STALE_SECONDS` (120) is down (`status()["heartbeat"]["up"]` is
-false). Each hopper has an `id`, made once and kept in its database: two
+false). The heartbeat is written every 10 s by the loop, and by the byte
+comparison while a job publishes (a rerun can spend minutes comparing big
+files inside one turn of the loop), so a busy hopper isn't taken for a down
+one. Each hopper has an `id`, made once and kept in its database: two
 hoppers with one name in different groups have different ids, and a UI
 registering hoppers can refuse a second with a name it already has.
 

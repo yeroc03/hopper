@@ -61,7 +61,7 @@ STEPS = "steps"                  # data/steps/<job>: its module's own steps, kep
 class Lifecycle:
     def __init__(self, cfg: Config, db: Database, alerts: Alerts,
                  clock: Callable[[], float], env: Optional[Dict[str, str]] = None,
-                 hopper_id: str = "hopper"):
+                 hopper_id: str = "hopper", beat: Optional[Callable[[], None]] = None):
         self.cfg = cfg
         self.db = db
         self.alerts = alerts
@@ -69,7 +69,7 @@ class Lifecycle:
         self.hopper_id = hopper_id
         self.base_env = dict(os.environ if env is None else env)
         self.stager = Stager(db, cfg, alert=alerts.raise_)
-        self.publisher = Publisher(db, cfg)
+        self.publisher = Publisher(db, cfg, beat=beat)
         self.post = Post(db, cfg)
         self.reverter = Reverter(db, cfg, self.post)
         self.builtins = builtins.Builtins(db, cfg, self.base_env, alert=alerts.raise_)

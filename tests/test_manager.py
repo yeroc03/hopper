@@ -1,4 +1,5 @@
 """The whole loop, end to end: real scripts, real files, a fake clock."""
+import json
 import os
 import time
 import unittest
@@ -86,15 +87,39 @@ class CopyTests(unittest.TestCase):
         placed_yet = []
         real = fsops.same_content
 
-        def spy(x, y):
+        def spy(x, y, **kw):
             placed_yet.append((env.processed / "Rel" / "a.mkv").exists())
-            return real(x, y)
+            return real(x, y, **kw)
         with mock.patch("hopper.fsops.same_content", spy):
             job = env.process()
         self.assertEqual(placed_yet, [False])        # compared once, before a.mkv was placed
         out = env.outcomes(job)
         self.assertEqual(out["Rel/a.mkv"][0], Outcome.PROCESSED)
         self.assertEqual(out["Rel/b.mkv"][0], Outcome.DUPLICATE)
+
+    def test_the_heartbeat_goes_on_while_big_files_are_compared(self):
+        # A rerun compares every taken name byte for byte: minutes, inside one turn of the
+        # loop, which writes its heartbeat only after. The comparison beats meanwhile.
+        from unittest import mock
+        from hopper import fsops
+        env = Env(self, process="copy")
+        (env.processed / "Rel").mkdir(parents=True)
+        (env.processed / "Rel" / "b.mkv").write_text("b")
+        env.start()
+        env.tick()
+        env.drop("Rel/b.mkv", "b")
+        beats = []
+        real = fsops.same_content
+
+        def slow(x, y, **kw):
+            env.advance(300)                         # five minutes of reading
+            same = real(x, y, **kw)
+            beats.append(json.loads(env.manager.cfg.heartbeat.read_text())["at"] == env.clock())
+            return same
+        with mock.patch("hopper.fsops.same_content", slow):
+            job = env.process()
+        self.assertEqual(beats, [True])              # written during the comparison
+        self.assertEqual(env.outcomes(job)["Rel/b.mkv"][0], Outcome.DUPLICATE)
 
     def test_first_scan_counts_what_is_there_as_seen(self):
         env = Env(self, process="copy")

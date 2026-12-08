@@ -128,6 +128,21 @@ class StageAndPlaceTests(FolderTests):
                                     names=names)[0], jobs.CLASH)
         self.assertEqual(fsops.case_twin(lib / "show"), lib / "Show")  # without an index
 
+    def test_comparing_beats_as_it_reads(self):
+        a, b, c = self.root / "a", self.root / "b", self.root / "c"
+        a.write_bytes(b"x" * 10)
+        b.write_bytes(b"x" * 10)
+        c.write_bytes(b"x" * 9 + b"y")
+        beats = []
+        self.assertTrue(fsops.same_content(a, b, chunk=4, beat=lambda: beats.append(1)))
+        self.assertEqual(len(beats), 4)            # 4 + 4 + 2 bytes, then the end
+        beats.clear()
+        self.assertFalse(fsops.same_content(a, c, chunk=4, beat=lambda: beats.append(1)))
+        self.assertEqual(len(beats), 3)            # stops at the chunk that differs
+        self.assertEqual(jobs.compare_taken(self.root, self.root, ["b"], beat=lambda: beats.append(1))
+                         ["b"][1], True)
+        self.assertEqual(len(beats), 5)            # passed through to the comparison
+
     def test_unique_path(self):
         self.make("movies-0001/x")
         self.assertEqual(fsops.unique_path(self.root / "movies-0001").name, "movies-0001-2")

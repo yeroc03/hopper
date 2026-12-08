@@ -23,7 +23,7 @@ import stat
 import struct
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import Dict, Iterable, Iterator, List, Optional, Set, Tuple
+from typing import Callable, Dict, Iterable, Iterator, List, Optional, Set, Tuple
 
 FICLONE = 0x40049409  # Linux ioctl: make dst a copy-on-write clone of src
 # Linux ioctl: an inode's generation number, _IOR('v', 1, long)
@@ -236,14 +236,19 @@ def move(src: Path, dst: Path) -> None:
     src.unlink()
 
 
-def same_content(a: Path, b: Path, chunk: int = 1 << 20) -> bool:
-    """Whether two files hold the same bytes. Sizes first, so most answers are instant."""
+def same_content(a: Path, b: Path, chunk: int = 1 << 20,
+                 beat: Optional[Callable[[], None]] = None) -> bool:
+    """Whether two files hold the same bytes. Sizes first, so most answers are instant.
+    beat, when given, is called after each chunk: two big files take minutes, and the
+    hopper's heartbeat has to go on meanwhile."""
     try:
         if a.stat().st_size != b.stat().st_size:
             return False
         with open(a, "rb") as fa, open(b, "rb") as fb:
             while True:
                 x, y = fa.read(chunk), fb.read(chunk)
+                if beat is not None:
+                    beat()
                 if x != y:
                     return False
                 if not x:

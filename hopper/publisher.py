@@ -38,7 +38,7 @@ import csv
 import os
 from collections import Counter
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 
 from . import fsops, jobs
 from .config import Config
@@ -52,9 +52,10 @@ EXTRAS = "_extras"               # clashing files the script made, in the unproc
 
 
 class Publisher:
-    def __init__(self, db: Database, cfg: Config):
+    def __init__(self, db: Database, cfg: Config, beat: Optional[Callable[[], None]] = None):
         self.db = db
         self.cfg = cfg
+        self.beat = beat            # the manager's heartbeat, kept going while comparing
 
     # -- real jobs ---------------------------------------------------------------------------
 
@@ -130,7 +131,7 @@ class Publisher:
                 for kind, where in [jobs.classify((jf.staged_inode, jf.staged_gen), t)]
                 if kind == jobs.PROCESSED]
         rels += jobs.extras([(jf.staged_inode, jf.staged_gen) for jf in rows], t)
-        return jobs.compare_taken(folder.output, self.cfg.output_dir, rels)
+        return jobs.compare_taken(folder.output, self.cfg.output_dir, rels, beat=self.beat)
 
     def _unprocessed(self, job: Job, jf: JobFile, reason: str) -> None:
         # final_path is filled in once the job's unprocessed folder exists
