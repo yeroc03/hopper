@@ -110,7 +110,7 @@ main:focus { outline: none; }
 .look-grain .b-hopper-mouth { stroke: #f7d778; }
 .b-hopper.has-problem .b-hopper-funnel, .b-hopper.has-problem .b-hopper-pipe { stroke: var(--rust); stroke-width: 2.5; }
 .b-hopper:hover polygon, .b-hopper:focus-visible polygon { filter: brightness(1.12); }
-.b-cap { fill: var(--ink); }
+.b-hopper-mouth.lid, .look-grain .b-hopper-mouth.lid { stroke: #5f6e7d; stroke-width: 1; }
 .b-edge { stroke: rgba(15, 25, 35, .55); stroke-width: .6; }
 .b-outline, .b-bowl { stroke: #5f6e7d; stroke-width: 1; }
 .b-outline { fill: none; }

@@ -12,7 +12,8 @@
                   its module a green sleeve on the shaft with its name (none for
                   hopper's own move, copy, rename and none), its steps as bands where
                   they act: delete a red ring on the bell, cleanup a red ring on the
-                  side pipe, the rest at the outlet end (notify white)
+                  side pipe, the rest at the outlet end (notify white); paused, a white
+                  lid over the funnel's mouth
      a folder     a bowl that grows a pipe out of each side a line joins: a source is
                   a bowl with a pipe out (a spigot on top), a sink one with a pipe in,
                   a hand-off a straight pipe; striped when it's hopper's own folder
@@ -24,7 +25,8 @@
    The loops say what's happening, not how much: a flask fills while files arrive and
    settle, drains while a hopper stages its job from it, a hand-off pipe fills along
    the flow or empties out of its far end, a sleeve streams while its module runs, an
-   output takes a splash while a job places. A still board is an idle group.
+   output fills from the moment a job starts placing until a few seconds after it's done
+   (placing is often quicker than the page looks). A still board is an idle group.
 
    Laid out left to right ("along" a lane, and "across" it); top to bottom is the same
    drawing turned (transposed), the text and the liquid kept upright, so a source is an
@@ -37,6 +39,7 @@ const Board = (() => {
   const STEPS = { cleanup: "#c53030", delete: "#c53030", notify: "#f4f6f8", jellyfin: "#805ad5",
     webhook: "#2c7a7b" };
   const BUILT_IN = new Set(["move", "copy", "rename", "none", "null"]);
+  const HOLD = 8;                  // seconds an output keeps filling after its job is done
   // Between columns (along) and rows (across); where the first sits, leaving room for
   // the names (above the shapes across, beside them down); room after the last.
   const SPACING = { h: { along: 210, across: 145 }, v: { along: 180, across: 230 } };
@@ -81,6 +84,7 @@ const Board = (() => {
       <linearGradient id="b-grain" x1="0" y1="0" x2="0" y2="1">${stops(GRAIN)}</linearGradient>
       <linearGradient id="b-grain-side" x1="0" y1="0" x2="1" y2="0">${stops(GRAIN)}</linearGradient>
       <radialGradient id="b-mouth" cx=".7" cy=".5" r=".8">${stops([["0%", "#13202c"], ["70%", "#2c4258"], ["100%", "#5b7b9b"]])}</radialGradient>
+      <radialGradient id="b-lid" cx=".3" cy=".4" r=".9">${stops([["0%", "#fff"], ["55%", "#eef2f5"], ["100%", "#b4c0cc"]])}</radialGradient>
       <linearGradient id="b-shine" x1="0" y1="0" x2="0" y2="1">${shine}</linearGradient>
       <linearGradient id="b-shine-across" x1="0" y1="0" x2="1" y2="0">${shine}</linearGradient>
       <pattern id="b-stripes" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="3" height="7" fill="#4f6f8f" fill-opacity=".32"/></pattern>
@@ -141,8 +145,10 @@ const Board = (() => {
       const pts = `15,${-half(15) - 1.5} 19,${-half(19) - 1.5} 19,${half(19) + 1.5} 15,${half(15) + 1.5}`;
       s += `<polygon class="b-edge" points="${pts}" fill="${STEPS.delete}"/><polygon points="${pts}" fill="url(#b-shine)"/>`;
     }
-    s += `<ellipse class="b-hopper-mouth" cx="2.5" cy="0" rx="4.5" ry="${FUNNEL}" fill="url(#b-mouth)"/>`;
-    if (h.paused) s += `<rect class="b-cap" x="-3" y="${-FUNNEL - 3}" width="7" height="${2 * FUNNEL + 6}" rx="2"/>`;
+    // the mouth, dark and open; paused, a white lid on it
+    s += h.paused
+      ? `<ellipse class="b-hopper-mouth lid" cx="2.5" cy="0" rx="5" ry="${FUNNEL + 1}" fill="url(#b-lid)"/>`
+      : `<ellipse class="b-hopper-mouth" cx="2.5" cy="0" rx="4.5" ry="${FUNNEL}" fill="url(#b-mouth)"/>`;
     return s;
   }
 
@@ -185,6 +191,28 @@ const Board = (() => {
     return `${d} L${lx} ${ly}`;
   }
 
+  // How many seconds ago a time a hopper wrote was, by the hopper's own clock (its
+  // heartbeat says what time it is there), so the browser's clock doesn't matter.
+  function secondsAgo(h, iso) {
+    const then = Date.parse(iso || "");
+    const beat = h.heartbeat;
+    if (isNaN(then) || !beat?.at) return Infinity;
+    return beat.at + (beat.age_seconds || 0) - then / 1000;
+  }
+
+  // Whether a hopper's output fills: from the moment its job starts placing
+  // (publishing: compare, then the moves) through its postprocess steps, and for HOLD
+  // seconds after a job that placed files is done. Placing is often over before the
+  // page looks again, and without the hold the output would never be seen to fill.
+  function placing(h) {
+    const job = h.active_job;
+    if (job?.state === "publishing") return true;
+    const placed = (j) => (j?.counts?.processed || 0) > 0;
+    if (job?.state === "post") return placed(job);
+    if (job) return false;                              // the next job has begun
+    return placed(h.last_job) && secondsAgo(h, h.last_job.finished_at) <= HOLD;
+  }
+
   // What each hopper is doing, as a loop on a shape: keyed by node id.
   function activities(lane, hoppers) {
     const act = {};
@@ -200,7 +228,11 @@ const Board = (() => {
       if (!job) continue;
       if (job.state === "staging" && input) act[input] = "drain";
       if (job.state === "running") act[n.id] = "work";
-      if (job.state === "publishing" && outputOf(n.id)) act[outputOf(n.id)] = "place";
+    }
+    for (const n of lane.nodes.filter((n) => n.type === "hopper")) {
+      const h = hoppers[n.name];
+      if (!h || h.error || !h.heartbeat?.up) continue;
+      if (outputOf(n.id) && placing(h)) act[outputOf(n.id)] = "place";
     }
     return act;
   }
@@ -387,5 +419,11 @@ const Board = (() => {
       + `<g${V ? ' transform="matrix(0 1 1 0 0 0)"' : ""}>${frame}</g>${over}</svg>`;
   }
 
-  return { defs, lane, stateLine };
+  // Whether the board should look again soon: a job under way, or an output still
+  // filling, changes from one look to the next.
+  function busy(hoppers) {
+    return Object.values(hoppers || {}).some((h) => h && !h.error && (h.active_job || placing(h)));
+  }
+
+  return { defs, lane, stateLine, busy };
 })();
