@@ -25,6 +25,14 @@ read; not both). It's a secret, not a setting: never in the config snapshot,
 Every hopper of the group gets it from the env file; only one with
 `HOPPER_PROCESS_REPO` uses it.
 
+**A hopper comparing big files is no longer called down.** Publishing
+compares every name already taken in the output folder byte for byte, which
+on a rerun of big files takes minutes inside one turn of the loop; the
+heartbeat waited for the turn to end, so after two minutes the web UI showed
+the hopper "not running", and `hopper health` failed (Docker marked the
+container unhealthy). The comparison now
+keeps the heartbeat going. The hopper's image only.
+
 **The web UI's board is drawn with hopper-yard's shapes**, and shows what
 each hopper is doing on them. Nothing to change when upgrading: the web UI's
 image only.
