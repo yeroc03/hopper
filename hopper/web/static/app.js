@@ -157,7 +157,7 @@ function parse() {
 }
 
 const pages = {
-  board: { load: () => get("/api/board"), view: boardView, every: 4000 },
+  board: { load: () => get("/api/board"), view: boardView, every: (b) => (Board.busy(b?.hoppers) ? 2000 : 4000) },
   hoppers: { load: () => get("/api/board"), view: hoppersView, every: 5000 },
   unprocessed: {
     load: (r) => get(`/api/unprocessed${r.hopper ? "?hopper=" + enc(r.hopper) : ""}`),

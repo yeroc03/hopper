@@ -131,8 +131,8 @@ rule, a column per step and a row per branch, nothing placed by hand:
   steps are bands where they act: `delete` a red ring on the funnel's bell,
   `cleanup` a red ring on the side pipe, the rest at the outlet end (`notify`
   white). Above it, its name and what it's doing (the running job and its step
-  and progress, settling, paused, not running in red). A paused hopper's mouth
-  is capped. It links to its page.
+  and progress, settling, paused, not running in red). A paused hopper has a
+  white lid over its funnel's mouth. It links to its page.
 - **A folder** is a bowl that grows a pipe out of each side a line joins: where
   files arrive, a bowl with a pipe out and a spigot on top; an output, a bowl
   with a pipe in; a hand-off between hoppers, a straight pipe (striped when it's
@@ -146,8 +146,11 @@ rule, a column per step and a row per branch, nothing placed by hand:
 - **Loops show what's happening**, not how much: a folder's liquid rises while
   files arrive and settle, and drains while a hopper stages its job from it; a
   hand-off pipe fills along the flow or empties out of its far end; a sleeve
-  streams while its module runs; an output takes a splash while a job places.
-  A still board is an idle group. With the system's "reduce motion" on, the
+  streams while its module runs; an output fills from the moment a job starts
+  placing (publishing) through its postprocess steps, and for a few seconds
+  after a job that placed files is done, since placing is usually over before
+  the page looks again (every 2 s while a job runs, 4 s otherwise). A still
+  board is an idle group. With the system's "reduce motion" on, the
   loops stand still.
 
 Two switches at the top of the board, remembered in the browser: **Steel or

@@ -5,6 +5,13 @@ describe the current version only; this is where the older names live.
 
 ## Unreleased
 
+**The web UI's board**: a paused hopper has a white lid over its funnel's
+mouth (was a bar in front of it); an output fills from the moment its job
+starts placing, and for a few seconds after, so a quick placing is seen (it
+used to fill only while the page caught the job publishing, which a placing
+of renames is over long before); the board looks every 2 s while a job runs.
+The web UI's image only.
+
 **The images build from their own file**, `build.yaml`: `docker compose -f
 build.yaml build` (was `docker compose --profile build build`). It needs no
 `.env`: compose fills in every `${...}` in a file before doing anything, so
