@@ -112,7 +112,7 @@ if [[ -z $image ]]; then
     web_image=hopper-web:container-test
     say "building $image and $web_image on $base"
     context=$(mktemp -d)
-    cp -r "$repo/hopper" "$repo/scripts" "$context/"
+    cp -r "$repo/hopper" "$repo/library" "$context/"
     cp "$(command -v docker)" "$context/docker"
     for target in hopper web; do
         tag=$image
