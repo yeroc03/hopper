@@ -125,9 +125,10 @@ rule, a column per step and a row per branch, nothing placed by hand:
 
 - **A hopper** is a funnel (its input) narrowing into a shaft (its output),
   with a side pipe off it (what it sets aside), all one piece of steel, or
-  grain (the old yellow). Its module is a green sleeve on the shaft with the
-  module's name (its repository's, for a module from git: never the address);
-  hopper's own `move`, `copy`, `rename` and `none` leave a bare shaft. Its
+  grain (the old yellow). Its processor is a sleeve on the shaft with its
+  name (a repository's name, never its address): green, or red when its
+  `hopper.toml` says it consumes its inputs (what goes in doesn't come out
+  as it was); hopper's own `move` (`copy`, `none` ...) leaves a bare shaft. Its
   steps are bands where they act: `delete` a red ring on the funnel's bell,
   `cleanup` a red ring on the side pipe, the rest at the outlet end (`notify`
   white). Above it, its name and what it's doing (the running job and its step
@@ -146,7 +147,7 @@ rule, a column per step and a row per branch, nothing placed by hand:
 - **Loops show what's happening**, not how much: a folder's liquid rises while
   files arrive and settle, and drains while a hopper stages its job from it; a
   hand-off pipe fills along the flow or empties out of its far end; a sleeve
-  streams while its module runs; an output fills from the moment a job starts
+  streams while its processor runs; an output fills from the moment a job starts
   placing (publishing) through its postprocess steps, and for a few seconds
   after a job that placed files is done, since placing is usually over before
   the page looks again (every 2 s while a job runs, 4 s otherwise). A still
@@ -175,7 +176,7 @@ through the group, from where it first arrived to where it is now.
 
 It works by inode, across the hoppers' databases. When a hopper places a
 file, the placed file keeps the inode of the job's copy (hopper records it:
-`staged_inode` for an input, `inode` for a file the module made). The next
+`staged_inode` for an input, `inode` for a file the processor made). The next
 hopper takes that same file, and records the inode it found there. So:
 
 - the job that **took** a file from upstream is the downstream hopper's job
@@ -200,7 +201,7 @@ right says the version (hover: the group's folder).
 | **A hopper** `#/h/movies` | what it's doing, files waiting, what's unprocessed and why, its settings, its jobs and dry runs, what feeds it and what it feeds | **Start now**, pause or resume, stop the running job, start a dry run (another process, folder or limit), reset |
 | **A job** `#/h/movies/j/movies-0017` | what happened to every file (one bar of outcomes; filter by outcome), where each is now and why, each file's trail, its postprocess steps, its log (live while it runs), its history; a dry run's report | **revert** the job or the files you pick, retry what's unprocessed, run its postprocess again, stop it, follow a file |
 | **Activity** `#/activity` | every hopper's history, merged, newest first, one line an event | filter by hopper |
-| **Unprocessed** `#/unprocessed` | every file waiting in an unprocessed folder, across the group: by hopper, then by job, each with why it was left (files the module made and couldn't place too) | show one hopper (`#/unprocessed?hopper=movies`); **Copy path** for a file, **Copy folder path** for a job's folder |
+| **Unprocessed** `#/unprocessed` | every file waiting in an unprocessed folder, across the group: by hopper, then by job, each with why it was left (files the processor made and couldn't place too) | show one hopper (`#/unprocessed?hopper=movies`); **Copy path** for a file, **Copy folder path** for a job's folder |
 
 Sort a file by hand (move it where it belongs, or delete it) and it drops
 off the Unprocessed tab within five minutes: the hopper notices it's gone
@@ -257,7 +258,7 @@ a hopper that's down gets the request when it starts, and the page says so.
 ## Not yet
 
 - **Hints**: "sort this file as *Title (Year)*" needs a way to hand a
-  module a hint per file (see [design](design.md#open-questions)).
+  processor a hint per file (see [design](design.md#open-questions)).
 - **Reverting along a pipeline.** Revert works on one hopper's job, and
   takes back only what's still where that job put it. A file the next hopper
   has taken (and, with `delete`, removed from the hand-off folder) is that

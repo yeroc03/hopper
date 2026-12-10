@@ -352,7 +352,7 @@ class Jobs(Table):
 
     def with_leftovers(self, limit: int = 50) -> List[Job]:
         """Real jobs with files still waiting in the unprocessed folder (inputs, or files
-        their module made), newest first."""
+        their processor made), newest first."""
         rows = self.db.all(
             "SELECT * FROM jobs WHERE kind = ? AND id IN (SELECT job_id FROM job_files "
             "WHERE outcome = ? UNION SELECT job_id FROM job_extras WHERE outcome = ?) "
@@ -443,7 +443,7 @@ class JobFiles(Table):
         return [JobFile.from_row(r) for r in rows]
 
     def leftovers(self) -> Tuple[int, int]:
-        """How many files are waiting in the unprocessed folder (inputs, and files modules
+        """How many files are waiting in the unprocessed folder (inputs, and files processors
         made, in _extras/), and from how many jobs. Real jobs only: a dry run's
         "unprocessed" is what it would have left."""
         row = self.db.one(
@@ -491,7 +491,7 @@ class Extras(Table):
                         (Outcome.PROCESSED, final_path, job_id, path))
 
     def waiting(self) -> List[Extra]:
-        """Files modules made that wait in the unprocessed folder (_extras/), as
+        """Files processors made that wait in the unprocessed folder (_extras/), as
         ``JobFiles.waiting`` has it for inputs."""
         rows = self.db.all(
             "SELECT x.* FROM job_extras x JOIN jobs j ON j.id = x.job_id "

@@ -6,8 +6,7 @@ A job folder looks like this while its script runs::
         input/        copies of the job's files, laid out as in the input folder
         output/       empty at first: the script moves what it finished here
         tmp/          the script's scratch space (its TMPDIR); thrown away with the job
-        .control/     hopper's: .control/module/, a copy of the module (or of the
-                      library's process/ folder) the script came from
+        .control/     hopper's: .control/processor/, a copy of the processor's folder
         .progress     the script's, if it likes: its last line shows as progress
         .reasons      the script's, if it likes: why it left a file (path, a tab, why)
 
@@ -69,9 +68,9 @@ class Folder:
         return self.root / CONTROL
 
     @property
-    def module(self) -> Path:
-        """The job's own copy of the module its script came from."""
-        return self.control / "module"
+    def processor(self) -> Path:
+        """The job's own copy of its processor's folder."""
+        return self.control / "processor"
 
     @property
     def reasons(self) -> Path:
@@ -375,12 +374,13 @@ def take(src: Path, how: str, dst: Path, staging: str) -> bool:
     return False
 
 
-def snapshot(module: Path, folder: Folder) -> Path:
-    """The job's own copy of the module its script came from (helpers included): a
-    `git pull` or an edit mid-job changes nothing for a job already running."""
+def snapshot(processor: Path, folder: Folder) -> Path:
+    """The job's own copy of its processor's folder (helpers included): a new checkout
+    or an edit mid-job changes nothing for a job already running."""
     folder.control.mkdir(parents=True, exist_ok=True)
-    dst = folder.module
+    dst = folder.processor
     if dst.exists():
         shutil.rmtree(dst)
-    shutil.copytree(module, dst, symlinks=True, ignore=shutil.ignore_patterns(".git"))
+    shutil.copytree(processor.resolve(), dst, symlinks=True,
+                    ignore=shutil.ignore_patterns(".git"))
     return dst

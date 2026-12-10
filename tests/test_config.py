@@ -4,6 +4,7 @@ from pathlib import Path
 
 from helpers import REPO  # first: it puts the repo on the path
 from hopper.config import ConfigError, SETTINGS, load
+from hopper.contract import SHAPE
 
 BASE = {"HOPPER_NAME": "movies", "HOPPER_INPUT": "/volume2/movies/_download"}
 
@@ -16,11 +17,11 @@ class EnvTests(unittest.TestCase):
         self.assertEqual(cfg.output_dir, Path("/volume2/movies/sorted"))       # beside the input
         self.assertEqual(cfg.unprocessed_dir, Path("/volume2/movies/_unsorted"))
         self.assertEqual(cfg.workspace_dir, Path("/volume2/movies/.hopper/movies"))
-        self.assertEqual(cfg.process_dir, Path("/process"))
-        self.assertEqual(cfg.postprocess_dir, Path("/postprocess"))
         self.assertEqual(cfg.data_dir, Path("/data"))
-        self.assertIsNone(cfg.process)
-        self.assertIsNone(cfg.postprocess)
+        self.assertEqual(cfg.process_dir, Path("/data/process"))              # setup fills these
+        self.assertEqual(cfg.postprocess_dir, Path("/data/postprocess"))
+        self.assertEqual(cfg.process.label, "move")          # unset: every file, as it arrived
+        self.assertEqual(cfg.postprocess, ())
         self.assertEqual(set(cfg.spaces()), {"input", "output", "unprocessed", "workspace"})
 
     def test_defaults_and_absolute_folders(self):
@@ -30,32 +31,27 @@ class EnvTests(unittest.TestCase):
         self.assertEqual(cfg.workspace_dir, Path("/scratch/m"))
         self.assertEqual(load(BASE).output_dir, Path("/volume2/movies/processed"))
 
-    def test_steps_are_command_lines(self):
+    def test_the_processor_and_steps_are_the_contract_s(self):
         cfg = load({**BASE, "HOPPER_PROCESS": 'rename "{date:%Y %m} {name}"',
                     "HOPPER_POSTPROCESS": "cleanup '*.nfo' '*.txt'; notify problems\njellyfin"})
-        self.assertEqual(cfg.process, ("rename", "{date:%Y %m} {name}"))
-        self.assertEqual(cfg.postprocess,
-                         (("cleanup", "*.nfo", "*.txt"), ("notify", "problems"), ("jellyfin",)))
-        cfg = load({**BASE, "HOPPER_POSTPROCESS": 'cleanup "a;b";; notify'})
-        self.assertEqual(cfg.postprocess, (("cleanup", "a;b"), ("notify",)))
-        with self.assertRaisesRegex(ConfigError, "one script"):
+        self.assertEqual((cfg.process.name, cfg.process.arguments), ("move", ("{date:%Y %m} {name}",)))
+        self.assertEqual([(s.name, s.arguments) for s in cfg.postprocess],
+                         [("cleanup", ("*.nfo", "*.txt")), ("notify", ("problems",)), ("jellyfin", ())])
+        with self.assertRaisesRegex(ConfigError, "one processor"):
             load({**BASE, "HOPPER_PROCESS": "copy; none"})
         with self.assertRaisesRegex(ConfigError, "quotation"):
             load({**BASE, "HOPPER_PROCESS": 'rename "unclosed'})
 
-    def test_process_is_one_command_on_any_number_of_lines(self):
-        cfg = load({**BASE, "HOPPER_PROCESS": "move\n  *.jpg pic/{name}\n  *.txt text/{name}\n"})
-        self.assertEqual(cfg.process, ("move", "*.jpg", "pic/{name}", "*.txt", "text/{name}"))
+    def test_every_repository_once(self):
+        print_ = "https://g/hopper-postprocessor/print.git"
+        cfg = load({**BASE, "HOPPER_PROCESS": "https://g/hopper-processor/filebot.git@v1 x",
+                    "HOPPER_POSTPROCESS": f"{print_} a; notify; /volume1/steps/stash"})
+        self.assertEqual([str(s) for s in cfg.git_sources()],
+                         ["https://g/hopper-processor/filebot.git@v1", print_])
 
-    def test_none_is_nothing_and_stands_alone(self):
-        for word in ("none", "null"):
-            self.assertEqual(load({**BASE, "HOPPER_PROCESS": word}).process, ())
-            self.assertEqual(load({**BASE, "HOPPER_POSTPROCESS": word}).postprocess, ())
-        with self.assertRaisesRegex(ConfigError, "takes no arguments"):
-            load({**BASE, "HOPPER_PROCESS": "none *.mkv"})
-        with self.assertRaisesRegex(ConfigError, "stands alone"):
-            load({**BASE, "HOPPER_POSTPROCESS": "cleanup; none"})
-        self.assertIsNone(load(BASE).process)                 # unset: the module's only entry
+    def test_settings_that_have_gone_are_unknown(self):
+        with self.assertRaisesRegex(ConfigError, "did you mean HOPPER_PROCESS"):
+            load({**BASE, "HOPPER_PROCESS_REPO": "https://g/x.git"})
 
     def test_typos_are_errors_with_a_hint(self):
         with self.assertRaisesRegex(ConfigError, "did you mean HOPPER_OUTPUT"):
@@ -84,14 +80,15 @@ class EnvTests(unittest.TestCase):
                 ({**BASE, "HOPPER_FIRST_SCAN": "null"}, 'or "all"'),
                 ({**BASE, "HOPPER_MAX_FILES": "0"}, "at least 1"),
                 ({**BASE, "HOPPER_PROCESS_TIMEOUT_MINUTES": "-1"}, "negative"),
-                ({**BASE, "HOPPER_PROCESS": "../evil"}, "plain file name"),
-                ({**BASE, "HOPPER_POSTPROCESS": "delete; * x"}, "takes no arguments")):
+                ({**BASE, "HOPPER_PROCESS": "../evil"}, "absolute path"),
+                ({**BASE, "HOPPER_POSTPROCESS": "delete; * x"}, "isn't one of hopper's own steps"),
+                ({**BASE, "HOPPER_GIT_TOKEN": "t", "HOPPER_GIT_TOKEN_FILE": "/f"}, "keep one")):
             with self.subTest(env=env), self.assertRaisesRegex(ConfigError, message):
                 load(env)
 
     def test_every_setting_is_documented(self):
         doc = (REPO / "docs" / "parameters.md").read_text()
-        for var in SETTINGS:
+        for var in (*SHAPE, *SETTINGS):
             with self.subTest(var=var):
                 self.assertIn(f"`{var}`", doc)
 

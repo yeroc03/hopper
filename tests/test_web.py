@@ -402,13 +402,14 @@ class BoundaryTests(unittest.TestCase):
         up = {"up": True}
         hoppers = {
             "filter": {"name": "filter", "heartbeat": up, "status": "settling", "waiting": 5,
-                       "process": ["move", "*.mkv"], "module": None, "postprocess": ["none"],
+                       "process": {"label": "move *.mkv", "name": "move", "kind": "hopper"},
+                       "postprocess": [],
                        "folders": {"input": "/volume2/tv/_download", "output": "/volume2/tv/pass",
                                    "unprocessed": "/volume2/tv/_unprocessed"},
                        "leftovers": {"files": 0}, "active_job": None, "last_job": None},
             "tv": {"name": "tv", "heartbeat": up, "status": "running", "waiting": 0,
-                   "process": ["."], "module": "filebot",
-                   "postprocess": [["delete"], ["cleanup"], ["notify"]],
+                   "process": {"label": "filebot TheTVDB", "name": "filebot", "kind": "git"},
+                   "postprocess": [{"name": "delete"}, {"name": "cleanup"}, {"name": "notify"}],
                    "folders": {"input": "/volume2/tv/pass", "output": "/volume2/tv/sorted",
                                "unprocessed": "/volume2/tv/_unsorted"},
                    "leftovers": {"files": 2},
@@ -427,6 +428,7 @@ class BoundaryTests(unittest.TestCase):
             self.assertIn('class="b-fluid arrive"', svg)        # filter settles: _download fills
             self.assertEqual(svg.count("b-fluid"), 2)            # tv stages: the hand-off drains
             self.assertIn(">filebot</text>", svg)                # tv's sleeve, by its repository
+            self.assertIn('fill="#3a8a4f"', svg)                 # green: it doesn't consume
             self.assertNotIn(">move</text>", svg)                # hopper's own move: a bare shaft
             self.assertEqual(svg.count('fill="#c53030"'), 2)     # delete's ring and cleanup's
             self.assertIn('fill="#f4f6f8"', svg)                 # notify, white
@@ -437,6 +439,12 @@ class BoundaryTests(unittest.TestCase):
         self.assertIn("ebb-h", across)
         self.assertIn("ebb-v", down)
         self.assertIn('matrix(0 1 1 0 0 0)', down)
+        hoppers["tv"]["process"]["consumes"] = True            # its inputs become something new
+        result = subprocess.run(["node", "-e", script + f"""
+            console.log(Board.lane({json.dumps(lane)}, {json.dumps(hoppers)}, {json.dumps(rows)}));"""],
+                                capture_output=True, text=True)
+        self.assertEqual(result.stdout.count('fill="#c53030"'), 3)   # the sleeve red too
+        self.assertNotIn('fill="#3a8a4f"', result.stdout)
 
 
 if __name__ == "__main__":

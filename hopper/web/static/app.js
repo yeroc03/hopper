@@ -442,7 +442,7 @@ function unprocessedView(d, r) {
   const fileRow = (f, made) => `<tr>
       <td class="path">${esc(made ? "_extras/" + f.path : f.path)}
         ${f.reverted ? `<span class="was">reverted from ${esc(f.reverted_from || "the library")}</span>` : ""}</td>
-      <td>${esc(f.reason || "")}${made ? `<span class="was">made by the module, not placed</span>` : ""}</td>
+      <td>${esc(f.reason || "")}${made ? `<span class="was">made by the processor, not placed</span>` : ""}</td>
       <td class="num">${copyButton(f.location)}</td></tr>`;
   const sections = shown.map((h) => `<section class="panel unprocessed">
       <h2><a href="#/h/${enc(h.name)}">${esc(h.name)}</a>
@@ -495,7 +495,9 @@ function hopperView(d, r) {
   const [, word] = statusOf(h);
   const ro = d.read_only;
   const job = h.active_job;
-  const proc = (h.process || ["."]).join(" ");
+  const proc = h.process ? h.process.label : "";
+  const from = h.process && h.process.kind !== "hopper" ? h.process.source : "";
+  const steps = (h.postprocess || []).map((s) => s.label).join("; ") || "none";
   const actions = ro ? "" : `<div class="actions">
     <button class="btn go" data-do="start" ${job || !h.waiting ? "disabled" : ""}
       title="Start a job with what's waiting, without waiting for the folder to be quiet">Start now</button>
@@ -542,8 +544,9 @@ function hopperView(d, r) {
           <dt>Input</dt><dd class="path">${esc(h.folders.input)}</dd>
           <dt>Output</dt><dd class="path">${esc(h.folders.output)}</dd>
           <dt>Unprocessed</dt><dd class="path">${esc(h.folders.unprocessed)}</dd>
-          <dt>Process</dt><dd><code>${esc(proc)}</code></dd>
-          <dt>Postprocess</dt><dd><code>${esc((h.postprocess || ["*"]).join(" "))}</code></dd>
+          <dt>Process</dt><dd><code>${esc(proc)}</code>${from ? `<br><span class="muted">from ${esc(from)}${
+            h.process.commit ? ` at ${esc(h.process.commit)}` : ""}</span>` : ""}</dd>
+          <dt>Postprocess</dt><dd><code>${esc(steps)}</code></dd>
           <dt>Version</dt><dd>${esc(h.version || "")}</dd></dl></section>
       </div>
       <div class="stack">
@@ -662,7 +665,7 @@ function changesTable(all, d, canRevert) {
         ${canRevert ? `<td class="pick">${can ? `<input type="checkbox" data-pick="${esc(key)}"
           aria-label="pick ${esc(f.path)}" ${state.picked.has(key) ? "checked" : ""}>` : ""}</td>` : ""}
         <td><span class="tag o-${esc(f.outcome)}">${esc(f.kind === "extra" ? "made, " + f.outcome : f.outcome || "in the job")}</span></td>
-        <td class="path">${f.kind === "extra" ? `<span class="muted">made by the module</span>` : esc(f.path)}
+        <td class="path">${f.kind === "extra" ? `<span class="muted">made by the processor</span>` : esc(f.path)}
           ${f.size != null ? `<span class="was">${size(f.size)}</span>` : ""}</td>
         <td class="path" ${w?.title ? `title="${esc(w.title)}"` : ""}>${w ? `${esc(w.text)}
           <span class="was">in ${esc(w.folder)}</span>` : `<span class="muted">${esc(NOWHERE[f.outcome] || (f.outcome ? "nowhere" : "in the job folder"))}</span>`}</td>
@@ -723,8 +726,8 @@ async function revertDialog(all) {
   const go = steps.filter((s) => s.action === "revert");
   const stuck = steps.filter((s) => s.action === "stuck");
   const skip = steps.filter((s) => s.action === "skip");
-  const how = { moved: "", fresh: " (a fresh copy of the original: the module had changed its copy)",
-    changed: " (the module's changed copy: the original has gone)" };
+  const how = { moved: "", fresh: " (a fresh copy of the original: the processor had changed its copy)",
+    changed: " (the processor's changed copy: the original has gone)" };
   const list = (items, fmt) => `<ul class="list">${items.map(fmt).join("")}</ul>`;
   openDialog(`<h2>Revert ${esc(r.job)}</h2>
     <p>${go.length ? `${plural(go.length, "file")} will leave the output folder and wait, as they arrived,
@@ -757,8 +760,8 @@ function dryRunDialog(h) {
   openDialog(`<h2>Dry run</h2><p>Runs the process over a folder in a job folder of its own and
     reports what each file would become. Nothing is placed, and the folder is only read.</p>
     <form id="dry" style="margin-top:12px">
-      <label><span>What runs, as in HOPPER_PROCESS (empty: as set up)</span>
-        <input type="text" name="process" placeholder="${esc((h.process || ["."]).join(" "))}"></label>
+      <label><span>What runs: hopper's move (copy, none), or this hopper's processor by its name, with other arguments (empty: as set up)</span>
+        <input type="text" name="process" placeholder="${esc(h.process ? h.process.label : "")}"></label>
       <label><span>Over which folder (empty: the input folder)</span>
         <input type="text" name="source" placeholder="${esc(h.folders.input)}"></label>
       <label><span>At most this many files (whole releases)</span>
@@ -808,7 +811,7 @@ async function followDialog(path, kind) {
   const steps = d.steps.map((s, i) => `<li style="padding:8px 0;border-bottom:1px solid var(--line)">
     <p><b>${esc(s.hopper)}</b>, <a href="#/h/${enc(s.hopper)}/j/${enc(s.job)}" data-close>${esc(s.job)}</a>
       <span class="tag o-${esc(s.outcome)}">${esc(s.outcome || "")}</span></p>
-    <p class="path">${s.kind === "extra" ? "made by the module" : esc(s.path)}
+    <p class="path">${s.kind === "extra" ? "made by the processor" : esc(s.path)}
       ${s.final_path ? ` → ${esc(s.final_path)}` : ""}</p>
     ${s.reason ? `<p class="muted">${esc(s.reason)}</p>` : ""}
     ${i === 0 && s.kind === "file" ? `<p class="muted">arrived in <span class="path">${esc(s.folders.input)}</span></p>` : ""}

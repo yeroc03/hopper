@@ -3,9 +3,10 @@ import contextlib
 import os
 import io
 import json
+import sqlite3
 import unittest
 
-from helpers import Env
+from helpers import MOVE, Env
 
 from hopper import cli, inbox, view
 
@@ -35,22 +36,33 @@ class ViewTests(unittest.TestCase):
         self.assertEqual(data["status"], "idle")
         self.assertEqual(data["folders"]["input"], str(self.env.watch))
         self.assertEqual(data["folders"]["workspace"], str(self.env.scratch))
-        self.assertEqual(data["process"], ["none"])
-        self.assertIsNone(data["module"])                 # no module from git
+        self.assertEqual(data["process"], {"label": "none", "written": "none", "name": "move",
+                                           "kind": "hopper", "source": "move", "consumes": None,
+                                           "commit": None})
+        self.assertEqual(data["postprocess"], [])
         self.assertEqual(data["last_job"]["name"], "movies-0001")
         self.assertEqual(data["last_job"]["counts"], {"unprocessed": 1})
         self.assertTrue(data["heartbeat"]["up"])
         json.dumps(data)                        # all plain data
 
-    def test_a_module_from_git_goes_by_its_repository_s_name_only(self):
-        for url, name in [("http://gitea.lan/hopper/hopper-filebot.git@v1.4.0", "filebot"),
-                          ("http://user:t0k3n@gitea.lan/hopper/beets@main", "beets"),
-                          ("git@gitea.lan:hopper/hopper-ebooks.git", "ebooks"),
-                          ("https://gitea.lan/hopper/ffmpeg/", "ffmpeg"),
-                          ("http://gitea.lan/hopper/archive.git@0123abc", "archive"), ("bad url@", None),
-                          ("", None), (None, None)]:
-            self.assertEqual(view.repo_name(url), name, url)
-            self.assertNotIn("t0k3n", str(view.repo_name(url)))
+    def test_a_processor_by_its_name_where_it_s_from_and_what_it_says(self):
+        cfg = json.loads(self.env.db.kv.get("config"))
+        cfg["config"]["process"] = "https://gitea.lan/hopper-processor/ffmpeg.git@v1 -crf 30"
+        cfg["config"]["postprocess"] = ["cleanup", "https://gitea.lan/hopper-postprocessor/print.git x"]
+        about = {"consumes": True, "needs_docker": True,
+                 "commits": {"https://gitea.lan/hopper-processor/ffmpeg.git@v1": "3f9c2a1"}}
+        with sqlite3.connect(self.env.data / "hopper.db") as db:
+            db.execute("UPDATE kv SET value = ? WHERE key = 'config'", (json.dumps(cfg),))
+            db.execute("INSERT OR REPLACE INTO kv (key, value) VALUES ('processor', ?)",
+                       (json.dumps(about),))
+        with view.Hopper(self.env.data) as h:
+            data = view.status(h, now=self.env.clock())
+        self.assertEqual(data["process"], {
+            "label": "ffmpeg -crf 30", "written": cfg["config"]["process"], "name": "ffmpeg",
+            "kind": "git", "source": "https://gitea.lan/hopper-processor/ffmpeg.git@v1",
+            "consumes": True, "commit": "3f9c2a1"})
+        self.assertEqual([(s["label"], s["kind"]) for s in data["postprocess"]],
+                         [("cleanup", "hopper"), ("print x", "git")])
 
     def test_job_and_unprocessed(self):
         with view.Hopper(self.env.data) as h:
@@ -87,7 +99,7 @@ class ViewTests(unittest.TestCase):
         code, out, _ = run_cli("--data", data, "jobs")
         self.assertIn("movies-0001", out)
         code, out, _ = run_cli("--data", data, "log", "movies-0001")
-        self.assertIn("none: nothing runs", out)
+        self.assertIn("move: 0 moved, 1 left", out)
         code, out, _ = run_cli("--data", data, "history")
         self.assertIn("job started", out)
         self.assertEqual(run_cli("--data", data, "job", "nope")[0], 1)
@@ -138,10 +150,9 @@ class MoreCliTests(unittest.TestCase):
             os.environ.clear()
             os.environ.update(saved)
         got = json.loads(out)
-        self.assertEqual(got["process"]["name"], "copy")
-        self.assertNotIn("contract", got["process"])
-        self.assertEqual(sorted(got["library"]["process"]), ["copy", "move.py", "rename"])
-        self.assertNotIn("cleanup.sh", got["library"]["postprocess"])     # built in now
+        self.assertEqual((got["process"]["label"], got["process"]["source"]), ("copy", "move"))
+        self.assertEqual(got["process"]["path"], str(MOVE))
+        self.assertIn("notify", got["library"]["postprocessors"])
 
     def test_stopping_a_queued_dry_run_cancels_it(self):
         env = Env(self)

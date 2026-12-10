@@ -1,29 +1,35 @@
-"""Config: one hopper, set up entirely from the environment.
+"""Config: one hopper as it runs, set up entirely from the environment.
 
-A hopper is one container that watches one folder. Everything it needs to
-know comes from ``HOPPER_`` variables, so a hopper is made by writing a
-compose service and nothing else. ``SETTINGS`` below is the whole list;
-``docs/parameters.md`` explains each.
+What a hopper *is* (its name, folders, processor and steps) is the contract's
+(``hopper.contract``), the form hopper-yard and hop share. This is the same
+hopper as it *runs*: hopper's defaults filled in, folders as paths, and the
+settings that tune it (timing, staging, where its data is) read and checked.
 
-Any other variable starting with ``HOPPER_`` is an error, with a "did you
-mean" hint, so a typo stops the container at once instead of being ignored.
-Variables without the prefix are passed to scripts untouched.
+Everything comes from ``HOPPER_`` variables, so a hopper is made by writing a
+compose service and nothing else. ``contract.SHAPE`` and ``SETTINGS`` below are
+the whole list; ``docs/parameters.md`` explains each. Any other variable
+starting with ``HOPPER_`` is an error, with a "did you mean" hint, so a typo
+stops the container at once instead of being ignored. Variables without the
+prefix are passed to scripts untouched.
 
 Folders: ``HOPPER_INPUT`` is an absolute path; the output, unprocessed and
 workspace folders may be relative, and then sit beside the input folder, in
 the same share.
 
 Nothing here touches the disk: folders are checked later by ``hopper check``
-and by the manager.
+and by the manager, and the processor and steps are put in place by
+``hopper.setup``.
 """
 from __future__ import annotations
 
 import difflib
 import re
-import shlex
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Dict, List, Mapping, Optional, Tuple
+
+from . import contract
+from .contract import Command, ContractError
 
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 
@@ -35,37 +41,33 @@ DEFAULT_TEMP_PATTERNS = (".syncthing.*.tmp", "~syncthing~*.tmp", "*.part", "*.pa
                          "*.crdownload", "*.!qB", "*.!ut")
 
 DEFAULT_DATA_DIR = "/data"
-DEFAULT_PROCESS_DIR = "/process"
-DEFAULT_POSTPROCESS_DIR = "/postprocess"
-DEFAULT_LIBRARY_DIR = "/usr/share/hopper/scripts"
+DEFAULT_LIBRARY_DIR = "/usr/share/hopper"
 
-NOTHING = ("none", "null")      # HOPPER_PROCESS or HOPPER_POSTPROCESS: nothing at all
 FIRST_SCANS = ("now", "all")    # what's already there the first time: seen, or new
+
+# In the data folder: what setup puts in place (``hopper.setup``).
+PROCESS = "process"             # the processor's folder: a link to it, or hopper's clone
+POSTPROCESS = "postprocess"     # the steps, one link each, named for the step
+SOURCES = "sources"             # hopper's clones of repositories
 
 
 class ConfigError(Exception):
     """The config can't be used. The message says what to fix."""
 
 
-Command = Tuple[str, ...]          # a script's name, then its own arguments
-
-
 @dataclass(frozen=True)
 class Config:
-    """Everything one hopper is set up with."""
+    """One hopper as it runs."""
     name: str
     input_dir: Path
     output_dir: Path
     unprocessed_dir: Path
     workspace_dir: Path
+    process: Command
+    postprocess: Tuple[Command, ...] = ()
     data_dir: Path = Path(DEFAULT_DATA_DIR)
-    process_dir: Path = Path(DEFAULT_PROCESS_DIR)
-    postprocess_dir: Path = Path(DEFAULT_POSTPROCESS_DIR)
     library_dir: Path = Path(DEFAULT_LIBRARY_DIR)
-    process: Optional[Command] = None                     # None: . (the module); (): none
-    process_repo: Optional[str] = None                    # the module from git: URL[@ref]
-    git_token_file: Optional[Path] = None                 # a token for process_repo, from a file
-    postprocess: Optional[Tuple[Command, ...]] = None     # None: every script; (): none
+    git_token_file: Optional[Path] = None                 # a token for repositories, from a file
     quiet_seconds: int = 120
     max_files: int = 500
     process_timeout_minutes: int = 120                    # 0: no limit
@@ -101,13 +103,35 @@ class Config:
     def heartbeat(self) -> Path:
         return self.data_dir / "heartbeat"
 
+    @property
+    def process_dir(self) -> Path:
+        """The processor, as setup put it in place (/process links here)."""
+        return self.data_dir / PROCESS
+
+    @property
+    def postprocess_dir(self) -> Path:
+        """The steps that are scripts, as setup put them in place (/postprocess links here)."""
+        return self.data_dir / POSTPROCESS
+
+    @property
+    def sources_dir(self) -> Path:
+        return self.data_dir / SOURCES
+
     def spaces(self) -> Dict[str, Path]:
         """The four folders a hopper works in, by the names they have in its container."""
         return {"input": self.input_dir, "output": self.output_dir,
                 "unprocessed": self.unprocessed_dir, "workspace": self.workspace_dir}
 
+    def git_sources(self) -> List[contract.Source]:
+        """Every repository this hopper's code comes from, once each."""
+        found: List[contract.Source] = []
+        for command in (self.process, *self.postprocess):
+            if command.source.kind == contract.GIT and command.source not in found:
+                found.append(command.source)
+        return found
 
-# -- the settings: variable -> (field, how to read it) --------------------------------------
+
+# -- the settings that tune a hopper: variable -> (field, how to read it) ---------------------
 
 def _text(raw: str, var: str) -> str:
     return raw
@@ -127,56 +151,11 @@ def _number(minimum: int) -> Callable[[str, str], int]:
     return read
 
 
-def _command(raw: str, var: str) -> Command:
-    # One command: new lines are only spaces, so a long rule list can be laid
-    # out on lines in YAML. "none" (or "null"): nothing runs, and every file of
-    # a job is set aside, raw.
-    commands = split_commands(raw.replace("\n", " "), var)
-    if len(commands) != 1:
-        raise ConfigError(f"{var} is one script (and its arguments), not {raw!r}")
-    if commands[0][0] in NOTHING:
-        if len(commands[0]) > 1:
-            raise ConfigError(f"{var}: {commands[0][0]!r} takes no arguments")
-        return ()
-    _check_script_name(commands[0][0], var)
-    return tuple(commands[0])
-
-
-def _commands(raw: str, var: str) -> Tuple[Command, ...]:
-    # "none" (or "null") means no postprocess steps at all; a blank variable is
-    # treated as unset, which means "every script in /postprocess", as does a
-    # step written "*" among the others: cleanup; *; delete.
-    commands = split_commands(raw, var)
-    nothing = [c[0] for c in commands if c[0] in NOTHING]
-    if nothing:
-        if len(commands) > 1 or len(commands[0]) > 1:
-            raise ConfigError(f"{var}: {nothing[0]!r} means no steps, so it stands alone")
-        return ()
-    for c in commands:
-        if c[0] == "*":
-            if len(c) > 1:
-                raise ConfigError(f"{var}: '*' (every script in /postprocess) takes no arguments")
-            continue
-        _check_script_name(c[0], var)
-    return tuple(tuple(c) for c in commands)
-
-
 def _words(raw: str, var: str) -> Tuple[str, ...]:
     return tuple(raw.split())
 
 
 SETTINGS: Dict[str, Tuple[str, Callable]] = {
-    # what this hopper is and where it works
-    "HOPPER_NAME": ("name", _text),
-    "HOPPER_INPUT": ("input_dir", _text),
-    "HOPPER_OUTPUT": ("output_dir", _text),
-    "HOPPER_UNPROCESSED": ("unprocessed_dir", _text),
-    "HOPPER_WORKSPACE": ("workspace_dir", _text),
-    # what it runs
-    "HOPPER_PROCESS": ("process", _command),
-    "HOPPER_POSTPROCESS": ("postprocess", _commands),
-    "HOPPER_PROCESS_REPO": ("process_repo", _text),
-    "HOPPER_GIT_TOKEN_FILE": ("git_token_file", _text),
     # when and how much
     "HOPPER_QUIET_SECONDS": ("quiet_seconds", _number(1)),
     "HOPPER_MAX_FILES": ("max_files", _number(1)),
@@ -188,10 +167,10 @@ SETTINGS: Dict[str, Tuple[str, Callable]] = {
     "HOPPER_MAX_ATTEMPTS": ("max_attempts", _number(1)),
     "HOPPER_STAGING": ("staging", _text),
     "HOPPER_TEMP_PATTERNS": ("temp_patterns", _words),
+    # repositories behind a token
+    "HOPPER_GIT_TOKEN_FILE": ("git_token_file", _text),
     # where its own things are inside the container (rarely changed)
     "HOPPER_DATA_DIR": ("data_dir", _text),
-    "HOPPER_PROCESS_DIR": ("process_dir", _text),
-    "HOPPER_POSTPROCESS_DIR": ("postprocess_dir", _text),
     "HOPPER_LIBRARY_DIR": ("library_dir", _text),
 }
 
@@ -201,7 +180,7 @@ SETTINGS: Dict[str, Tuple[str, Callable]] = {
 # HOPPER_ variable). The value itself, so it can sit in the stack's env file
 # with the group's other secrets; every hopper of the group gets it, so it's
 # never an error where it isn't used.
-GIT_TOKEN = "HOPPER_GIT_TOKEN"     # the token for HOPPER_PROCESS_REPO (HOPPER_GIT_TOKEN_FILE: from a file)
+GIT_TOKEN = "HOPPER_GIT_TOKEN"     # the token for repositories (HOPPER_GIT_TOKEN_FILE: from a file)
 SECRETS = {GIT_TOKEN}
 
 # Set by hopper for the scripts it runs, so a script that calls `hopper`
@@ -212,24 +191,34 @@ SCRIPT_VARIABLES = {"HOPPER_ENABLED", "HOPPER_JOB", "HOPPER_JOB_DIR", "HOPPER_LA
                     "HOPPER_REASON", "HOPPER_SCRIPT_DIR"}
 
 DEFAULTS = {"output_dir": "processed", "unprocessed_dir": "_unprocessed"}
+DEFAULT_PROCESS = Command(contract.Source(contract.HOPPER, contract.MOVE))   # every file, as it arrived
 
 
-# -- loading ------------------------------------------------------------------------------
+# -- loading --------------------------------------------------------------------------------
 
 def load(env: Optional[Mapping[str, str]] = None) -> Config:
     """The hopper's config, from the environment."""
     import os
     env = dict(os.environ if env is None else env)
     for var in env:
-        if var.startswith("HOPPER_") and var not in SETTINGS and var not in SCRIPT_VARIABLES \
-                and var not in SECRETS:
-            raise ConfigError(_unknown(var, sorted(SETTINGS)))
-    raw = {field: read(env[var], var) for var, (field, read) in SETTINGS.items()
-           if env.get(var, "").strip() != ""}
+        if var.startswith("HOPPER_") and var not in known():
+            raise ConfigError(_unknown(var, sorted(set(contract.SHAPE) | set(SETTINGS))))
+    try:
+        hopper = contract.read({k: v for k, v in env.items() if k in contract.SHAPE})
+    except ContractError as exc:
+        raise ConfigError(str(exc)) from None
+    return configure(hopper, {k: v for k, v in env.items() if k in SETTINGS},
+                     has_token=bool(env.get(GIT_TOKEN, "").strip()))
 
-    name = raw.get("name")
-    if not name:
-        raise ConfigError("HOPPER_NAME is required: the hopper's name (lower case, digits, - and _)")
+
+def known() -> set:
+    return set(contract.SHAPE) | set(SETTINGS) | SCRIPT_VARIABLES | SECRETS
+
+
+def configure(hopper: contract.Hopper, settings: Mapping[str, str],
+              has_token: bool = False) -> Config:
+    """A hopper as it runs: the contract's hopper, hopper's defaults, and its settings."""
+    name = hopper.name
     if not NAME_RE.match(name):
         raise ConfigError(f"HOPPER_NAME {name!r} must be lower-case letters, digits, - or _ "
                           "(at most 32, starting with a letter or digit)")
@@ -237,102 +226,42 @@ def load(env: Optional[Mapping[str, str]] = None) -> Config:
         # Job names are <name>-0017 and dry runs <name>-dry-0003; these would read ambiguously.
         raise ConfigError(f"HOPPER_NAME can't be {name!r}: \"job\", \"dry\" and names ending "
                           "in -dry would make job names ambiguous")
-    if "input_dir" not in raw:
-        raise ConfigError("HOPPER_INPUT is required: the folder this hopper watches")
-    source = Path(raw["input_dir"])
+    source = Path(hopper.input)
     if not source.is_absolute():
         raise ConfigError(f"HOPPER_INPUT must be an absolute path, not {source}")
 
-    def beside(key: str, default: str) -> Path:
+    def beside(value: Optional[str], default: str) -> Path:
         # A relative folder sits beside the input folder: same parent, same share.
-        path = Path(raw.get(key, default))
+        path = Path(value or default)
         return path if path.is_absolute() else source.parent / path
 
+    raw = {field: read(settings[var].strip(), var) for var, (field, read) in SETTINGS.items()
+           if settings.get(var, "").strip() != ""}
     if raw.get("first_scan", "now") not in FIRST_SCANS:
         raise ConfigError("HOPPER_FIRST_SCAN must be \"now\" (what's there counts as seen) "
                           f"or \"all\" (what's there is new), not {raw['first_scan']!r}")
     if raw.get("staging", "reflink-or-copy") not in STAGING_MODES:
         raise ConfigError(f"HOPPER_STAGING must be one of {', '.join(STAGING_MODES)}, "
                           f"not {raw['staging']!r}")
-    if "process_repo" in raw:
-        raw["process_repo"] = raw["process_repo"].strip()
-        split_repo(raw["process_repo"])                   # says what's wrong, if anything is
-    elif "git_token_file" in raw:
-        raise ConfigError("HOPPER_GIT_TOKEN_FILE is only for HOPPER_PROCESS_REPO, which isn't set")
-    if "git_token_file" in raw and env.get(GIT_TOKEN, "").strip():
+    if "git_token_file" in raw and has_token:
         raise ConfigError("both HOPPER_GIT_TOKEN and HOPPER_GIT_TOKEN_FILE are set: keep one "
                           "(the token itself in the env file, or a file holding it)")
-    for key in ("data_dir", "process_dir", "postprocess_dir", "library_dir", "git_token_file"):
+    for key in ("data_dir", "library_dir", "git_token_file"):
         if key in raw:
             raw[key] = Path(raw[key])
-
-    fields = {k: v for k, v in raw.items()
-              if k not in ("input_dir", "output_dir", "unprocessed_dir", "workspace_dir")}
     return Config(
+        name=name,
         input_dir=source,
-        output_dir=beside("output_dir", DEFAULTS["output_dir"]),
-        unprocessed_dir=beside("unprocessed_dir", DEFAULTS["unprocessed_dir"]),
-        workspace_dir=beside("workspace_dir", f".hopper/{name}"),
-        **fields,
+        output_dir=beside(hopper.output, DEFAULTS["output_dir"]),
+        unprocessed_dir=beside(hopper.unprocessed, DEFAULTS["unprocessed_dir"]),
+        workspace_dir=beside(hopper.workspace, f".hopper/{name}"),
+        process=hopper.process or DEFAULT_PROCESS,
+        postprocess=hopper.postprocess,
+        **raw,
     )
 
 
-def split_commands(raw: str, var: str = "scripts") -> List[List[str]]:
-    """Script command lines, written as in a shell: words are separated by spaces
-    and can be quoted; scripts are separated by ; or new lines.
-
-    'cleanup "*.nfo" "*.txt"; notify problems'  ->  [[cleanup, *.nfo, *.txt], [notify, problems]]
-    """
-    commands: List[List[str]] = []
-    for line in raw.splitlines():
-        lexer = shlex.shlex(line, posix=True, punctuation_chars=";")
-        lexer.whitespace_split = True
-        current: List[str] = []
-        try:
-            for token in lexer:
-                if token and set(token) == {";"}:
-                    if current:
-                        commands.append(current)
-                    current = []
-                else:
-                    current.append(token)
-        except ValueError as exc:
-            raise ConfigError(f"{var}: {exc} in {line!r}") from None
-        if current:
-            commands.append(current)
-    return commands
-
-
-def split_repo(spec: str) -> Tuple[str, Optional[str]]:
-    """HOPPER_PROCESS_REPO as (URL, ref): the ref is what follows the last @, if that @
-    comes after the URL's last / and what follows it has no : (refs can't), so
-    git@gitea:doug/m.git is a URL without a ref. No ref means the default branch.
-
-    'https://gitea.home.lan/doug/m.git@v1.3'  ->  ('https://gitea.home.lan/doug/m.git', 'v1.3')
-    """
-    at = spec.rfind("@")
-    if at > spec.rfind("/") and ":" not in spec[at + 1:]:
-        url, ref = spec[:at], spec[at + 1:]
-        if not ref:
-            raise ConfigError(f"HOPPER_PROCESS_REPO {spec!r} ends in @: name a tag, branch "
-                              "or commit after it, or leave the @ out for the default branch")
-    else:
-        url, ref = spec, None
-    if not url or any(c.isspace() for c in spec):
-        raise ConfigError(f"HOPPER_PROCESS_REPO must be a git URL, then @ and a tag, branch "
-                          f"or commit (optional), not {spec!r}")
-    return url, ref
-
-
-def _check_script_name(name: str, var: str) -> None:
-    if name == ".":                     # HOPPER_PROCESS: the module mounted at /process
-        return
-    if not name or "/" in name or name.startswith("."):
-        raise ConfigError(f"{var}: script name {name!r} must be a plain file name, "
-                          "found in /process (or /postprocess) or hopper's own library")
-
-
-def _unknown(var: str, known: List[str]) -> str:
-    close = difflib.get_close_matches(var, known, n=1)
+def _unknown(var: str, known_names: List[str]) -> str:
+    close = difflib.get_close_matches(var, known_names, n=1)
     hint = f" (did you mean {close[0]}?)" if close else " (every setting is in docs/parameters.md)"
     return f"unknown setting {var!r} in the environment{hint}"

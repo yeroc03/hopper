@@ -1,4 +1,5 @@
-"""The scripts that ship in the image, run the way hopper runs them."""
+"""hopper's own processor and postprocessors, the library in the image, run the way
+hopper runs them."""
 import http.server
 import json
 import os
@@ -6,9 +7,8 @@ import subprocess
 import threading
 import time
 import unittest
-from pathlib import Path
 
-from helpers import FAKE_BIN, LIBRARY, temp_root
+from helpers import FAKE_BIN, LIBRARY, MOVE, temp_root
 
 from hopper import fsops, scripts
 
@@ -50,13 +50,10 @@ class ShippedScriptTests(unittest.TestCase):
         self.processed.mkdir()
 
     def run_script(self, kind, name, args, **env):
-        """A library script, run as hopper runs it."""
-        if kind == "process":
-            argv = scripts.argv(scripts.find_process((name,), Path("/nonexistent"), LIBRARY).path,
-                                args)
-        else:
-            argv = scripts.argv(scripts.find_postprocess(name, Path("/nonexistent"), LIBRARY).path,
-                                args)
+        """hopper's own move (by any of its names), or a step of the library's, run as hopper
+        runs it."""
+        path = MOVE if kind == "process" else LIBRARY / "postprocessors" / name
+        argv = scripts.argv(path, args)
         full = {"PATH": os.environ["PATH"], "HOPPER_NAME": "movies", "HOPPER_JOB": "movies-0007",
                 "HOPPER_RESULT": "ok", **env}
         return subprocess.run(argv, env=full, capture_output=True, text=True, timeout=30)
@@ -177,11 +174,11 @@ class ShippedScriptTests(unittest.TestCase):
     def again(self):
         fsops.remove_tree(self.root / "job")
 
-    def test_copy_move_and_rename_are_one_script(self):
-        for name in ("copy", "rename"):
-            link = LIBRARY / "process" / name
-            self.assertTrue(link.is_symlink())
-            self.assertEqual(os.readlink(link), "move.py")
+    def test_none_is_move_with_an_empty_glob_alone(self):
+        files = {"a.txt": ("a", 1_700_000_000)}
+        self.assertEqual(self.process("move", files, ""), (["a.txt"], []))
+        self.assertEqual(self.last.stderr, "")                          # no warning: it's none
+        self.assertIn("a.txt\tno rule names it ('')", self.reasons())
 
     def test_copy_places_everything_as_it_arrived(self):
         files = {"A/b c/d.txt": ("d", 1_700_000_000), "e.txt": ("e", 1_700_000_000)}
@@ -262,13 +259,13 @@ class ShippedScriptTests(unittest.TestCase):
 
     def test_an_empty_glob_places_nothing_and_warns(self):
         files = {"a.txt": ("a", 1_700_000_000), "B/c.txt": ("c", 1_700_000_000)}
-        left, out = self.process("move", files, "")
+        left, out = self.process("move", files, "", "*.md")
         self.assertEqual((left, out), (["B/c.txt", "a.txt"], []))
         self.assertIn("warning: an empty glob names no file", self.last.stderr)
-        self.assertIn("a.txt\tno rule names it ('')", self.reasons())
+        self.assertIn("a.txt\tno rule names it ('' *.md)", self.reasons())
 
     def test_the_old_order_is_refused_not_misread(self):
-        move = LIBRARY / "process" / "move.py"
+        move = MOVE
         old = subprocess.run([str(move), "--check", "pic/{name}", "*.jpg", "text/{name}", "*.txt"],
                              capture_output=True, text=True)
         self.assertEqual(old.returncode, 2)
@@ -292,7 +289,7 @@ class ShippedScriptTests(unittest.TestCase):
             self.again()
 
     def test_check_says_what_the_rules_are(self):
-        move = LIBRARY / "process" / "move.py"
+        move = MOVE
         ok = subprocess.run([str(move), "--check", "*.jpg", "pic/{name}", "other/{name}"],
                             capture_output=True, text=True)
         self.assertEqual(ok.returncode, 0)

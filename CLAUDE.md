@@ -1,33 +1,42 @@
 # CLAUDE.md
 
 Notes for an AI agent picking up this repository. Read this first, then
-`docs/design.md` for the reasoning, `docs/scripts.md` for the module and
-postprocess contracts, `docs/builtins.md` for what ships (move/copy/rename,
-none, delete, cleanup ...), `docs/parameters.md` for every setting and
-mount, `docs/web.md` for the web UI, `docs/notifications.md` for where
-messages go (Apprise), `docs/edge-cases.md` for what's been
-decided and what's open, and `CHANGELOG.md` for what each version changed.
+`docs/design.md` for the reasoning, `docs/scripts.md` for sources,
+processors and postprocessors, `docs/builtins.md` for hopper's own (move,
+none, delete, cleanup, notify ...), `docs/parameters.md` for every setting
+and mount, `docs/web.md` for the web UI, `docs/notifications.md` for where
+messages go (Apprise), `docs/edge-cases.md` for what's been decided and
+what's open, and `CHANGELOG.md` for what each version changed.
 
 ## What hopper is
 
 A container that watches **one** folder, batches what arrives once the
-folder is quiet, runs its process module over the batch in a private job
+folder is quiet, runs its **processor** over the batch in a private job
 folder (`input/`, `output/`), places `output/` in the **output** folder
 without ever overwriting, puts what's left back raw in the **unprocessed**
-folder (`_unprocessed/movies-0017`), runs postprocess steps (built-ins
-`delete` and `cleanup`, and scripts), and records everything in SQLite.
-Hoppers combine through folders (one's output is another's input); a
-compose stack of related hoppers is a group. General purpose; the owner's
-media modules (FileBot, beets, ebook-tools, ffmpeg) are in
-`examples/modules`.
+folder (`_unprocessed/movies-0017`), runs the **steps** (postprocessors:
+hopper's own `delete` and `cleanup`, and scripts), and records everything
+in SQLite. Hoppers combine through folders (one's output is another's
+input); a compose stack of related hoppers is a group. General purpose;
+the owner's processors (filebot, beets, ebooks, ffmpeg ...) are
+repositories of their own.
 
-The process contract is one line: hopper runs the module's `process.sh`
-(any `process.*`) as `process.sh INPUT OUTPUT [arguments]`. The first word
-of `HOPPER_PROCESS` names what runs: `.` the module at `/process` (the
-default when unset), `copy`/`move`/`rename` the library's `move.py`,
-`none` nothing; the rest are arguments. Everything else a module does (one
-file at a time, tool containers, running by hand) is the module's own
-business, through the adapter `_hopper.sh` copied from `template/`.
+What a hopper is lives in `hopper/contract.py` (`Hopper`, `Source`,
+`Command`, `Processor`), shared with hopper-yard and hop: `read(env)` and
+`environment(hopper)` undo each other. The first word of `HOPPER_PROCESS`,
+and of each step of `HOPPER_POSTPROCESS`, is a **source**: a bare word is
+hopper's own (`move`, also `copy`/`cp`/`mv`/`rename`, and `none` = `move
+""`; steps `delete`, `cleanup` built in, `notify`, `jellyfin`, `webhook`
+in the library), an address (`https://`, `ssh://`, `file://`, `git@`) a
+repository `@ref`, a path a folder (processor) or file (step). Nothing is
+searched for. A processor's entry point is the executable `process`
+(`process INPUT OUTPUT [arguments]`); a postprocessor's is the executable
+named like its repository. **Setup** (`hopper/setup.py`) puts them in
+place before anything runs: `data/process` -> the processor's folder,
+`data/postprocess/NAME` -> each step's file, clones in `data/sources/`;
+`/process` and `/postprocess` link there. Everything else a processor
+does (a file at a time, tool containers, running by hand) is its own
+business, through the adapter `_hopper.sh` from `template/`.
 
 Two images from one package and one commit (`Dockerfile` targets): `hopper`,
 a hopper (`hopper run`, plus git, the docker CLI and the library), and
@@ -39,8 +48,10 @@ neither guesses.
 Owner: Douglas (GitHub `yeroc03`). Repo `github.com/yeroc03/hopper`. It was
 designed from swatch (`github.com/yeroc03/swatch`), a separate project now
 retired from the NAS. On the NAS: code at `/volume1/docker/hopper/repo`,
-modules at `/volume1/docker/hopper/modules/<module>` (clones), data at
-`/volume1/docker/hopper/<group>/<name>/data`. The design docs also live in
+data at `/volume1/docker/hopper/<group>/<name>/data`. Processors live in
+Gitea's `hopper-processor` organization and postprocessors in
+`hopper-postprocessor` (one-word repositories; on GitHub `hopper-NAME`);
+`REPO` in a stack's env file names the server. The design docs also live in
 the claude.ai project "hopper" (`claude/hopper/*.md`); the repo's `docs/`
 are the current ones.
 
@@ -56,7 +67,7 @@ are the current ones.
    leave it only by `revert`, and only files still the job's own (inode and
    generation), into the job's unprocessed folder.
 3. Nothing is lost that wasn't asked to be. Every input ends up processed,
-   duplicate, unprocessed (raw), consumed (the module deleted it on purpose),
+   duplicate, unprocessed (raw), consumed (the processor deleted it on purpose),
    trashed (`cleanup` or a postprocess script deleted the leftover),
    cleared (you took it out of the unprocessed folder by hand: the hopper
    notices) or, only when there's no copy anywhere, lost (always a bug).
@@ -89,20 +100,30 @@ are the current ones.
 
 ```
 hopper/
-  config.py     the environment -> Config; unknown HOPPER_ variables are errors
-  user.py       started as root: links, data folder, then become PUID:PGID
+  contract.py   what a hopper is (shared with hopper-yard and hop): Hopper, Source
+                (hopper's own, a repository @ref, a folder), Command (a source and its
+                arguments; label as written, shown as read), Processor (hopper.toml:
+                consumes, needs docker); read(env) <-> environment(hopper); no disk
+  config.py     the environment -> Config: the contract's hopper as it runs (defaults,
+                folders as paths, settings); unknown HOPPER_ variables are errors
+  setup.py      the code put in place before anything runs: data/process,
+                data/postprocess/NAME (made afresh), clones pruned; Done (processor,
+                commits, notes); SetupError until everything checks out
+  repo.py       hopper's clone of one repository at one pin (sync: clone, fetch,
+                checkout, offline); describe (a commit, +dirty); the token header
+  scripts.py    what a job runs from what setup put in place: processor (a dry run's
+                words: move, or this hopper's processor by name), steps (Builtin,
+                Script, Missing), argv (#! read), checksum
+  user.py       started as root: links (/input ..., /process, /postprocess), the data
+                folder, then become PUID:PGID
   fsops.py      walk, reflink/stage, publish (link+unlink), identity, tidying;
                 CaseIndex (each library folder listed once per job, for case twins)
   model.py      row dataclasses and state words
   db.py         every SQL statement; one object per table; migrations
   schema.sql    the schema, commented for SQL beginners
-  scripts.py    what runs: the module's process.*, the library's, none; steps, #!, checksum
-  repo.py       HOPPER_PROCESS_REPO: one repo, hopper's clone in data/process or your
-                clone mounted at /process; sync (clone, fetch, fast-forward, dev code),
-                module_dir (where the module is), describe (a commit, +dirty)
   globs.py      the one glob rule (pathlib's), for delete, cleanup and move
   inventory.py  input folder vs database: arrivals, quiet, temp files, batches
-  stager.py     fills a job folder (and .control/, the module's copy); restage
+  stager.py     fills a job folder (and .control/processor, the processor's copy); restage
   runner.py     a script as a child process: poll, timeout, stop its group
   docker.py     remove labelled containers; own mounts (for check)
   jobs.py       a job folder: trace by identity (same_identity), compare_taken, place,
@@ -111,16 +132,20 @@ hopper/
   builtins.py   the delete and cleanup postprocess steps
   post.py       CHANGES; trashed detection after each postprocess step; cleared: what's
                 gone from the unprocessed folder by hand (the manager asks every 5 min)
-  lifecycle.py  a job from start to finish, step by step; recover; shutdown
+  lifecycle.py  a job from start to finish, step by step; recover (again: a job's own
+                copy of its processor); shutdown
   revert.py     a finished job's placing taken back: plan (check), record, move, resume
   controls.py   carries out requests (start and revert wait for a ready manager)
   inbox.py      request files: write, read, validate, answer
   notify.py     every message: send() runs Apprise's apprise command with APPRISE_URLS
                 in its environment; shows only schemes, masks what Apprise says
   alerts.py     hopper's own warnings, once per condition, through notify
-  manager.py    the loop: requests, the hopper's turn, heartbeat, the lock, its id
-  view.py       read-only, JSON-ready: the web UI's (and CLI's) side; logs read from
-                their end (tail_lines)
+  manager.py    the loop: prepare (folders, the lock, setup, recover), requests, the
+                hopper's turn, heartbeat; the config snapshot (snapshot_of: commands as
+                written) and kv "processor" (consumes, commits) for the web UI
+  view.py       read-only, JSON-ready: the web UI's (and CLI's) side; process() and
+                postprocess() read the snapshot back through the contract; logs read
+                from their end (tail_lines)
   group.py      a group's hoppers read together (on view only): lanes from the
                 folders, a file's trail between hoppers by path and inode, problems
                 (duplicate names, circles, old and newer schemas: Member.newer,
@@ -131,55 +156,52 @@ hopper/
                 App testable without sockets, security headers, SIGTERM; App.title
                 from the root folder's name) and
                 static/ (index.html, app.css, app.js, shapes.js: the board drawn
-                with hopper-yard's shapes, live loops and tallies; no build step; Barlow woff2 +
+                with hopper-yard's shapes, the processor's sleeve green or red
+                (consumes), live loops and tallies; no build step; Barlow woff2 +
                 OFL.txt in fonts/)
-  checks.py     hopper check
+  checks.py     hopper check (each source: hopper's own, cloned yet, a folder's
+                process or a step's file; move --check; interpreters)
   cli.py        the hopper command
-scripts/        the library, in the image at /usr/share/hopper/scripts:
-                process/ (move.py, with copy and rename as links to it: files
-                by template and rules, with its own copy of globs.match,
-                tested equal), postprocess/ (notify, jellyfin, webhook)
-template/       a module that works as it is (places everything): process.sh,
-                test.sh, and the adapter _hopper.sh (hopper's variables, or
-                test.sh's stand-ins by hand; in_job; each_file) with _each.py
-                (runs a script once per file). Every module carries identical
-                copies of _hopper.sh (and _each.py if it uses it), tested.
-                Not in the image.
-examples/modules  the owner's modules, each a folder that could be a repo:
-                hopper-filebot, hopper-beets, hopper-wrtag, hopper-ebooks,
-                hopper-ffmpeg (each_file over ffmpeg.sh), hopper-archive (the
-                smallest tool container) (not in the image: mounted at
-                /process), each with process.sh, README.md and test.sh
-                (tool images are other projects': ebook-tools' is the owner's
-                fork, github.com/yeroc03/ebook-tools, published to ghcr.io)
-tools/          hopper.bash (host-side helper); module-repo (a module's own
-                repository from examples/modules, with LICENSE added and the
-                adapter refreshed from template/: examples/modules is the
-                source)
-tests/          unittest; tests/bin has stand-ins for docker, FileBot, wrtag,
-                beets, ffmpeg, apprise (logs to APPRISE_LOG, acts as APPRISE_FAKE says)
-                and hopper (this repo's package, for scripts that run hopper notify); tests/fixtures/schema_v1.sql and schema_v2.sql for
-                the upgrade tests; test_revert.py, test_web.py (group, App, HTTP,
-                the hopper-web command); container/ (both images in real Docker)
+library/        hopper's own, in the image at /usr/share/hopper (HOPPER_LIBRARY_DIR):
+                processors/move/process (move, copy, cp, mv, rename, none; its own copy
+                of globs.match, tested equal), postprocessors/ (notify, jellyfin,
+                webhook)
+template/       a processor that works as it is (places everything): process,
+                test.sh, README.md, and the adapter _hopper.sh (hopper's variables, or
+                test.sh's stand-ins by hand; in_job; each_file; notify) with _each.py
+                (runs a script once per file). Not in the image.
+tools/          hopper.bash (host-side helper: hopper-NAME or hopper-STACK-NAME);
+                adapter (copies the template's _hopper.sh, and _each.py where used,
+                into processors' clones)
+tests/          unittest; tests/bin has stand-ins for docker and apprise (logs to
+                APPRISE_LOG, acts as APPRISE_FAKE says) and hopper (this repo's
+                package, for scripts that run hopper notify); tests/fixtures/schema_v1.sql
+                and schema_v2.sql for the upgrade tests; test_contract.py,
+                test_repo.py (repo, setup and the manager against file:// repositories),
+                test_revert.py, test_web.py (group, App, HTTP, the hopper-web command);
+                container/ (both images in real Docker, with an archiving processor
+                written inline)
 ```
 
 ## Working on it
 
 ```
-cd tests && python3 -m unittest              # ~240 tests, about thirty seconds
+cd tests && python3 -m unittest              # ~270 tests, about thirty-five seconds
 TEST_ROOT=/mnt/btr python3 -m unittest # on btrfs: real reflinks
-python3 -m pyflakes hopper tests scripts/process/move.py template/_each.py examples/modules/hopper-beets/_beets_report.py examples/modules/hopper-filebot/_ids.py
-shellcheck -x scripts/postprocess/*.sh template/*.sh examples/modules/*/*.sh examples/modules/*/*/*.sh tools/* tests/bin/docker
+python3 -m pyflakes hopper tests tests/bin/apprise library/processors/move/process library/postprocessors/webhook template/_each.py
+shellcheck -x library/postprocessors/notify library/postprocessors/jellyfin template/*.sh template/process tools/* tests/bin/docker tests/bin/hopper tests/container/run.sh
 ```
 
-- `tests/helpers.py` `Env` builds a share, a module (`env.module`;
-  `env.script("process", "x.sh", body)` writes its `process.sh`,
-  `env.script("file", "x.sh", body)` a per-file script plus a `process.sh`
-  calling `each_file` and the template's adapter, `"postprocess"` a step),
-  a postprocess folder and data in a temp folder, and drives the real
-  `Manager` with a fake clock: `drop`, `settle`, `process`, `finish`,
-  `run_until`, `tick`, `advance`. Scripts are real processes; `run_until`
-  gives them real time between ticks.
+- `tests/helpers.py` `Env` builds a share, a processor folder
+  (`env.processor`, a folder source: `HOPPER_PROCESS` unless a test names
+  another; `env.script("process", "process", body)` writes its `process`,
+  `env.script("file", "x.sh", body)` a per-file script plus a `process`
+  calling `each_file` and the template's adapter, `"postprocess"` a step in
+  `env.steps`, named in `HOPPER_POSTPROCESS` by `env.postprocess("@x.sh;
+  notify")`), and data in a temp folder, and drives the real `Manager` with
+  a fake clock: `drop`, `settle`, `process`, `finish`, `run_until`, `tick`,
+  `advance`. Scripts are real processes; `run_until` gives them real time
+  between ticks. A job's processor is named for its folder: `processor`.
 - The tests run as root in the workspace: `test_user.py` becomes other
   users only in forked children, and `helpers` drops `PUID` from the test
   process's environment (the CLI tests run `cli.main` in-process).
@@ -191,12 +213,14 @@ shellcheck -x scripts/postprocess/*.sh template/*.sh examples/modules/*/*.sh exa
   update `schema.sql`, and test the upgrade like `tests/test_db.py` does
   (`FromVersionOneTests` also checks an upgraded database has exactly a
   fresh one's tables, columns and indexes).
-- New settings: add to `SETTINGS` in `config.py` and document them in
-  `docs/parameters.md` (`test_every_setting_is_documented` checks).
+- New settings: add to `SETTINGS` in `config.py` (a hopper's shape, its name,
+  folders and code, is the contract's `SHAPE`) and document them in
+  `docs/parameters.md` (`test_every_setting_is_documented` checks both).
   Variables hopper sets for scripts go in `SCRIPT_VARIABLES`.
 - New request actions: `inbox.ACTIONS`, a handler in `controls.py`, a CLI
   command, `docs/interface.md`.
-- `view` results only ever gain keys: the web UI depends on them.
+- `view` results are what the web UI reads: change both together
+  (`status`'s `process` and `postprocess` are objects since 0.8).
 - The web UI: `python3 -m hopper.web --root DIR` (as a user, or root with
   `PUID`) against any group folder. To look at it
   for real, build a group with real managers (a few `Manager`s on a fake
@@ -212,21 +236,26 @@ shellcheck -x scripts/postprocess/*.sh template/*.sh examples/modules/*/*.sh exa
 - Revert: anything that moves a file records `reverting` first (with
   `final_path` the destination and `reverted_from` the place in the output
   folder) and checks what's done before doing it; see `Reverter._carry_file`.
-- Modules must run by hand as well as under hopper: take paths from the two
-  arguments (`in_job`), hopper's variables through `_hopper.sh` (which
-  sources the module's `test.sh` when `HOPPER_ENABLED` isn't 1), helpers
-  from the script's own folder. Every module has `process.sh` and
-  `test.sh`, and its `_hopper.sh` (and `_each.py`) are the template's
-  (`test_every_module_has_process_sh_test_sh_and_the_template_s_adapter`).
-  `tools/module-repo` refreshes them in a module's own repository.
-- `HOPPER_PROCESS`'s first word: `scripts.is_module_name` (`.`, `process`,
-  `process.<ext>`), else the library, else an error with a hint (old
-  `filebot ...` settings are told to write `.`).
+- Processors must run by hand as well as under hopper: take paths from the
+  two arguments (`in_job`), hopper's variables through `_hopper.sh` (which
+  sources the processor's `test.sh` when `HOPPER_ENABLED` isn't 1), helpers
+  from the script's own folder. They're tested in their own repositories;
+  `tools/adapter` refreshes their `_hopper.sh` (and `_each.py`).
+- A source's kind is decided in one place, `contract.source`: a path is a
+  folder, an address a repository, a bare word hopper's own. `read_process`
+  and `read_postprocess` say which bare words are hopper's; a step can't
+  take one of hopper's names, nor two steps one name.
+- Setup runs in `Manager.prepare`, after the folders and the lock and
+  before recover: until it succeeds the manager isn't ready (status "no
+  script", the "setup" alert) and retries every scan. Repositories are
+  cloned one per address and ref (`setup.clone_folder`), so `repo.sync`
+  never has to tell two repositories apart.
 - One glob rule: pathlib's `PurePath.full_match` (Python 3.13), case ignored,
   an unanchored pattern allowed to start in any folder. `hopper/globs.py` and
-  `move.py`'s copy (it runs without hopper) must agree (`tests/test_globs.py`).
-- `none` is `Config.process == ()` and `scripts.NOTHING` (a Script with no
-  path): no module, no snapshot, exit 0, every file set aside.
+  move's copy (it runs without hopper) must agree (`tests/test_globs.py`).
+- `none` is `move ""` (`Command(Source(hopper, move), ("",), "none")`): move
+  runs, places nothing, every file set aside, and says nothing about an
+  empty glob that stands alone. A job records it as `none` with no arguments.
 
 ## Things learned the hard way
 
@@ -237,8 +266,7 @@ shellcheck -x scripts/postprocess/*.sh template/*.sh examples/modules/*/*.sh exa
   inside the job folder into a release folder named with the ID, which
   FileBot reads. The question is the set of candidates, in any order; the
   candidates' IDs are looked up by `_lookup.groovy` (names passed in a file,
-  never as code). `tests/test_filebot_module.py`; the stand-in FileBot
-  (`tests/bin/fake-filebot`) does all of it.
+  never as code). Tested in hopper-filebot's own repository.
 
 - ext4 hands a deleted inode number to the next new file at once. Without
   the generation check, an encode that replaced its source looked like the
@@ -282,7 +310,7 @@ shellcheck -x scripts/postprocess/*.sh template/*.sh examples/modules/*/*.sh exa
   ("Operation not permitted"), and the container is killed after the grace
   period. The web UI starts no processes, so it runs without an init, as PID
   1, with its own SIGTERM handler.
-- Step settings are shell command lines (`config.split_commands`):
+- Step settings are shell command lines (`contract.split_commands`):
   `notify jellyfin` is notify with an argument, `notify; jellyfin` is two
   steps. The tests themselves fell for the old space-separated form, so
   `hopper check` warns about arguments that are step names.
@@ -318,7 +346,7 @@ shellcheck -x scripts/postprocess/*.sh template/*.sh examples/modules/*/*.sh exa
   `for i; do`.
 - awk: laid out like his `fstab.sh`: a BEGIN block, then one pattern per
   line, patterns in a left column, `{ action }` blocks aligned to the right
-  (see `scripts/postprocess/notify.sh`).
+  (see `library/postprocessors/notify`).
 - Explain in plain terms. The owner knows Python and Unix well, SQL and
   testing less. Every module's docstring says what it's responsible for.
 - No dependencies beyond Python's standard library. Tools the image carries
@@ -333,66 +361,18 @@ shellcheck -x scripts/postprocess/*.sh template/*.sh examples/modules/*/*.sh exa
 
 ## Status
 
-- 0.7.0 (branch `move-rules`): `move`'s rules are globs then template (like
-  `cp`); globs are `PurePath.full_match` in `globs.py` and `move.py` (Python
-  3.13 everywhere); `""` allowed with a warning; `move.py` rewritten around a
-  set of remaining files and `path_invalid`. Next, from the plan in the Claude
-  project (`claude/hopper/refactor.md`): one path for `/process` (hopper
-  resolves `copy`, `cp`, `mv`, `rename`, `none` in one case switch; the
-  built-in becomes a module), schema 4, thin Job and Manifest wrappers.
-- 0.6.0 (branch `apprise-notify`): every message through Apprise, to
-  `APPRISE_URLS`: `hopper/notify.py`, `hopper notify`, alerts through it,
-  the `notify` step (was `gotify`; `scripts.RETIRED` gives the hint),
-  `notify` in `_hopper.sh`, `hopper check`'s dry run, Apprise in the image;
-  `docs/notifications.md`. `tests/test_notify.py` runs against the real
-  Apprise too when it's installed (`pip install apprise`): the workspace has
-  PyPI.
-- 0.5.0 (branch `web-refinements`): the web UI titled after its group's
-  folder (mounted at its NAS path), the hopper icon, a sideways funnel with
-  the name in the box, Hoppers and Unprocessed tabs, breadcrumbs,
-  copy-path buttons; hoppers record files
-  taken out of the unprocessed folder by hand as `cleared`. 0.4.0 made the
-  web UI its own image. Every version's changes: `CHANGELOG.md`.
-- To confirm on the NAS: the docker CLI against DSM's Docker
-  (`hopper check`), FileBot's exit codes for partial matches (no match is
-  exit 3 with "Failed to identify or process any files": seen on the NAS),
-  that FileBot reads `{tvdb-ID}` in a folder's name in strict mode (else
-  `FILEBOT_ID_MARKER=%dbid-%id`), the Groovy calls in hopper-filebot's
-  `_lookup.groovy` (`WebServices.TheTVDB.search`, `getSeriesInfo`; try
-  `lookup.sh`), that the
-  linuxserver beets image runs as `--user` with `--entrypoint beet` (and
-  finds `fpcalc` for chroma), wrtag's exit code for a refused match,
-  reflinks on the media shares, an ffmpeg image with SVT-AV1 that runs as
-  `--user`, that `hopper run` as root can chown its data folder on DSM
-  (Synology ACLs), and the Docker socket's group there.
-- 0.3.0 (branch `revert-and-web`): `revert` (whole job or named files,
-  `--check`; raw into the job's unprocessed folder; schema 3: `reverted`,
-  `reverted_from`, extras' identities, indexes for trails); `start` (a job
-  now, even when paused); `start`/`revert` deferred until the manager is
-  ready; `hopper web`, one per group: lanes drawn from the folders, trails
-  and follow by path and inode, problems (circle, duplicate name, old
-  schema), revert/retry/start/dry run from the page; `docs/web.md`.
-- Branch `process-repo`: modules from git. `HOPPER_PROCESS_REPO`
-  (`URL@ref`) and `HOPPER_GIT_TOKEN_FILE` (or `HOPPER_GIT_TOKEN`, the token
-  itself: `config.SECRETS`, read from the environment, never in Config, so
-  never in the snapshot or the web UI); `hopper/repo.py`; the manager
-  syncs on its first turn and every scan until it works (alerts `module`,
-  `dev`); `/process` a link to `data/process` when nothing's mounted
-  (`user.process_link`); each job's "job started" history line names the
-  commit (`at 3f9c2a1+dirty`) for any module that's a git clone; git in the
-  image. No schema change: the commit is in the history, not a column yet.
-  A mounted clone is compared read-only (`ls-remote`), so `:ro` works.
-  A module's own steps: a named step is looked for in `/postprocess`, the
-  module's `postprocess/`, then the library (`scripts.step_folders`); the
-  job's copy of the module's `postprocess/` is kept past publishing in
-  `data/steps/<job>` (`Lifecycle.keep_steps`) until the job is done. No
-  `HOPPER_POSTPROCESS_REPO`: decided against (library, module and a
-  mounted `/postprocess` cover every kind of step).
-  Design: the Claude project doc `claude/hopper/module-git.md`.
-- Next: hints for leftovers (design.md's open questions), and confirming on
-  the NAS that the UI's container reads the data folders as PUID.
-  (Synology ACLs), the Docker socket's group there, and that DSM's Docker
-  takes the web UI's `cap_drop`, `read_only` and `no-new-privileges`.
-- Next: hints for leftovers (design.md's open questions); building and
-  publishing both images from Gitea (the owner wants to pull them from its
-  registry: `REGISTRY`, `PULL_POLICY` in `.env` are ready for it).
+- 0.8.0 (branch `processors`): processors and postprocessors named by their
+  sources; `contract.py`, `setup.py`; `library/`; `examples/modules`,
+  `tools/module-repo` and the module stand-ins removed; the web UI's red
+  sleeve for a consuming processor. hopper-yard and hop move to the
+  contract in the same change (hopper is a submodule of hopper-yard).
+- Next: the database's redesign (the owner's, after this); hints for
+  leftovers (design.md's open questions); building and publishing both
+  images from Gitea (`REGISTRY`, `PULL_POLICY` in `.env` are ready for it).
+- To confirm on the NAS: the docker CLI against DSM's Docker (`hopper
+  check`), that `hopper run` as root can chown its data folder on DSM
+  (Synology ACLs), the Docker socket's group there, that DSM's Docker takes
+  the web UI's `cap_drop`, `read_only` and `no-new-privileges`, and that
+  the UI's container reads the data folders as PUID. The processors' own
+  open questions are in their repositories.
+- Earlier versions: `CHANGELOG.md`.

@@ -13,13 +13,14 @@ import shutil
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, List, Mapping, Optional
+from typing import Dict, List, Mapping, Optional, Set
 
-from . import docker, fsops, notify, repo, scripts
+from . import contract, docker, fsops, notify, repo, scripts
 from .config import Config
+from .contract import Command
+from .setup import clone_folder
 
 OK, WARN, ERROR = "ok", "warn", "error"
-MOVE = "move.py"          # the library's move (copy, rename): it can check its own rules
 
 
 @dataclass
@@ -42,7 +43,7 @@ def run(cfg: Config, use_docker: bool = True,
     else:
         out.append(Finding(OK, "user", f"running as {os.getuid()}:{os.getgid()}"))
     out += check_folders(cfg)
-    out += check_repo(cfg)
+    out += check_git(cfg)
     out += check_process(cfg)
     out += check_postprocess(cfg)
     if use_docker:
@@ -120,121 +121,112 @@ def check_folders(cfg: Config) -> List[Finding]:
     return out
 
 
-def check_repo(cfg: Config) -> List[Finding]:
-    """HOPPER_PROCESS_REPO: which copy of the repo will run. Nothing is fetched here: the
-    hopper compares it with the setting when it starts (``repo.sync``)."""
-    if not cfg.process_repo:
-        return []
-    out: List[Finding] = []
-    if shutil.which("git") is None:
-        out.append(Finding(ERROR, "repo", "HOPPER_PROCESS_REPO is set, but git isn't installed"))
-        return out
-    try:
-        env = repo.git_env(cfg)
-    except repo.RepoError as exc:
-        return [Finding(ERROR, "repo", str(exc))]
-    spec = cfg.process_repo
-    if repo.is_mounted(cfg.process_dir):
-        folder = cfg.process_dir
-        if not repo.is_repo(folder):
-            out.append(Finding(ERROR, "repo", f"{folder} is mounted but isn't a git repo: mount "
-                               f"a clone of {spec} there, or nothing"))
-        else:
-            out.append(Finding(OK, "repo", f"your clone at {folder}, at "
-                               f"{repo.describe(folder, env)}: compared with {spec} when the "
-                               "hopper starts (fast-forwarded if it's behind and clean)"))
-    else:
-        folder = repo.own_clone(cfg)
-        if repo.is_repo(folder):
-            out.append(Finding(OK, "repo", f"{spec}: hopper's clone in {folder}, at "
-                               f"{repo.describe(folder, env)}"))
-        else:
-            out.append(Finding(WARN, "repo", f"{spec}: not cloned yet; the hopper clones it "
-                               f"into {folder} when it starts"))
-    return out
-
+# -- the code: where the processor and steps come from, and whether they can run ---------------
+#
+# Nothing is fetched here: the hopper clones and fetches when it starts (``setup``), so a
+# repository not cloned yet is a warning, not an error.
 
 def check_process(cfg: Config) -> List[Finding]:
-    out: List[Finding] = []
-    try:
-        entry = scripts.find_process(cfg.process, repo.module_dir(cfg), cfg.library_dir)
-    except scripts.ScriptError as exc:
-        missing = str(exc).startswith("no process script")    # a module still to come
-        return [Finding(WARN if missing else ERROR, "process",
-                        f"{exc}. Until there is one, jobs wait" if missing else str(exc))]
-    if entry.is_none:
-        return [Finding(OK, "process", "none: nothing runs, and every file is kept raw in "
-                        f"{cfg.unprocessed_dir}")]
-    where = "hopper's library" if entry.from_library else str(entry.folder)
-    out.append(Finding(OK, "process", f"{entry.label} (in {where})"))
-    out += check_interpreter("process", entry.path)
-    if entry.from_library and entry.path.resolve().name == MOVE:
-        out += check_rules(entry)
-    if entry.from_library and scripts._matches(repo.module_dir(cfg), scripts.PROCESS):
-        out.append(Finding(WARN, "process", f"a module is in {repo.module_dir(cfg)}, but "
-                           f"HOPPER_PROCESS runs the library's {entry.name}, so the module isn't "
-                           "used: to run it, start HOPPER_PROCESS with ."))
-    return out
+    command = cfg.process
+    source = command.source
+    if source.kind == contract.HOPPER:
+        entry = scripts.move_folder(cfg.library_dir) / contract.ENTRY_POINT
+        return [Finding(OK, "process", f"{command.shown} (hopper's own)"),
+                *check_interpreter("process", entry), *check_rules(entry, command)]
+    folder = _code_folder(cfg, source)
+    if folder is None:
+        return [Finding(WARN, "process", f"{command.shown}: {source} isn't cloned yet; the "
+                        "hopper clones it when it starts")]
+    if not folder.is_dir():
+        return [Finding(ERROR, "process", f"{command.shown}: {folder} isn't a folder this "
+                        "hopper can see (is it mounted at the same path?)")]
+    entry = folder / contract.ENTRY_POINT
+    if not entry.is_file():
+        return [Finding(ERROR, "process", f"{command.shown}: {folder} has no "
+                        f"{contract.ENTRY_POINT} at its top (a processor's entry point)")]
+    return [Finding(OK, "process", f"{command.shown} from {_described(source, folder)}"),
+            *check_interpreter("process", entry)]
 
 
-def check_rules(entry: scripts.Script) -> List[Finding]:
-    """move (copy, rename) checks its own rules: hopper doesn't need to know them."""
+def check_rules(entry: Path, command: Command) -> List[Finding]:
+    """move checks its own rules: hopper doesn't need to know them."""
     try:
-        done = subprocess.run(scripts.argv(entry.path, ["--check", *entry.args]),
+        done = subprocess.run(scripts.argv(entry, ["--check", *command.arguments]),
                               capture_output=True, text=True, timeout=30)
     except (OSError, subprocess.TimeoutExpired) as exc:
-        return [Finding(WARN, "process", f"couldn't check {entry.name}'s rules: {exc}")]
+        return [Finding(WARN, "process", f"couldn't check {command.shown}'s rules: {exc}")]
     words = (done.stdout or done.stderr).strip()
     return [Finding(OK if done.returncode == 0 else ERROR, "process", words)]
 
 
 def check_postprocess(cfg: Config) -> List[Finding]:
+    if not cfg.postprocess:
+        return [Finding(OK, "postprocess", "none")]
     out: List[Finding] = []
-    for name in scripts.BUILTINS:
-        if scripts._matches(cfg.postprocess_dir, name):
-            out.append(Finding(ERROR, "postprocess", f"{cfg.postprocess_dir} has a script called "
-                               f"{name!r}, the name of a built-in step: rename it"))
-    module = repo.module_dir(cfg)
-    steps = scripts.postprocess_steps(cfg.postprocess, cfg.postprocess_dir, cfg.library_dir,
-                                      module)
-    if not steps:
-        out.append(Finding(OK, "postprocess", "none"))
-    if cfg.postprocess and any(c[0] == scripts.ALL_STEPS for c in cfg.postprocess) and \
-            not scripts.entries(cfg.postprocess_dir):
-        out.append(Finding(WARN, "postprocess", f"'*' runs every script in "
-                           f"{cfg.postprocess_dir}, and there are none"))
-    for step in steps:
-        if isinstance(step, scripts.Missing):
-            out.append(Finding(ERROR, "postprocess", step.message))
-        elif isinstance(step, scripts.Builtin):
-            out.append(Finding(OK, "postprocess", f"{step.label} (built in)"))
+    names = {step.name for step in cfg.postprocess}
+    for step in cfg.postprocess:
+        source = step.source
+        if source.kind == contract.HOPPER and step.name in contract.BUILT_IN_STEPS:
+            out.append(Finding(OK, "postprocess", f"{step.shown} (built in)"))
+            continue
+        if source.kind == contract.HOPPER:
+            path, where = cfg.library_dir / "postprocessors" / step.name, "hopper's own"
+        elif source.kind == contract.GIT:
+            folder = _code_folder(cfg, source)
+            if folder is None:
+                out.append(Finding(WARN, "postprocess", f"{step.shown}: {source} isn't cloned "
+                                   "yet; the hopper clones it when it starts"))
+                continue
+            path, where = folder / step.name, _described(source, folder)
         else:
-            whose = " (the module's)" if step.path.parent == module / scripts.POSTPROCESS else ""
-            out.append(Finding(OK, "postprocess", step.label + whose))
-            out += check_interpreter("postprocess", step.path)
-            out += check_arguments(cfg, step)
-            if not whose and not step.from_library and \
-                    scripts._matches(module / scripts.POSTPROCESS, step.name):
-                out.append(Finding(WARN, "postprocess", f"{step.name} in {cfg.postprocess_dir} "
-                                   "is used instead of the module's own step of that name"))
-    names = {step.name for step in steps if isinstance(step, scripts.Builtin)}
-    if {"delete", "cleanup"} <= names:
+            path, where = Path(source.where), str(source)
+        if not path.is_file():
+            out.append(Finding(ERROR, "postprocess", f"{step.shown}: {path} isn't there"))
+            continue
+        out.append(Finding(OK, "postprocess", f"{step.shown} ({where})"))
+        out += check_interpreter("postprocess", path)
+        out += check_arguments(step, names)
+    built_in = {step.name for step in cfg.postprocess if step.source.kind == contract.HOPPER}
+    if {"delete", "cleanup"} <= built_in:
         out.append(Finding(OK, "postprocess", "delete with cleanup: a leftover cleanup throws "
                            "away is removed for good (its original goes too)"))
     return out
+
+
+def check_arguments(step: Command, names: Set[str]) -> List[Finding]:
+    """An argument that's itself a step's name is probably a missing `;`:
+    `notify jellyfin` runs notify with the argument "jellyfin"."""
+    known = names | set(contract.BUILT_IN_STEPS) | set(contract.LIBRARY_STEPS)
+    return [Finding(WARN, "postprocess", f"{step.name} is given the argument {arg!r}, which is "
+                    f"also a postprocess step: to run both, separate them with ; "
+                    f"({step.name}; {arg})") for arg in step.arguments if arg in known]
+
+
+def check_git(cfg: Config) -> List[Finding]:
+    if cfg.git_sources() and shutil.which("git") is None:
+        return [Finding(ERROR, "git", "code comes from a repository, but git isn't installed")]
+    return []
+
+
+def _code_folder(cfg: Config, source: contract.Source) -> Optional[Path]:
+    """Where a source's code is: hopper's clone (None until it's made), or the folder."""
+    if source.kind == contract.GIT:
+        folder = clone_folder(cfg, source)
+        return folder if repo.is_repo(folder) else None
+    return Path(source.where)
+
+
+def _described(source: contract.Source, folder: Path) -> str:
+    commit = repo.describe(folder)
+    return f"{source}, at {commit}" if commit else str(source)
 
 
 def check_notify(cfg: Config, env: Mapping[str, str]) -> List[Finding]:
     """Where messages go: APPRISE_URLS, read by Apprise itself (a dry run), shown by
     scheme only, since the URLs hold tokens."""
     out: List[Finding] = []
-    old = [name for name in ("GOTIFY_URL", "GOTIFY_TOKEN", "GOTIFY_PRIORITY") if env.get(name)]
-    if old:
-        names = " and ".join([", ".join(old[:-1]), old[-1]] if len(old) > 1 else old)
-        out.append(Finding(WARN, "notify", f"{names} {'is' if len(old) == 1 else 'are'} "
-                           "no longer read: messages go where APPRISE_URLS says, "
-                           "gotify://HOST/TOKEN for Gotify (docs/notifications.md)"))
-    named = any(entry[0] == "notify" for entry in cfg.postprocess or ())
+    named = any(step.source == contract.Source(contract.HOPPER, "notify")
+                for step in cfg.postprocess)
     value = notify.urls(env)
     if not value:
         what = "hopper's alerts and the notify step are" if named else "hopper's alerts are"
@@ -264,26 +256,6 @@ def check_notify(cfg: Config, env: Mapping[str, str]) -> List[Finding]:
         out.append(Finding(ERROR, "notify", f"{notify.APPRISE} understands {understood} of the "
                            f"{len(places)} URLs in {notify.URLS} ({', '.join(places) or 'none'})"
                            + (f": {'; '.join(said[-3:])}" if said else "")))
-    return out
-
-
-def check_arguments(cfg: Config, step: scripts.Script) -> List[Finding]:
-    """An argument that's itself a step's name is probably a missing `;`:
-    `notify jellyfin` runs notify with the argument "jellyfin"."""
-    out = []
-    for arg in step.args:
-        known = arg in scripts.BUILTINS
-        if not known:
-            try:
-                scripts.find_postprocess(arg, cfg.postprocess_dir, cfg.library_dir,
-                                         module_dir=repo.module_dir(cfg))
-                known = True
-            except scripts.ScriptError:
-                pass
-        if known:
-            out.append(Finding(WARN, "postprocess", f"{step.name} is given the argument {arg!r}, "
-                               "which is also a postprocess step: to run both, separate them "
-                               f"with ; ({step.name.split('.')[0]}; {arg})"))
     return out
 
 

@@ -1,4 +1,4 @@
-"""Notifications: notify.send, the hopper notify command, alerts and a module's notify.
+"""Notifications: notify.send, the hopper notify command, alerts and a processor's notify.
 
 Against the stand-in apprise in tests/bin, which logs each call to APPRISE_LOG
 and behaves as APPRISE_FAKE says; and, when Apprise is installed on this
@@ -233,17 +233,17 @@ class JobNotifyTests(unittest.TestCase):
                       .get(f"{job.name}.log", ""))
 
 
-class ModuleNotifyTests(unittest.TestCase):
+class ProcessorNotifyTests(unittest.TestCase):
     """notify in _hopper.sh: under hopper it's hopper notify, by hand it's printed, and a
     message that can't be sent never stops the script."""
 
     def setUp(self):
         self.fake = Fake(self)
-        self.module = self.fake.root / "module"
-        self.module.mkdir()
+        self.processor = self.fake.root / "processor"
+        self.processor.mkdir()
         for name in ("_hopper.sh", "test.sh"):
-            shutil.copy(TEMPLATE / name, self.module / name)
-        script = self.module / "process.sh"
+            shutil.copy(TEMPLATE / name, self.processor / name)
+        script = self.processor / "process"
         script.write_text('#!/bin/bash\nset -euo pipefail\nhere=$(dirname "$0")\n'
                           'source "$here/_hopper.sh" "$1" "$2"\n'
                           'notify --type warning "two candidates" "for The Thing"\n'
@@ -258,19 +258,19 @@ class ModuleNotifyTests(unittest.TestCase):
                              "HOPPER_CONTAINER": "hopper-movies-0001",
                              "HOPPER_WORKSPACE": str(self.fake.root)}
 
-    def run_module(self, **env):
+    def run_processor(self, **env):
         return subprocess.run(self.args, env=self.fake.env(**env), capture_output=True,
                               text=True, timeout=30)
 
     def test_by_hand_it_s_printed(self):
-        done = self.run_module()
+        done = self.run_processor()
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertIn("notify (warning): two candidates for The Thing", done.stderr)
         self.assertIn("notify (info): a line", done.stderr)
         self.assertEqual(self.fake.calls(), [])
 
     def test_under_hopper_it_s_sent(self):
-        done = self.run_module(**self.under_hopper)
+        done = self.run_processor(**self.under_hopper)
         self.assertEqual(done.returncode, 0, done.stderr)
         first, second = self.fake.calls()
         self.assertEqual(self.fake.option(first, "--title"), "hopper movies: two candidates")
@@ -279,8 +279,8 @@ class ModuleNotifyTests(unittest.TestCase):
         self.assertEqual(self.fake.option(second, "--title"), "hopper movies")
         self.assertEqual(self.fake.option(second, "--body"), "a line")
 
-    def test_one_that_can_t_be_sent_doesn_t_stop_the_module(self):
-        done = self.run_module(APPRISE_FAKE="refused", **self.under_hopper)
+    def test_one_that_can_t_be_sent_doesn_t_stop_the_processor(self):
+        done = self.run_processor(APPRISE_FAKE="refused", **self.under_hopper)
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertIn("finished", done.stdout)
         self.assertIn("that message wasn't sent", done.stderr)

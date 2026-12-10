@@ -17,7 +17,7 @@ still the file the job took (inode, size and modification time), so a new
 download that has since taken its name stays: it hasn't been processed.
 Every original then still has its counterpart: placed in the output folder,
 a duplicate of something there, left raw in the unprocessed folder, or
-consumed by the module on purpose.
+consumed by the processor on purpose.
 
 ``cleanup [glob ...]`` deletes this job's **leftovers** in the unprocessed
 folder that match, and nothing else: never a placed file, never an original.

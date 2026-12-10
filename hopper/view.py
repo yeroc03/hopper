@@ -26,7 +26,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from .config import ConfigError, split_repo
+from . import contract
 from .db import Database
 from .jobs import unescape
 from .model import KIND_DRY, Event, FileState, Job, JobState, Outcome, job_ref
@@ -49,6 +49,8 @@ class Hopper:
             raise
         self.config: Data = snapshot.get("config") or {}
         self.id: Optional[str] = snapshot.get("id")
+        about = self.db.kv.get("processor")
+        self.processor: Data = json.loads(about) if about else {}
 
     def close(self) -> None:
         self.db.close()
@@ -100,8 +102,7 @@ def heartbeat(h: Hopper, now: Optional[float] = None) -> Data:
 # -- status -------------------------------------------------------------------------------------
 
 FOLDERS = {"input": "input_dir", "output": "output_dir", "unprocessed": "unprocessed_dir",
-           "workspace": "workspace_dir", "process": "process_dir",
-           "postprocess": "postprocess_dir", "data": "data_dir"}
+           "workspace": "workspace_dir", "data": "data_dir"}
 
 
 def status(h: Hopper, now: Optional[float] = None) -> Data:
@@ -122,9 +123,8 @@ def status(h: Hopper, now: Optional[float] = None) -> Data:
         "waiting": h.db.files.count(FileState.WAITING),
         "reset": {"at": row.reset_at, "mode": row.reset_mode} if row.reset_at else None,
         "folders": {name: cfg.get(key) for name, key in FOLDERS.items()},
-        "process": _as_written(cfg.get("process")),
-        "postprocess": _as_written(cfg.get("postprocess")),
-        "module": repo_name(cfg.get("process_repo")),
+        "process": process(h),
+        "postprocess": postprocess(h),
         "active_job": job_summary(active) if active else None,
         "last_job": job_summary(last) if last else None,
         "leftovers": leftovers(h),
@@ -132,29 +132,43 @@ def status(h: Hopper, now: Optional[float] = None) -> Data:
     }
 
 
-def repo_name(url: Optional[str]) -> Optional[str]:
-    """The name a module from git goes by on the board: its repository's name, without
-    the host, any user or token in the address, the version (as split_repo reads it),
-    ".git" or "hopper-" (http://user:t0k3n@gitea.lan/hopper/hopper-filebot.git@v1.4.0
-    is "filebot")."""
-    if not url:
+def process(h: Hopper) -> Optional[Data]:
+    """The hopper's processor: what it's called, where it's from, and what its
+    hopper.toml says (consumes: its inputs become something new, so the board paints
+    its sleeve red)."""
+    written = h.config.get("process")
+    if not isinstance(written, str):
         return None
     try:
-        address, _ref = split_repo(url.strip())
-    except ConfigError:
-        return None
-    name = address.rstrip("/").rsplit("/", 1)[-1].rsplit(":", 1)[-1]
-    return name.removesuffix(".git").removeprefix("hopper-") or None
+        command = contract.read_process(written)
+    except contract.ContractError:
+        return {"label": written, "written": written, "name": None, "kind": None,
+                "source": None, "consumes": None}
+    return {**_command(command), "consumes": h.processor.get("consumes"),
+            "commit": h.processor.get("commits", {}).get(str(command.source))}
+
+
+def postprocess(h: Hopper) -> List[Data]:
+    """The steps, in order, each as process() describes a processor."""
+    written = h.config.get("postprocess")
+    if not isinstance(written, list):
+        return []
+    try:
+        steps = contract.read_postprocess("\n".join(written))
+    except contract.ContractError:
+        return [{"label": w, "written": w, "name": None, "kind": None, "source": None}
+                for w in written]
+    return [_command(step) for step in steps]
+
+
+def _command(command: contract.Command) -> Data:
+    return {"label": command.shown, "written": command.label, "name": command.name,
+            "kind": command.source.kind, "source": str(command.source)}
 
 
 def leftovers(h: Hopper) -> Data:
     """How many files wait in the unprocessed folder for you, and from how many jobs."""
     return dict(zip(("files", "jobs"), h.db.job_files.leftovers()))
-
-
-def _as_written(setting):
-    """A process or postprocess setting as it's written: none is ["none"], not []."""
-    return ["none"] if setting == [] else setting
 
 
 # -- jobs ---------------------------------------------------------------------------------------
@@ -222,7 +236,7 @@ def job(h: Hopper, name: str) -> Optional[Data]:
 
 def unprocessed(h: Hopper, limit: int = 50) -> Data:
     """Jobs with files waiting in the unprocessed folder, newest first, with those files:
-    the inputs it left, and the files its module made that it couldn't place (extras,
+    the inputs it left, and the files its processor made that it couldn't place (extras,
     kept under _extras/). Each file's location is its full path there."""
     result = []
     for j in h.db.jobs.with_leftovers(limit=limit):

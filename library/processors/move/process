@@ -2,11 +2,12 @@
 # /// script
 # requires-python = ">=3.13"
 # ///
-"""move (also copy and rename, links to it): put each file where a template says,
-choosing files with globs. Runs on any two folders: move.py INPUT OUTPUT [GLOB...] [TEMPLATE]...
+"""move: hopper's own processor. Puts each file where a template says, choosing files
+with globs. Runs on any two folders: process INPUT OUTPUT [GLOB...] [TEMPLATE]...
 
-A module works on the job's own copies, so the three names do the same thing:
-your originals are only ever changed by the delete step.
+HOPPER_PROCESS can call it move, copy, cp, mv or rename: a processor works on the job's
+own copies, so they all do the same thing, and your originals are only ever changed by
+the delete step. none is move "": nothing placed, every file set aside.
 
 Rules read like cp and mv: the files, then where they go.
 
@@ -106,7 +107,7 @@ def parse(tokens):
             rules.append((token, filter_pattern))
             filter_pattern = []
         else:
-            if token == "":
+            if token == "" and tokens != [""]:               # alone, it's none
                 print(f"{ME}: warning: an empty glob names no file", file=sys.stderr)
             filter_pattern.append(token)
     if filter_pattern or not rules:

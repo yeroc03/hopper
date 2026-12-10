@@ -1,27 +1,31 @@
-# A hopper module
+# A hopper processor
 
-Copy this folder to start a module. A module is a folder mounted at
-`/process` in a hopper; hopper runs one file in it, `process.sh`:
+Copy this folder to start a processor, and make it a repository of its own
+(in the `hopper-processor` organization, one word: `filebot`, `beets`). A
+hopper names it by its source as the first word of `HOPPER_PROCESS`, and
+runs the executable `process` at its top:
 
 ```
-process.sh INPUT OUTPUT [arguments]
+process INPUT OUTPUT [arguments]
 ```
 
-with the arguments from `HOPPER_PROCESS`, after its first word, `.`:
+with the arguments that follow the source:
 
 ```yaml
-HOPPER_PROCESS: . TheMovieDB "{ny} {vf}"      # process.sh gets TheMovieDB and {ny} {vf}
+HOPPER_PROCESS: ${REPO}/hopper-processor/filebot.git@v1.0 TheMovieDB "{ny} {vf}"
+#                                                         process gets TheMovieDB and {ny} {vf}
 ```
+
+A folder works as a source too (`/volume1/docker/hopper/dev/filebot`, mounted
+at the same path): hopper runs it as it is, which is how you work on one.
 
 | File | |
 |---|---|
-| `process.sh` | the script hopper runs: yours to change. As it comes, it places every file as it arrived. |
-| `test.sh` | stand-ins for hopper's variables, for running by hand; add your module's own settings to it |
-| `_hopper.sh` | the adapter: hopper's variables (or `test.sh`'s), the job folder, `in_job` for tool containers, `each_file`, `notify` (a message where the hopper sends its own; printed by hand). Never edit it |
+| `process` | the executable hopper runs: yours to change. As it comes, it places every file as it arrived. Any language, with a `#!` line |
+| `test.sh` | stand-ins for hopper's variables, for running by hand; add your processor's own settings to it |
+| `_hopper.sh` | the adapter: hopper's variables (or `test.sh`'s), the job folder, `in_job` for tool containers, `each_file`, `notify` (a message where the hopper sends its own; printed by hand). Never edit it: `tools/adapter` copies it in |
 | `_each.py` | runs a script once per file, for `each_file`. Never edit it |
-
-The script can be in any language (`process.py` with a `#!` line works too);
-there must be exactly one file called `process` at the module's top.
+| `hopper.toml` | optional: what the processor says about itself (below) |
 
 ## The rule
 
@@ -35,10 +39,10 @@ consumed.
 
 ## Three ways to do the work
 
-**Right in `process.sh`**, as the template does.
+**Right in `process`**, as the template does.
 
 **One file at a time**: a script (any language) that takes `FILE OUTDIR
-[arguments]` and leaves what it made in `OUTDIR`. `process.sh` ends with
+[arguments]` and leaves what it made in `OUTDIR`. `process` ends with
 
 ```bash
 each_file "$here/one-file.sh" "$@"
@@ -59,12 +63,33 @@ docker run --rm --label "$label" --name "$container-tool" --user "$user" \
 
 The hopper needs Docker's socket mounted for this.
 
+## hopper.toml
+
+Every part optional; what it doesn't say, nobody assumes:
+
+```toml
+consumes = true        # its inputs become something new (an mkv in, an mp4 out): they're
+                       # neither placed nor set aside. The board paints its sleeve red.
+
+[needs]
+docker = true          # it runs tool containers: the hopper needs Docker's socket
+```
+
+hopper-yard's form reads the rest of it (the arguments and options a hopper
+can give, its steps): see hopper-yard's documentation.
+
+## Postprocessors are separate
+
+A step in `HOPPER_POSTPROCESS` is a postprocessor, a repository of its own in
+the `hopper-postprocessor` organization, with one executable named like the
+repository at its top (`print/print`). A processor carries none.
+
 ## Testing by hand
 
 ```bash
 mkdir -p /volume1/tmp/t/input /volume1/tmp/t/output
 cp ~/samples/* /volume1/tmp/t/input/
-sudo ./process.sh /volume1/tmp/t/input /volume1/tmp/t/output [arguments]
+sudo ./process /volume1/tmp/t/input /volume1/tmp/t/output [arguments]
 ```
 
 `output/` holds what hopper would place; what's left in `input/`, what it

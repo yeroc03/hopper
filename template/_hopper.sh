@@ -1,9 +1,9 @@
 # shellcheck shell=bash disable=SC2034  # these are for the script that sources this
-# _hopper.sh: what a module's scripts need from hopper, so they run the same
-# under hopper and by hand. The same file in every module: copy it from
-# hopper's template/ and never edit it (a test in hopper's repository checks).
+# _hopper.sh: what a processor's scripts need from hopper, so they run the same
+# under hopper and by hand. The same file in every processor: copy it from
+# hopper's template/ (tools/adapter) and never edit it.
 #
-# process.sh sources it with its first two arguments, INPUT and OUTPUT (a
+# process sources it with its first two arguments, INPUT and OUTPUT (a
 # script run once per file sources it with FILE and OUTDIR):
 #
 #   here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -19,7 +19,7 @@
 #   user           HOPPER_USER, for docker run --user: what a tool makes is that user's
 #   label          HOPPER_LABEL, for docker run --label: hopper removes what it labels
 #   container      HOPPER_CONTAINER, for docker run --name
-#   workspace      HOPPER_WORKSPACE: what the module keeps between jobs (a cache)
+#   workspace      HOPPER_WORKSPACE: what the processor keeps between jobs (a cache)
 #
 # and three functions:
 #

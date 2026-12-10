@@ -1,5 +1,5 @@
-"""hopper: watches a folder, runs each new batch of files through a script,
+"""hopper: watches a folder, runs each new batch of files through a processor,
 and sends every file to one of two exits: processed (the library) or
 unprocessed (the job's leftovers, raw). See docs/design.md."""
 
-__version__ = "0.7.0"
+__version__ = "0.8.0"

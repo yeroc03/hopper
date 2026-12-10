@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""_each.py: run a script once per file, so a module's work only has to handle one file.
+"""_each.py: run a script once per file, so a processor's work only has to handle one file.
 
-A module's process.sh calls it through _hopper.sh's each_file:
+A processor's process calls it through _hopper.sh's each_file:
 
     each_file SCRIPT [arguments]       runs   _each.py INPUT OUTPUT SCRIPT [arguments]
 
@@ -28,7 +28,7 @@ EACH_STARTED (when the run began, in seconds since the epoch) to every run,
 so scripts that stamp a time give every file of a job the same one. It
 exits 0 unless something went wrong beyond a single file.
 
-The same file in every module that uses it: copy it from hopper's template/,
+The same file in every processor that uses it: copy it from hopper's template/,
 never edit it (a test in hopper's repository checks).
 """
 import os

@@ -21,7 +21,7 @@ can do, the other can.
 data/
   hopper.db                    SQLite, rollback journal (no WAL), so it opens read-only
   heartbeat                    {"at": 1795429563.0, "pid": 7, "version": "0.5.0", "name": "movies", "id": "3f9c0a1e"}
-  logs/movies-0017.log         everything the job's module and steps printed
+  logs/movies-0017.log         everything the job's processor and steps printed
   changes/movies-0017.tsv      the job's CHANGES file
   dry-runs/movies-dry-0003.tsv a dry run's report
   requests/                    requests waiting; requests/answers/<id>.json answers (kept a day)
@@ -89,7 +89,7 @@ Open with `view.Hopper(data_dir)` (a context manager). Then:
 
 | Function | Returns |
 |---|---|
-| `status(h)` | `{name, id, version, started_at, heartbeat: {up, at, age_seconds, pid, version}, status, detail, paused, waiting, reset, folders: {input, output, unprocessed, workspace, process, postprocess, data}, process, postprocess, active_job, last_job, leftovers: {files, jobs}, schema}`. `leftovers` counts what real jobs left in the unprocessed folder and is still there: inputs and files the module made |
+| `status(h)` | `{name, id, version, started_at, heartbeat: {up, at, age_seconds, pid, version}, status, detail, paused, waiting, reset, folders: {input, output, unprocessed, workspace, data}, process: {label, written, name, kind, source, consumes, commit}, postprocess: [{label, written, name, kind, source}], active_job, last_job, leftovers: {files, jobs}, schema}`. `process` is the processor: `label` as a person reads it (`filebot TheMovieDB`), `written` as the setting has it, `kind` its source's (`hopper`, `git`, `folder`), `consumes` what its `hopper.toml` says, `commit` what setup checked out. `leftovers` counts what real jobs left in the unprocessed folder and is still there: inputs and files the processor made |
 | `jobs(h, kind="job"\|"dry"\|None, limit=20, before=None)` | `{jobs: [summary...], next}`; newest first, pass `next` as `before` for the next page |
 | `job(h, "movies-0017")` | the summary plus `files: [{path, size, outcome, final_path, location, reason, removed, reverted, reverted_from, inode, staged_inode}]`, `extras: [{path, outcome, final_path, reason, location, reverted, reverted_from, inode}]`, `post_runs: [{script, position, started_at, finished_at, exit_code, reason}]`, `log`; None if there's no such job |
 | `unprocessed(h, limit=50)` | `{jobs: [summary + {folder, files: [{path, reason, final_path, location, reverted, reverted_from}], extras: [the same]}]}`: what's waiting for you in the unprocessed folder (the web UI's Unprocessed tab), newest job first; `location` is each file's absolute path |
@@ -109,7 +109,7 @@ A job summary: `{name, id, kind, number, state, finished, ok, attempt,
 created_at, started_at, finished_at, exit_code, reason, progress,
 process_script, process_args, counts, source, limit, report}`. `counts` is
 like `{"processed": 3, "unprocessed": 1, "extra processed": 1}`. `ok` is
-None until the job finishes. `progress` is the last line the module (or
+None until the job finishes. `progress` is the last line the processor (or
 its `each_file`) wrote to `.progress`.
 
 `status` gives `process` and `postprocess` as set (`[".",
@@ -156,7 +156,7 @@ answer = inbox.wait(Path("/hoppers/movies/data/requests"), rid, seconds=10)
 | `post` | `job` | run the job's postprocess steps again |
 | `dry_run` | `source`?, `process`?, `limit`? | queue a dry run; `process` is what runs and its arguments, as in `HOPPER_PROCESS` (`". TheTVDB {n}"`, `"rename {parent}/{date} {name}"`); the answer's `job` is its name (`movies-dry-0003`) |
 | `start` | | start the next job now with what's waiting, without waiting for a quiet folder, even when paused (it stays paused); the answer's `job` is its name |
-| `revert` | `job`, `files`?, `extras`?, `check`? | take what the job placed back out of the output folder, raw, into its unprocessed folder ([design](design.md#revert)): everything, or the inputs named in `files` (paths where they arrived) and the files the module made named in `extras` (paths in `output/`). `check`: only say what would happen. The answer's `plan` has one `{kind, path, action, library, to, how, why}` per file: `action` is `revert`, `stuck` (can't be: `why`) or `skip` (nothing placed); `how` is `moved`, `fresh` (a fresh copy of the original) or `changed` (the module's changed copy) |
+| `revert` | `job`, `files`?, `extras`?, `check`? | take what the job placed back out of the output folder, raw, into its unprocessed folder ([design](design.md#revert)): everything, or the inputs named in `files` (paths where they arrived) and the files the processor made named in `extras` (paths in `output/`). `check`: only say what would happen. The answer's `plan` has one `{kind, path, action, library, to, how, why}` per file: `action` is `revert`, `stuck` (can't be: `why`) or `skip` (nothing placed); `how` is `moved`, `fresh` (a fresh copy of the original) or `changed` (the module's changed copy) |
 
 `by` is a free word saying who asked (`cli`, `web`); it lands in the
 history. `submit` also writes `v`, the request format (`inbox.VERSION`): a

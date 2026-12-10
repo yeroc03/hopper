@@ -17,23 +17,23 @@
 # Every setting is in docs/parameters.md; docs/examples.md has more hoppers
 # to copy (a date-stamping inbox, an encode chain, a splitter ...).
 #
-# Each hopper's process module is mounted at /process. These four come from
-# this repo's examples/modules; a module can as well be a clone of a repo
-# of its own, or be cloned by hopper itself, with no /process mount:
-#   HOPPER_PROCESS_REPO: https://gitea.home.lan/doug/hopper-filebot.git@v1.3
-# (docs/scripts.md, "A module from git"). The tools they run (FileBot,
-# beets, ebook-tools) are other projects' images, pulled the first time a
-# job needs them.
+# Each hopper names its processor and its steps by their sources, as the
+# first word of HOPPER_PROCESS and of each step in HOPPER_POSTPROCESS:
+# hopper's own (move, copy, none; delete, cleanup, notify ...), a repository,
+# which hopper clones into its data folder, or a folder you mount at its own
+# path (docs/scripts.md). Pin a repository to a tag you've tried with @TAG.
+# The tools the processors run (FileBot, beets, ebook-tools) are other
+# projects' images, pulled the first time a job needs them.
 #
 # Two rules for every share (docs/parameters.md, "Mounts"):
 #  - mount it once, whole: the input, output, unprocessed and workspace
 #    folders inside one mount, because files move by rename and Linux
 #    refuses renames between mounts, even two mounts of the same disk;
-#  - mount it at the path it has on the NAS: modules hand the job folder's
+#  - mount it at the path it has on the NAS: processors hand the job folder's
 #    path to the tool containers they start, and Docker reads that path on
 #    the NAS, so it has to be the real one.
 #
-# Every message a hopper sends (its own alerts, the notify step, a module's)
+# Every message a hopper sends (its own alerts, the notify step, a processor's)
 # goes to the places in APPRISE_URLS: one or more Apprise URLs, written as
 # Apprise documents each service (https://appriseit.com/services/), the token
 # from .env (docs/notifications.md).
@@ -57,6 +57,7 @@ x-env: &env                       # every hopper in the group
   APPRISE_URLS: gotify://gotify.home.lan/${GOTIFY_TOKEN:?set GOTIFY_TOKEN}   # where messages go
   JELLYFIN_URL: ${JELLYFIN_URL:-}
   JELLYFIN_TOKEN: ${JELLYFIN_TOKEN:-}
+  HOPPER_GIT_TOKEN: ${GIT_TOKEN:-}  # for repositories behind a login; hopper sends it to git only
 
 x-filebot: &filebot               # what the FileBot hoppers share
   FILEBOT_LICENSE: ${FILEBOT_LICENSE:?set FILEBOT_LICENSE}   # base64 -w0 your .psm
@@ -72,12 +73,11 @@ services:
       HOPPER_INPUT: /volume2/movies/_download     # Syncthing's
       HOPPER_OUTPUT: sorted                       # beside it: /volume2/movies/sorted
       HOPPER_UNPROCESSED: _unsorted
-      HOPPER_PROCESS: '. TheMovieDB "{ny} {vf}"'     # . is the module at /process
+      HOPPER_PROCESS: ${REPO:?set REPO}/hopper-processor/filebot.git TheMovieDB "{ny} {vf}"
       HOPPER_POSTPROCESS: cleanup; notify; jellyfin   # no delete: _download is Syncthing's
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - /volume2/movies:/volume2/movies           # the share, once, at its own path
-      - ./examples/modules/hopper-filebot:/process:ro
       - ${HOPPERS:?set HOPPERS}/media/movies/data:/data
 
   tv:
@@ -89,12 +89,11 @@ services:
       HOPPER_INPUT: /volume2/tv/_download
       HOPPER_OUTPUT: sorted
       HOPPER_UNPROCESSED: _unsorted
-      HOPPER_PROCESS: '. TheTVDB "{ny}/{n} - {s00e00} - {t}"'   # same module, other arguments
-      HOPPER_POSTPROCESS: cleanup; notify; jellyfin
+      HOPPER_PROCESS: ${REPO}/hopper-processor/filebot.git TheTVDB "{ny}/{n} - {s00e00} - {t}"
+      HOPPER_POSTPROCESS: cleanup; notify; jellyfin   # the same processor, other arguments
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - /volume2/tv:/volume2/tv
-      - ./examples/modules/hopper-filebot:/process:ro
       - ${HOPPERS}/media/tv/data:/data
 
   music:
@@ -106,12 +105,12 @@ services:
       HOPPER_INPUT: /volume2/music/_download
       HOPPER_OUTPUT: sorted
       HOPPER_UNPROCESSED: _unsorted
+      HOPPER_PROCESS: ${REPO}/hopper-processor/beets.git   # no arguments
       HOPPER_POSTPROCESS: cleanup; notify; jellyfin
-      BEETS_IMAGE: lscr.io/linuxserver/beets:latest   # beets' settings: the module's _beets.yaml
-    volumes:                                      # no arguments: HOPPER_PROCESS unset is .
+      BEETS_IMAGE: lscr.io/linuxserver/beets:latest   # beets' settings: the processor's _beets.yaml
+    volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - /volume2/music:/volume2/music
-      - ./examples/modules/hopper-beets:/process:ro
       - ${HOPPERS}/media/music/data:/data
 
   books:
@@ -123,15 +122,15 @@ services:
       HOPPER_INPUT: /volume2/books/_download
       HOPPER_OUTPUT: sorted
       HOPPER_UNPROCESSED: _unsorted
+      HOPPER_PROCESS: ${REPO}/hopper-processor/ebooks.git
       HOPPER_POSTPROCESS: |                       # one step per line works too
         cleanup "*.nfo" "*.url" "*.sfv"
-        calibre-add
+        ${REPO}/hopper-postprocessor/calibre-add.git
         notify
       HOPPER_MAX_FILES: "25"                      # ebook-tools is slow
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - /volume2/books:/volume2/books
-      - ./examples/modules/hopper-ebooks:/process:ro   # calibre-add: the module's own step
       - ${HOPPERS}/media/books/data:/data
 
   # -- the group's web UI ------------------------------------------------------------------

@@ -11,7 +11,7 @@ Every alert goes to the log and the history first, so nothing depends on a
 message getting through.
 
 They're sent with ``notify.send``, to the places in APPRISE_URLS, the same as
-the notify step and a module's messages, titled "hopper NAME: what happened".
+the notify step and a processor's messages, titled "hopper NAME: what happened".
 Without APPRISE_URLS, alerts are only logged.
 """
 from __future__ import annotations

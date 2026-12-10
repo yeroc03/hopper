@@ -51,14 +51,14 @@ CREATE TABLE jobs (
     state          TEXT NOT NULL,                -- queued | staging | running | publishing | reporting | post | done | failed
     attempt        INTEGER NOT NULL DEFAULT 1,
     created_at     TEXT NOT NULL,
-    process_script TEXT,                         -- what ran: process.sh (the module's), move.py, none
+    process_script TEXT,                         -- what ran, by name: filebot, move, copy, none
     process_args   TEXT,                         -- JSON: its own arguments, ["TheMovieDB", "{ny}"]
-    script_sha256  TEXT,                         -- the checksum of the module (folder) that ran
+    script_sha256  TEXT,                         -- the checksum of the processor (its folder) that ran
     started_at     TEXT,
     finished_at    TEXT,
     exit_code      INTEGER,
     reason         TEXT,
-    progress       TEXT,                         -- the last line the module wrote to .progress
+    progress       TEXT,                         -- the last line the processor wrote to .progress
     folder         TEXT,                         -- the job folder, while it exists
     post_index     INTEGER NOT NULL DEFAULT 0,   -- postprocess steps finished so far
     counts         TEXT,                         -- JSON: {"processed": 3, ...}
@@ -91,7 +91,7 @@ CREATE TABLE job_files (
 CREATE INDEX job_files_path ON job_files (path);
 CREATE INDEX job_files_final ON job_files (final_path);
 
--- Files a module made that didn't come from input/ (artwork, an encode): extras.
+-- Files a processor made that didn't come from input/ (artwork, an encode): extras.
 CREATE TABLE job_extras (
     job_id     INTEGER NOT NULL,
     path       TEXT NOT NULL,                    -- relative to output/

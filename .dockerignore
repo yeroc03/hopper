@@ -1,4 +1,4 @@
-# Only pyproject.toml, README.md, LICENSE, hopper/ and scripts/ go into the images.
+# Only pyproject.toml, README.md, LICENSE, hopper/ and library/ go into the images.
 .git
 .github
 .env
@@ -7,7 +7,6 @@
 build
 dist
 docs
-examples
 template
 tests
 tools

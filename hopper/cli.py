@@ -13,7 +13,7 @@ Inside a hopper container (``docker exec hopper-movies hopper status``):
     hopper waiting                     files waiting for the next job
     hopper unprocessed                 jobs that left files in the unprocessed folder
     hopper history                     the timeline
-    hopper scripts                     what runs, and what ships with hopper
+    hopper scripts                     the processor and steps: where from, what runs
     hopper pause|resume                stop starting jobs, or start again
     hopper stop [JOB]                  stop the running job
     hopper retry JOB                   queue a job's leftovers again
@@ -22,7 +22,7 @@ Inside a hopper container (``docker exec hopper-movies hopper status``):
     hopper start                       start the next job now (don't wait for a quiet folder)
     hopper reset now|all               now: what's there counts as seen; all: it's all new
     hopper post JOB                    run a job's postprocess steps again
-    hopper dry-run [--source DIR] [--process ENTRY] [--limit N]
+    hopper dry-run [--source DIR] [--process COMMAND] [--limit N]
     hopper report DRY                  a dry run's report
     hopper notify [--type TYPE] TITLE [BODY]
                                        a message to wherever the hopper sends its own
@@ -47,7 +47,7 @@ import time
 from pathlib import Path
 from typing import Dict, List, Optional
 
-from . import __version__, checks, config, fsops, inbox, notify, repo, scripts, user, view
+from . import __version__, checks, config, contract, fsops, inbox, notify, scripts, user, view
 from .model import KIND_DRY
 
 
@@ -128,7 +128,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("paths", nargs="*", metavar="PATH",
                    help="only these inputs (their paths where they arrived; default: everything)")
     p.add_argument("--extra", action="append", metavar="PATH", default=None,
-                   help="only this file the module made (its path in output/); repeatable")
+                   help="only this file the processor made (its path in output/); repeatable")
     p.add_argument("--check", action="store_true", help="say what would happen, change nothing")
     p.add_argument("--json", action="store_true", help="print the answer as JSON")
     cmd("start", cmd_request("start"), "start the next job now, without waiting for quiet")
@@ -138,8 +138,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("job")
     p = cmd("dry-run", cmd_dry_run, "run the process over a folder, placing nothing")
     p.add_argument("--source", help="the folder to read (default: the input folder)")
-    p.add_argument("--process", help='what to run instead, as in HOPPER_PROCESS: '
-                   '". TheTVDB {n}", "rename {parent}/{date} {name}"')
+    p.add_argument("--process", help='what to run instead: hopper\'s move ("copy *.mkv '
+                   '{parent}/{name}") or this hopper\'s processor by its name with other '
+                   'arguments ("filebot TheTVDB {n}")')
     p.add_argument("--limit", type=int, help="at most this many files (whole releases)")
     p.add_argument("--wait", action="store_true", help="wait for it to finish and show the report")
     for p in sub.choices.values():
@@ -367,7 +368,7 @@ def cmd_unprocessed(args) -> int:
             for f in j["files"]:
                 yield f"  {f['path']}: {f['reason']}"
             for x in j.get("extras", []):
-                yield f"  _extras/{x['path']}: made by the module, not placed: {x['reason']}"
+                yield f"  _extras/{x['path']}: made by the processor, not placed: {x['reason']}"
     return emit(args, data, text)
 
 
@@ -386,48 +387,40 @@ def cmd_history(args) -> int:
 
 def cmd_scripts(args) -> int:
     cfg = config.load()
-    data = {"process_dir": str(cfg.process_dir), "postprocess_dir": str(cfg.postprocess_dir),
-            "library_dir": str(cfg.library_dir), "library": scripts.library(cfg.library_dir)}
+    data: Dict = {"process": {"label": cfg.process.shown, "source": str(cfg.process.source)}}
     try:
-        entry = scripts.find_process(cfg.process, repo.module_dir(cfg), cfg.library_dir)
-        data["process"] = {"name": entry.name, "args": list(entry.args),
-                           "path": str(entry.path) if entry.path else None,
-                           "library": entry.from_library}
+        data["process"]["path"] = str(scripts.processor(cfg).path.resolve())
     except scripts.ScriptError as exc:
-        data["process"] = {"error": str(exc)}
+        data["process"]["error"] = str(exc)
     post = []
-    for e in scripts.postprocess_steps(cfg.postprocess, cfg.postprocess_dir, cfg.library_dir,
-                                       repo.module_dir(cfg)):
-        if isinstance(e, scripts.Missing):
-            post.append({"name": e.name, "error": e.message})
-        elif isinstance(e, scripts.Builtin):
-            post.append({"name": e.label, "builtin": True})
+    for step in scripts.steps(cfg):
+        found = {"label": step.label, "source": str(step.command.source)}
+        if isinstance(step, scripts.Missing):
+            found["error"] = step.message
+        elif isinstance(step, scripts.Builtin):
+            found["built_in"] = True
         else:
-            post.append({"name": e.label, "path": str(e.path), "library": e.from_library})
+            found["path"] = str(step.path.resolve())
+        post.append(found)
     data["postprocess"] = post
+    data["library"] = {"processors": ["move (copy, cp, mv, rename; none is move \"\")"],
+                       "postprocessors": [*contract.BUILT_IN_STEPS, *contract.LIBRARY_STEPS]}
 
     def text(d):
         proc = d["process"]
-        if "error" in proc:
-            yield f"process      MISSING: {proc['error']}"
-        elif proc["path"] is None:
-            yield "process      none: nothing runs, every file is kept raw"
-        else:
-            yield "process      " + " ".join([proc["path"], *proc["args"]])
-        for e in d["postprocess"] or [{"name": "(none)"}]:
-            if e.get("builtin"):
-                yield f"postprocess  {e['name']}  (built in)"
-            elif "error" in e:
-                yield f"postprocess  {e['name']}  MISSING: {e['error']}"
-            else:
-                yield f"postprocess  {e.get('path') or e['name']}" + (
-                    f"  {e['name']}" if " " in e["name"] else "")
+        yield f"process      {proc['label']}"
+        yield f"  from       {proc['source']}"
+        yield f"  runs       {proc.get('path') or 'NOT IN PLACE: ' + proc['error']}"
+        for e in d["postprocess"] or [{"label": "(none)", "source": None}]:
+            yield f"postprocess  {e['label']}"
+            if e.get("built_in"):
+                yield "  runs       (built in)"
+            elif e["source"]:
+                yield f"  from       {e['source']}"
+                yield f"  runs       {e.get('path') or 'NOT IN PLACE: ' + e['error']}"
         yield ""
-        yield f"your module:      {d['process_dir']}   your postprocess: {d['postprocess_dir']}"
-        yield f"hopper's library: {d['library_dir']}"
-        for kind, names in d["library"].items():
-            yield f"  {kind:<12} {' '.join(names) or '-'}"
-        yield f"  built in     {' '.join(scripts.BUILTINS)}"
+        yield f"hopper's own processor:      {', '.join(d['library']['processors'])}"
+        yield f"hopper's own postprocessors: {', '.join(d['library']['postprocessors'])}"
     return emit(args, data, text)
 
 

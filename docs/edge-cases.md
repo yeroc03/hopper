@@ -12,7 +12,7 @@ that can be revisited.
    matters for files whose group is root with group permissions, but it's
    broader than needed. Options: (a) accept it; (b) a DSM boot task that
    makes a `docker` group and `chgrp`s the socket. *Suggested: (b) if you
-   want it tight; (a) works.* A hopper whose module runs no tool containers
+   want it tight; (a) works.* A hopper whose processor runs no tool containers
    gets no socket at all, nor does the web UI.
 
 2. **The docker CLI version against DSM's Docker.** The image carries the
@@ -67,39 +67,39 @@ that can be revisited.
 - *A file changes or leaves between a scan and its job starting.* It's
   taken out of the job and left for the next scan.
 - *Symlinks* in the input folder are skipped. Symlinks and empty folders a
-  module makes in `output/` aren't placed.
+  processor makes in `output/` aren't placed.
 
 **Running**
 
-- *The module is edited, or its repo pulled, mid-job.* The job runs from a
-  copy taken when it started (`.control/module` in the job folder), and
-  reruns from it after a restart, whatever the module has become since.
-  Its helpers are found beside `process.sh` (`HOPPER_SCRIPT_DIR`).
-- *A module with two `process` files* (`process.sh` and `process.py`) is an
-  error (`hopper check`, and the hopper waits with "no script"): which one
-  runs is never a guess.
-- *`HOPPER_PROCESS` names a library script while a module is mounted*:
-  the library script runs, and `hopper check` warns that the module isn't
-  used (write `.` to use it).
-- *One bad file in a module that works a file at a time* (`each_file`)
+- *The processor is edited, or a new version checked out, mid-job.* The job
+  runs from a copy taken when it started (`.control/processor` in the job
+  folder), and reruns from it after a restart, whatever the processor has
+  become since. Its helpers are found beside `process` (`HOPPER_SCRIPT_DIR`).
+- *The code can't be put in place* (a repository that can't be cloned, a
+  folder or a step's file that isn't there): the hopper waits, "no script",
+  with the reason and one alert, and setup is tried again every scan.
+  Nothing it put in place before runs meanwhile.
+- *A repository that can't be fetched, with a clone already there*: the
+  commit checked out runs, and the history says so.
+- *One bad file in a processor that works a file at a time* (`each_file`)
   goes to unprocessed with its reason; the rest of the job carries on.
 - *Two inputs, one output name* (FileBot's `--conflict skip`, `move {name}`,
   two files of an `each_file` job made into one name): the second stays in input
   and goes to unprocessed.
 - *A tool container started with `-d` and not waited for* is removed when
-  the module ends: the label finds it.
+  the processor ends: the label finds it.
 - *A tool container writing as root* can leave files hopper can't move; the
   job then fails to publish and retries. Always `--user "$HOPPER_USER"`.
-- *A module copying instead of moving*, or mounting input and output
-  separately: hopper sees new files. Documented in the module guide.
-- *A module exits non-zero after doing good work.* All of it is discarded
-  and the inputs go back raw: the exit code is the module's verdict.
+- *A processor copying instead of moving*, or mounting input and output
+  separately: hopper sees new files. Documented in scripts.md.
+- *A processor exits non-zero after doing good work.* All of it is discarded
+  and the inputs go back raw: the exit code is the processor's verdict.
 
 **Placing**
 
 - *A name differing only in case* from one in the output folder is a clash.
 - *A file standing where a folder is needed* (or the reverse) is a clash.
-- *A clashing extra* (a file the module made) goes to `_extras/` in the
+- *A clashing extra* (a file the processor made) goes to `_extras/` in the
   job's unprocessed folder, never dropped.
 - *Identical bytes already in the output folder*: a duplicate, nothing
   placed. Comparing reads both files when their sizes match, which takes a
@@ -132,8 +132,8 @@ that can be revisited.
   folder is another mount), never over a file that has since taken the
   name.
 - *A release folder emptied by `delete`* is removed with its last file.
-- *A script named `delete` or `cleanup`* in `/postprocess`: an error; the
-  names are the built-ins'.
+- *A step from a repository or a file named `delete` or `cleanup`* (or
+  `notify` ...): an error; the names are hopper's own.
 - *Sorting the unprocessed folder by hand*: moving a file out (into the
   library, say) or deleting it is how leftovers get sorted, so it's not an
   error. Every five minutes the hopper looks for what its finished jobs
@@ -175,13 +175,13 @@ that can be revisited.
 - *A placed file the next hopper has taken* (with `delete`): stuck, "taken by
   a later hopper"; that hopper's job is the one to revert. The web UI's
   trail shows which.
-- *The module changed the placed file* (beets' tags): a fresh copy of the
+- *The processor changed the placed file* (beets' tags): a fresh copy of the
   original, if it's still in the input folder, and the changed file goes.
   If the original has gone, the changed file is set aside, and why.txt says
-  it's the module's copy.
+  it's the processor's copy.
 - *Staging set to `reflink` on a filesystem without reflinks*: a fresh copy
   can't be made, so the changed file is set aside instead (never a failure).
-- *An input the module consumed*: a fresh copy of its original if it's still
+- *An input the processor consumed*: a fresh copy of its original if it's still
   there (beside the extra it became, under `_extras/`); else nothing to
   revert, said so.
 - *Duplicates, leftovers, trashed, cleared and retried files*: nothing was

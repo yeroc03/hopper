@@ -6,12 +6,13 @@
     share/processed            the output folder
     share/_unprocessed         the unprocessed folder
     share/.hopper/<name>       the workspace
-    process/                   "your" module: its process.sh (and helpers)
-    postprocess/               "your" postprocess scripts
-    data/                      hopper's database, logs, requests
+    processor/                 "your" processor, a folder source: its process (and helpers)
+    steps/                     "your" postprocess steps, file sources
+    data/                      hopper's database, logs, requests, its code put in place
 
-The library is the repository's own scripts/ folder, so the shipped scripts
-are what the tests run.
+HOPPER_PROCESS is the processor folder unless a test names another. The
+library is the repository's own library/ folder, so hopper's own processor
+and steps are what the tests run.
 
 The clock is fake: ``advance(seconds)`` moves it, and nothing waits for real
 time except the scripts themselves (real processes). ``run_until`` ticks the
@@ -42,7 +43,8 @@ from hopper.alerts import Alerts  # noqa: E402
 from hopper.manager import Manager  # noqa: E402
 from hopper.model import JobState  # noqa: E402
 
-LIBRARY = REPO / "scripts"
+LIBRARY = REPO / "library"
+MOVE = LIBRARY / "processors" / "move" / "process"
 TEMPLATE = REPO / "template"
 FAKE_BIN = HERE / "bin"
 
@@ -81,18 +83,17 @@ class Env:
         self.processed = self.share / "processed"
         self.unprocessed = self.share / "_unprocessed"
         self.scratch = self.share / ".hopper" / name
-        self.module = self.root / "process"
-        self.post_dir = self.root / "postprocess"
+        self.processor = self.root / "processor"
+        self.steps = self.root / "steps"
         self.data = self.root / "data"
-        for d in (self.watch, self.module, self.post_dir):
+        for d in (self.watch, self.processor, self.steps):
             d.mkdir(parents=True)
         self.clock = FakeClock()
         self.sent: List[tuple] = []
         self.docker_log = self.root / "docker.log"
         self.env = {
             "HOPPER_NAME": name, "HOPPER_INPUT": str(self.watch),
-            "HOPPER_DATA_DIR": str(self.data), "HOPPER_PROCESS_DIR": str(self.module),
-            "HOPPER_POSTPROCESS_DIR": str(self.post_dir),
+            "HOPPER_DATA_DIR": str(self.data), "HOPPER_PROCESS": str(self.processor),
             "HOPPER_LIBRARY_DIR": str(LIBRARY), "HOPPER_QUIET_SECONDS": "60",
             "HOPPER_SCAN_SECONDS": "10",
             "PATH": f"{FAKE_BIN}:{os.environ.get('PATH', '/usr/bin:/bin')}",
@@ -144,27 +145,33 @@ class Env:
         return self.manager.db
 
     def script(self, kind: str, name: str, body: str, shebang: str = "#!/bin/bash") -> Path:
-        """A script of "yours". kind "process": the module's process script (process.sh,
-        or process.py for name x.py: the name is only for its extension); "file": a script
-        run once per file, which the module's process.sh hands each file to through the
-        template's each_file (the template's _hopper.sh and _each.py are copied in);
-        "postprocess": a script in /postprocess."""
+        """A script of "yours". kind "process": the processor's entry point, process (name
+        is only a label); "file": a script run once per file, which the processor's process
+        hands each file to through the template's each_file (the template's _hopper.sh and
+        _each.py are copied in); "postprocess": a step, steps/NAME, named in
+        HOPPER_POSTPROCESS by its path (env.step)."""
         if kind == "process":
-            path = self.module / ("process" + Path(name).suffix)
+            path = self.processor / "process"
         elif kind == "file":
-            path = self.module / name
+            path = self.processor / name
             for helper in ("_hopper.sh", "_each.py"):
-                shutil.copy(TEMPLATE / helper, self.module / helper)
-            (self.module / "process.sh").write_text(
+                shutil.copy(TEMPLATE / helper, self.processor / helper)
+            (self.processor / "process").write_text(
                 "#!/bin/bash\nset -euo pipefail\n"
                 'here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)\n'
                 'source "$here/_hopper.sh" "$1" "$2"\nshift 2\n'
                 f'each_file "$here/{name}" "$@"\n')
         else:
-            path = self.post_dir / name
+            path = self.steps / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(f"{shebang}\n{body.strip()}\n")
+        path.chmod(0o755)
         return path
+
+    def postprocess(self, text: str) -> None:
+        """HOPPER_POSTPROCESS, with each @NAME a step of yours (steps/NAME)."""
+        self.env["HOPPER_POSTPROCESS"] = " ".join(
+            str(self.steps / word[1:]) if word.startswith("@") else word for word in text.split(" "))
 
     def drop(self, rel: str, content: str = "x", mtime: Optional[float] = None) -> Path:
         """A file arriving the way Syncthing delivers one: written aside, then renamed in."""

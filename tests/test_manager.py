@@ -13,47 +13,6 @@ MOVE_ALL = 'cd "$1" && find . -type f -print0 | while IFS= read -r -d "" f; do '
            'mkdir -p "$2/$(dirname "$f")"; mv "$f" "$2/$f"; done'
 
 
-class ModuleStepTests(unittest.TestCase):
-    """A module's own postprocess steps (its postprocess/ folder), named in HOPPER_POSTPROCESS."""
-
-    def test_a_module_s_step_runs_from_the_job_s_copy(self):
-        env = Env(self, postprocess="notify")
-        env.script("process", "x.sh", MOVE_ALL)
-        step = env.module / "postprocess" / "notify.sh"
-        step.parent.mkdir()
-        out = env.root / "ran"
-        step.write_text(f'#!/bin/bash\necho "v1 $HOPPER_SCRIPT_DIR" >> {out}\n')
-        env.start()
-        env.tick()
-        env.drop("Rel/a.mkv", "a")
-        env.settle()                                  # the job has started: its copy is taken
-        step.write_text(f'#!/bin/bash\necho "v2" >> {out}\n')     # the module moves on
-        env.finish()
-        job = env.db.jobs.recent(kind="job", limit=1)[0]
-        self.assertEqual(job.state, JobState.DONE)
-        version, folder = out.read_text().split()
-        self.assertEqual(version, "v1")               # the code the process ran with
-        self.assertEqual(folder, str(env.data / "steps" / job.name / "postprocess"))
-        self.assertFalse((env.data / "steps" / job.name).exists())  # tidied when done
-
-    def test_without_a_kept_copy_the_module_as_it_is_runs(self):
-        env = Env(self, postprocess="notify")
-        env.script("process", "x.sh", MOVE_ALL)
-        step = env.module / "postprocess" / "notify.sh"
-        step.parent.mkdir()
-        out = env.root / "ran"
-        step.write_text(f'#!/bin/bash\necho "$HOPPER_SCRIPT_DIR" >> {out}\n')
-        env.start()
-        env.tick()
-        env.drop("Rel/a.mkv", "a")
-        job = env.process()
-        out.unlink()
-        inbox.submit(env.data / "requests", "post", job=job.name)   # postprocess again, later
-        env.run_until(out.exists)
-        env.finish()
-        self.assertEqual(out.read_text().strip(), str(env.module / "postprocess"))
-
-
 class CopyTests(unittest.TestCase):
     def test_copy_places_every_file_and_records_it(self):
         env = Env(self, process="copy")
@@ -202,7 +161,7 @@ class ContractTests(unittest.TestCase):
                          {"Rel/a.mkv": "a", "Rel/b.nfo": "b"})
         self.assertIn("HOPPER_PROCESS is none: nothing was processed", got["why.txt"])
         self.assertIn("Rel/a.mkv  not processed: HOPPER_PROCESS is none", got["why.txt"])
-        self.assertIn("none: nothing runs; 2 files will be kept raw", env.log(job))
+        self.assertIn("move: 0 moved, 2 left", env.log(job))           # none is move ""
         self.assertEqual(env.outcomes(job)["Rel/a.mkv"], (Outcome.UNPROCESSED, "movies-0001/Rel/a.mkv"))
 
     def test_moved_left_and_consumed(self):
@@ -388,63 +347,62 @@ pwd >> "$2/env.txt"
         self.assertIn("HOPPER_NAME=movies", text)
         self.assertIn(f"HOPPER_CONTAINER=hopper-{job.name}", text)
         self.assertIn(f"HOPPER_WORKSPACE={env.scratch}", text)
-        self.assertIn("HOPPER_ENABLED=1", text)                 # a module's test.sh isn't read
-        self.assertIn(f"HOPPER_LIBRARY_DIR={LIBRARY}", text)    # move is there for modules too
-        self.assertIn(f"HOPPER_SCRIPT_DIR={env.scratch / job.name / '.control' / 'module'}", text)
+        self.assertIn("HOPPER_ENABLED=1", text)             # a processor's test.sh isn't read
+        self.assertIn(f"HOPPER_LIBRARY_DIR={LIBRARY}", text)
+        self.assertIn(f"HOPPER_SCRIPT_DIR={env.scratch / job.name / '.control' / 'processor'}", text)
         self.assertNotIn("HOPPER_INPUT", text)          # hopper's own settings stay hopper's
         self.assertIn(str(env.scratch / job.name), text.splitlines()[-1])   # cwd
 
 
 class WaitingForAScriptTests(unittest.TestCase):
-    def test_no_script_waits_and_alerts_once(self):
-        env = Env(self)
-        env.start()
-        env.tick()
+    def test_until_the_processor_is_in_place_nothing_runs(self):
+        env = Env(self, first_scan="all")                    # the processor folder is empty
         env.drop("a.mkv")
-        env.settle()
+        env.start()
         for _ in range(3):
-            env.advance(20)
             env.tick()
+            env.advance(20)
         self.assertEqual(env.db.jobs.recent(), [])
         row = env.db.state.get()
         self.assertEqual(row.status, "no script")
-        self.assertEqual(len([s for s in env.sent if "no process script" in s[0]]), 1)
-        env.script("process", "movies.sh", MOVE_ALL)
+        self.assertIn("has no process", row.status_detail)
+        self.assertEqual(len([s for s in env.sent if "can't put the code in place" in s[0]]), 1)
+        env.script("process", "process", MOVE_ALL)
         env.advance(20)
-        env.finish()
+        env.tick()
         env.run_until(lambda: env.db.files.count(FileState.WAITING) == 0 and env.idle())
         self.assertEqual(env.files(env.processed), {"a.mkv": "x"})
 
-    def test_one_script_is_enough(self):
+    def test_a_job_names_its_processor(self):
         env = Env(self, name="anything")
-        env.script("process", "whatever.sh", MOVE_ALL)
+        env.script("process", "process", MOVE_ALL)
         env.start()
         env.tick()
         env.drop("a.mkv")
         job = env.process()
-        self.assertEqual(job.process_script, "process.sh")
+        self.assertEqual(job.process_script, "processor")     # its folder's name
         self.assertEqual(job.state, JobState.DONE)
 
 
 class PostprocessTests(unittest.TestCase):
-    def test_runs_in_name_order_with_its_arguments(self):
-        env = Env(self, process="none", postprocess="")
-        del env.env["HOPPER_POSTPROCESS"]                 # unset: every script in postprocess/
-        env.script("postprocess", "20-second.sh", 'echo "second $#" >> "%s"' % (env.root / "post.txt"))
-        env.script("postprocess", "10-first.sh", '''
-{ echo "first $1 | $2"; cat "$3"; echo "$HOPPER_RESULT"; } > "%s"
-''' % (env.root / "post.txt"))
-        env.script("postprocess", "_manual.sh", "exit 9")
+    def test_runs_in_the_order_written_with_its_arguments(self):
+        env = Env(self, process="none")
+        out = env.root / "post.txt"
+        env.script("postprocess", "second.sh", f'echo "second $4" >> "{out}"')
+        env.script("postprocess", "first.sh",
+                   f'{{ echo "first $1 | $2"; cat "$3"; echo "$HOPPER_RESULT"; }} > "{out}"')
+        env.postprocess("@first.sh; @second.sh 'an argument'")
         env.start()
         env.tick()
         env.drop("Rel/a.nfo", "n")
         job = env.process()
-        text = (env.root / "post.txt").read_text()
+        text = out.read_text()
         self.assertIn(f"first {env.unprocessed / 'movies-0001'} | {env.processed}", text)
         self.assertIn("unprocessed\tRel/a.nfo\tRel/a.nfo", text)
         self.assertIn("ok", text)
+        self.assertTrue(text.endswith("second an argument\n"))
         runs = env.db.post_runs.for_job(job.id)
-        self.assertEqual([r.script for r in runs], ["10-first.sh", "20-second.sh"])
+        self.assertEqual([r.script for r in runs], ["first.sh", "second.sh 'an argument'"])
 
     def test_cleanup_trashes_and_tidies(self):
         env = Env(self, process="none", postprocess="cleanup")
@@ -472,32 +430,36 @@ class PostprocessTests(unittest.TestCase):
         self.assertFalse((env.unprocessed / "movies-0001").exists())
 
     def test_runs_after_a_failed_job_too(self):
-        env = Env(self, postprocess="note")
-        env.script("process", "movies.sh", "exit 1")
-        env.script("postprocess", "_note.sh",
+        env = Env(self)
+        env.script("process", "process", "exit 1")
+        env.script("postprocess", "note.sh",
                    f'echo "$HOPPER_RESULT: $HOPPER_REASON" > "{env.root / "note.txt"}"')
-        env.env["HOPPER_POSTPROCESS"] = "_note"
+        env.postprocess("@note.sh")
         env.start()
         env.tick()
         env.drop("a.mkv")
         env.process()
         self.assertEqual((env.root / "note.txt").read_text().strip(),
-                         "failed: process.sh exited with 1")
+                         "failed: processor exited with 1")
 
-    def test_a_missing_named_script_is_noted_and_skipped(self):
-        env = Env(self, process="none", postprocess="nosuch; delete")
+    def test_a_step_gone_since_setup_is_noted_and_skipped(self):
+        env = Env(self, process="none")
+        step = env.script("postprocess", "gone.sh", "true")
+        env.postprocess("@gone.sh; delete")
         env.start()
         env.tick()
+        step.unlink()
         env.drop("a.mkv")
         job = env.process()
         runs = env.db.post_runs.for_job(job.id)
-        self.assertEqual([(r.script, r.exit_code) for r in runs], [("nosuch", None), ("delete", 0)])
+        self.assertEqual([(r.script, r.exit_code) for r in runs], [("gone.sh", None), ("delete", 0)])
         self.assertTrue(any("postprocess script missing" in t for t, _ in env.sent))
 
     def test_post_again(self):
-        env = Env(self, process="none", postprocess="count")
+        env = Env(self, process="none")
         counter = env.root / "count.txt"
         env.script("postprocess", "count.sh", f'echo x >> "{counter}"')
+        env.postprocess("@count.sh")
         env.start()
         env.tick()
         env.drop("a.mkv")

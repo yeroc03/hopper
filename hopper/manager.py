@@ -1,6 +1,8 @@
 """Manager: the long-running loop at the heart of a hopper container.
 
-Once a second it:
+Before anything else it makes the hopper's folders, takes its workspace's
+lock and puts its processor and steps in place (``setup``), trying again
+every scan until all three are done. Once a second it:
 
 1. carries out requests from the inbox (``controls``): before its turn, and
    after it for the ones that wait for a ready hopper (``start``, ``revert``);
@@ -41,7 +43,8 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Callable, Dict, Optional
 
-from . import __version__, fsops, inbox, repo, scripts
+from . import __version__, fsops, inbox, scripts
+from .setup import SetupError, setup
 from .alerts import Alerts
 from .config import Config
 from .controls import Controls
@@ -64,7 +67,7 @@ class Status:
     SETTLING = "settling"            # files waiting for the folder to be quiet
     RUNNING = "running"              # a job is under way
     PAUSED = "paused"
-    NO_SCRIPT = "no script"          # files waiting, but no process script to run
+    NO_SCRIPT = "no script"          # files waiting, but the processor isn't in place
     LOCKED = "locked"                # another hopper holds this workspace
     UNAVAILABLE = "unavailable"      # a folder is missing or can't be read
     ERROR = "error"                  # something went wrong in hopper itself: see the log
@@ -102,7 +105,7 @@ class Manager:
         self.last_heartbeat = 0.0
         self.last_tidy = 0.0
         self.stopping = False
-        self.module_synced = not cfg.process_repo   # the module from git: checked yet?
+        self.env = dict(os.environ if env is None else env)
 
     def _alert_history(self, title: str, message: str) -> None:
         self.db.history.add("alert", None, f"{title}: {message}")
@@ -111,7 +114,7 @@ class Manager:
 
     def start(self) -> None:
         """Record who we are, for status and the web UI."""
-        snapshot = {"version": __version__, "id": self.id, "config": _jsonable(asdict(self.cfg))}
+        snapshot = {"version": __version__, "id": self.id, "config": snapshot_of(self.cfg)}
         self.db.kv.set("config", json.dumps(snapshot, sort_keys=True))
         self.db.kv.set("started_at", self.db.now())
         self.db.kv.set("version", __version__)
@@ -171,8 +174,6 @@ class Manager:
         now = self.clock()
         if now >= self.next_scan:
             self.next_scan = now + cfg.scan_seconds
-            if not self.module_synced:
-                self.sync_module()
             result = self.inventory.scan()
             if result.errors:
                 self.db.state.set_status(Status.UNAVAILABLE, result.errors[0])
@@ -195,23 +196,20 @@ class Manager:
             job = self.next_job()
         self.update_status(job)
 
-    def sync_module(self) -> None:
-        """HOPPER_PROCESS_REPO: make /process the setting's module (see ``repo``). Until it
-        works, jobs wait as "no script"; it's tried again every scan."""
-        name = self.cfg.name
+    def setup(self) -> Optional[str]:
+        """Put the processor and steps in place (see ``setup``). None if it's done, else
+        why not."""
         try:
-            found = repo.sync(self.cfg)
-        except repo.RepoError as exc:
-            self.alerts.raise_("module", "no module from git", str(exc))
-            return
-        self.module_synced = True
-        self.alerts.clear("module")
-        self.db.history.add("module", None, f"{self.cfg.process_repo}: {found.summary}")
-        log.info("%s: module %s: %s", name, self.cfg.process_repo, found.summary)
-        if found.dev:
-            self.alerts.raise_("dev", "running dev code", found.summary, kind="info")
-        else:
-            self.alerts.clear("dev")
+            done = setup(self.cfg, self.env)
+        except SetupError as exc:
+            return str(exc)
+        self.db.kv.set("processor", json.dumps({"consumes": done.processor.consumes,
+                                                "needs_docker": done.processor.needs_docker,
+                                                "commits": done.commits}, sort_keys=True))
+        for note in done.notes:
+            self.db.history.add("set up", None, note)
+            log.info("%s: %s", self.cfg.name, note)
+        return None
 
     def next_job(self):
         """Start the next job, if one is due: a queued dry run first, then real work."""
@@ -228,7 +226,7 @@ class Manager:
         try:
             script = self.lifecycle.resolve()
         except scripts.ScriptError as exc:
-            self.alerts.raise_("script", "no process script", str(exc))
+            self.alerts.raise_("script", "no processor", str(exc))
             return None
         self.alerts.clear("script")
         job = self.lifecycle.dispatch(script)
@@ -258,7 +256,8 @@ class Manager:
     # -- the lock, the folders, recovery ----------------------------------------------------------
 
     def prepare(self) -> bool:
-        """Make the hopper's folders, take the workspace's lock, pick up unfinished jobs."""
+        """Make the hopper's folders, take the workspace's lock, put the code in place,
+        pick up unfinished jobs."""
         cfg = self.cfg
         problem = self.make_folders()
         if problem:
@@ -274,6 +273,13 @@ class Manager:
             return False
         self.alerts.clear("unavailable")
         self.alerts.clear("locked")
+        problem = self.setup()
+        if problem:
+            self.db.state.set_status(Status.NO_SCRIPT, problem)
+            self.alerts.raise_("setup", "can't put the code in place", problem)
+            self.resting_until = self.clock() + cfg.scan_seconds
+            return False
+        self.alerts.clear("setup")
         self.lifecycle.recover()
         self.ready = True
         return True
@@ -348,6 +354,16 @@ class Manager:
         if now - self.last_tidy > 3600:
             self.last_tidy = now
             inbox.tidy(self.cfg.requests_dir)      # by the files' own times
+
+
+def snapshot_of(cfg: Config) -> dict:
+    """The config as the database keeps it for the web UI and hopper check: folders as
+    paths, the processor and steps as they're written (contract.read_process and
+    read_postprocess read them back)."""
+    data = _jsonable(asdict(cfg))
+    data["process"] = cfg.process.label
+    data["postprocess"] = [step.label for step in cfg.postprocess]
+    return data
 
 
 def _jsonable(data):
