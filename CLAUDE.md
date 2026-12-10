@@ -362,8 +362,8 @@ shellcheck -x library/postprocessors/notify library/postprocessors/jellyfin temp
 
 ## Status
 
-- 0.8.0 (branch `processors`): processors and postprocessors named by their
-  sources; `contract.py`, `setup.py`; `library/`; `examples/modules`,
+- 0.8.0 (#20, merged 2026-12-10): processors and postprocessors named by their
+  sources, from the two organizations `PROCESSORS` and `POSTPROCESSORS` name; `contract.py`, `setup.py`; `library/`; `examples/modules`,
   `tools/module-repo` and the module stand-ins removed; the web UI's red
   sleeve for a consuming processor. hopper-yard and hop move to the
   contract in the same change (hopper is a submodule of hopper-yard).
