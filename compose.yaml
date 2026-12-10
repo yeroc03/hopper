@@ -73,7 +73,7 @@ services:
       HOPPER_INPUT: /volume2/movies/_download     # Syncthing's
       HOPPER_OUTPUT: sorted                       # beside it: /volume2/movies/sorted
       HOPPER_UNPROCESSED: _unsorted
-      HOPPER_PROCESS: ${REPO:?set REPO}/hopper-processor/filebot.git TheMovieDB "{ny} {vf}"
+      HOPPER_PROCESS: ${PROCESSORS:?set PROCESSORS}/filebot.git TheMovieDB "{ny} {vf}"
       HOPPER_POSTPROCESS: cleanup; notify; jellyfin   # no delete: _download is Syncthing's
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
@@ -89,7 +89,7 @@ services:
       HOPPER_INPUT: /volume2/tv/_download
       HOPPER_OUTPUT: sorted
       HOPPER_UNPROCESSED: _unsorted
-      HOPPER_PROCESS: ${REPO}/hopper-processor/filebot.git TheTVDB "{ny}/{n} - {s00e00} - {t}"
+      HOPPER_PROCESS: ${PROCESSORS}/filebot.git TheTVDB "{ny}/{n} - {s00e00} - {t}"
       HOPPER_POSTPROCESS: cleanup; notify; jellyfin   # the same processor, other arguments
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
@@ -105,7 +105,7 @@ services:
       HOPPER_INPUT: /volume2/music/_download
       HOPPER_OUTPUT: sorted
       HOPPER_UNPROCESSED: _unsorted
-      HOPPER_PROCESS: ${REPO}/hopper-processor/beets.git   # no arguments
+      HOPPER_PROCESS: ${PROCESSORS}/beets.git   # no arguments
       HOPPER_POSTPROCESS: cleanup; notify; jellyfin
       BEETS_IMAGE: lscr.io/linuxserver/beets:latest   # beets' settings: the processor's _beets.yaml
     volumes:
@@ -122,10 +122,10 @@ services:
       HOPPER_INPUT: /volume2/books/_download
       HOPPER_OUTPUT: sorted
       HOPPER_UNPROCESSED: _unsorted
-      HOPPER_PROCESS: ${REPO}/hopper-processor/ebooks.git
+      HOPPER_PROCESS: ${PROCESSORS}/ebooks.git
       HOPPER_POSTPROCESS: |                       # one step per line works too
         cleanup "*.nfo" "*.url" "*.sfv"
-        ${REPO}/hopper-postprocessor/calibre-add.git
+        ${POSTPROCESSORS}/calibre-add.git
         notify
       HOPPER_MAX_FILES: "25"                      # ebook-tools is slow
     volumes:

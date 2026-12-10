@@ -51,7 +51,8 @@ retired from the NAS. On the NAS: code at `/volume1/docker/hopper/repo`,
 data at `/volume1/docker/hopper/<group>/<name>/data`. Processors live in
 Gitea's `hopper-processor` organization and postprocessors in
 `hopper-postprocessor` (one-word repositories; on GitHub `hopper-NAME`);
-`REPO` in a stack's env file names the server. The design docs also live in
+`PROCESSORS` and `POSTPROCESSORS` in a stack's env file name the two
+organizations (`${PROCESSORS}/filebot.git@v1`). The design docs also live in
 the claude.ai project "hopper" (`claude/hopper/*.md`); the repo's `docs/`
 are the current ones.
 
