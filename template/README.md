@@ -12,7 +12,7 @@ process INPUT OUTPUT [arguments]
 with the arguments that follow the source:
 
 ```yaml
-HOPPER_PROCESS: ${REPO}/hopper-processor/filebot.git@v1.0 TheMovieDB "{ny} {vf}"
+HOPPER_PROCESS: ${PROCESSORS}/filebot.git@v1.0 TheMovieDB "{ny} {vf}"
 #                                                         process gets TheMovieDB and {ny} {vf}
 ```
 

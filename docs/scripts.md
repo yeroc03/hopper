@@ -37,9 +37,9 @@ Any address git clones is a repository: `https://`, `ssh://`, `git@host:`
 and `file:///volume1/git/filebot.git` (a mirror on the NAS) alike.
 
 ```yaml
-HOPPER_PROCESS: ${REPO}/hopper-processor/filebot.git@v1.0 TheMovieDB "{ny} {vf}"   # movies
-HOPPER_PROCESS: ${REPO}/hopper-processor/filebot.git@v1.0 TheTVDB "{ny}/{n} - {s00e00} - {t}"
-HOPPER_POSTPROCESS: cleanup; ${REPO}/hopper-postprocessor/calibre-add.git@v1; notify
+HOPPER_PROCESS: ${PROCESSORS}/filebot.git@v1.0 TheMovieDB "{ny} {vf}"   # movies
+HOPPER_PROCESS: ${PROCESSORS}/filebot.git@v1.0 TheTVDB "{ny}/{n} - {s00e00} - {t}"
+HOPPER_POSTPROCESS: cleanup; ${POSTPROCESSORS}/calibre-add.git@v1; notify
 ```
 
 What a hopper wants done is the arguments, so one processor serves several
@@ -53,9 +53,11 @@ Unset, `HOPPER_PROCESS` is `move`: every file placed as it arrived. Unset
 
 **Where they're kept.** Gitea's organizations hold one repository each:
 `hopper-processor` the processors (`filebot`, `beets`), and
-`hopper-postprocessor` the postprocessors (`calibre-add`, `print`). One
-variable in the stack's env file, `REPO=https://gitea.home.lan`, names the
-server, so a stack moves to another one by changing a line.
+`hopper-postprocessor` the postprocessors (`calibre-add`, `print`). Two
+variables in the stack's env file name them,
+`PROCESSORS=https://gitea.home.lan/hopper-processor` and
+`POSTPROCESSORS=https://gitea.home.lan/hopper-postprocessor`, so a stack
+moves to another server by changing two lines.
 
 **Putting them in place.** Before anything runs, when the manager starts
 (and every scan until it works), hopper puts the code where it always runs

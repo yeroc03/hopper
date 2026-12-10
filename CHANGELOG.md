@@ -22,19 +22,20 @@ Upgrading, for each hopper:
 
 | Was | Now |
 |---|---|
-| `HOPPER_PROCESS: . ARGS` with a module mounted at `/process` | `HOPPER_PROCESS: ${REPO}/hopper-processor/NAME.git@TAG ARGS`, and no mount; or the folder's path, mounted at its own path, for one you're working on |
+| `HOPPER_PROCESS: . ARGS` with a module mounted at `/process` | `HOPPER_PROCESS: ${PROCESSORS}/NAME.git@TAG ARGS`, and no mount; or the folder's path, mounted at its own path, for one you're working on |
 | `HOPPER_PROCESS_REPO: URL@TAG` | that, as `HOPPER_PROCESS`'s first word |
 | `HOPPER_PROCESS` unset (`.`) | unset is now `move`: every file placed as it arrived |
 | a module's `process.sh` (any `process.*`) | an executable `process`, no suffix |
-| a module's `postprocess/` steps (`calibre-add`) | a postprocessor of its own: `${REPO}/hopper-postprocessor/calibre-add.git@TAG` |
+| a module's `postprocess/` steps (`calibre-add`) | a postprocessor of its own: `${POSTPROCESSORS}/calibre-add.git@TAG` |
 | your steps mounted at `/postprocess`, named or `*` | each named by its source: a repository, or a file's path |
 | `HOPPER_POSTPROCESS` unset (every script in `/postprocess`) | no steps |
 | `HOPPER_PROCESS_DIR`, `HOPPER_POSTPROCESS_DIR` | gone |
 | `HOPPER_LIBRARY_DIR` `/usr/share/hopper/scripts` | `/usr/share/hopper`: `processors/move`, `postprocessors/` |
 | `null`, `gotify`, `.`, `*` | unknown words now: `none`, `notify`, a source, a step named by its source |
 
-`.env` gains `REPO` (the Gitea that holds `hopper-processor` and
-`hopper-postprocessor`) and `GIT_TOKEN`, passed as `HOPPER_GIT_TOKEN`.
+`.env` gains `PROCESSORS` and `POSTPROCESSORS` (the Gitea organizations
+`hopper-processor` and `hopper-postprocessor`, as their addresses) and
+`GIT_TOKEN`, passed as `HOPPER_GIT_TOKEN`.
 `hopper check` says what each source will run, and warns about a
 repository not cloned yet.
 

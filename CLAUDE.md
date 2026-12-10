@@ -51,7 +51,8 @@ retired from the NAS. On the NAS: code at `/volume1/docker/hopper/repo`,
 data at `/volume1/docker/hopper/<group>/<name>/data`. Processors live in
 Gitea's `hopper-processor` organization and postprocessors in
 `hopper-postprocessor` (one-word repositories; on GitHub `hopper-NAME`);
-`REPO` in a stack's env file names the server. The design docs also live in
+`PROCESSORS` and `POSTPROCESSORS` in a stack's env file name the two
+organizations (`${PROCESSORS}/filebot.git@v1`). The design docs also live in
 the claude.ai project "hopper" (`claude/hopper/*.md`); the repo's `docs/`
 are the current ones.
 
@@ -361,8 +362,9 @@ shellcheck -x library/postprocessors/notify library/postprocessors/jellyfin temp
 
 ## Status
 
-- 0.8.0 (branch `processors`): processors and postprocessors named by their
-  sources; `contract.py`, `setup.py`; `library/`; `examples/modules`,
+- 0.8.0 (#20, merged 2026-12-10): processors and postprocessors named by
+  their sources, from the organizations `PROCESSORS` and `POSTPROCESSORS`
+  name; `contract.py`, `setup.py`; `library/`; `examples/modules`,
   `tools/module-repo` and the module stand-ins removed; the web UI's red
   sleeve for a consuming processor. hopper-yard and hop move to the
   contract in the same change (hopper is a submodule of hopper-yard).
