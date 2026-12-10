@@ -20,27 +20,21 @@ after a restart ``recover`` knows where every job was and carries on:
 - publishing, reporting: carried on where it stopped (each step can run twice);
 - post: the script that was cut off runs again, then the rest.
 
-A named postprocess step is looked for in /postprocess, then in the job's
-copy of its module's own ``postprocess/`` folder, then in hopper's library
-(see "the module's own steps" below).
+"Failed" means the processor didn't finish with exit code 0: nothing was
+published, and the job's files are in its unprocessed folder, raw.
 
-"Failed" means the process script didn't finish with exit code 0: nothing
-was published, and the job's files are in its unprocessed folder, raw.
-
-The process script runs as ``SCRIPT INPUT OUTPUT [args]``, from the job's
-own copy of its module. With ``HOPPER_PROCESS: none`` nothing runs: the job
-is staged as usual and goes straight on to publishing, which sets every
-file aside, raw.
+The processor runs as ``process INPUT OUTPUT [args]``, from the job's own
+copy of its folder; the steps run from where setup put them
+(``hopper.scripts``).
 """
 from __future__ import annotations
 
 import logging
 import os
-import shutil
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
-from . import builtins, docker, fsops, jobs, repo, scripts
+from . import builtins, contract, docker, fsops, jobs, repo, scripts
 from .alerts import Alerts
 from .config import Config
 from .db import Database
@@ -55,7 +49,6 @@ from .stager import Stager, gather
 log = logging.getLogger("hopper")
 
 SHUTDOWN = "interrupted by shutdown"
-STEPS = "steps"                  # data/steps/<job>: its module's own steps, kept for postprocess
 
 
 class Lifecycle:
@@ -118,9 +111,8 @@ class Lifecycle:
         return env
 
     def resolve(self, named=None) -> scripts.Script:
-        """What to run: named (a dry run's choice), else the hopper's."""
-        return scripts.find_process(named or self.cfg.process, repo.module_dir(self.cfg),
-                                    self.cfg.library_dir)
+        """What to run: named (a dry run's choice), else the hopper's processor."""
+        return scripts.processor(self.cfg, named)
 
     # -- starting -----------------------------------------------------------------------------
 
@@ -198,13 +190,8 @@ class Lifecycle:
             self.db.jobs.update(job.id, reason="nothing left to run the script on", exit_code=None,
                                 state=JobState.PUBLISHING if real else JobState.REPORTING)
             return
-        if script.is_none:                  # HOPPER_PROCESS none: every file is set aside
-            self.note(job, f"none: nothing runs; {staged} files will be kept raw")
-            self.db.jobs.update(job.id, exit_code=0, started_at=self.db.now(),
-                                state=JobState.PUBLISHING if real else JobState.REPORTING)
-            return
-        entry = folder.module / script.name
-        env = self.env(job, folder, HOPPER_SCRIPT_DIR=str(folder.module))
+        entry = folder.processor / contract.ENTRY_POINT
+        env = self.env(job, folder, HOPPER_SCRIPT_DIR=str(folder.processor))
         command = scripts.argv(entry, [str(folder.input), str(folder.output), *script.args])
         child = Child(command, folder.root, env, self.log_path(job),
                       self.cfg.process_timeout_minutes * 60, self.clock)
@@ -268,7 +255,6 @@ class Lifecycle:
         self.db.history.add("script finished", job.name, reason or f"{script} exited with 0")
 
     def publish(self, job: Job) -> None:
-        self.keep_steps(job)                        # before publishing removes the job folder
         counts = self.publisher.finish(job)
         self.post.write_changes(job)                # kept with the record, postprocess or not
         self.db.jobs.update(job.id, state=JobState.POST, post_index=0)
@@ -282,43 +268,8 @@ class Lifecycle:
         self.db.history.add("dry run reported", job.name,
                             f"{_counts_text(job.counts_dict)}; report: {path}")
 
-    def post_entries(self, job: Optional[Job] = None) -> List[scripts.Step]:
-        return scripts.postprocess_steps(self.cfg.postprocess, self.cfg.postprocess_dir,
-                                         self.cfg.library_dir, self.step_module(job))
-
-    # -- the module's own steps ------------------------------------------------------------------
-    #
-    # A module can carry postprocess steps in its postprocess/ folder (hopper-ebooks's
-    # calibre-add). A job runs them from its own copy of the module, so they're the same
-    # code as the process that ran, even if the module moves on (a new pin, a restart, an
-    # edit to a mounted clone) before postprocess. The job folder, and the copy with it, is
-    # removed at the end of publishing, so the copy's postprocess/ is kept first, in
-    # data/steps/<job>/postprocess, until the job is done. A job without it (published
-    # before this, or postprocessed again later with `post`) uses the module as it is now.
-
-    def steps_dir(self, job: Job) -> Path:
-        return self.cfg.data_dir / STEPS / job.name
-
-    def keep_steps(self, job: Job) -> None:
-        """Keep the job's copy of its module's postprocess/ past publishing. Every step can
-        run twice: a copy already kept stays, and a half-made one is made again."""
-        kept = self.steps_dir(job)
-        if kept.exists() or not job.folder:
-            return
-        source = jobs.Folder(Path(job.folder)).module / scripts.POSTPROCESS
-        if not source.is_dir():
-            return
-        tmp = kept.with_name(kept.name + ".tmp")
-        fsops.remove_tree(tmp)
-        shutil.copytree(source, tmp / scripts.POSTPROCESS, symlinks=True)
-        os.rename(tmp, kept)
-
-    def step_module(self, job: Optional[Job]) -> Optional[Path]:
-        """The module whose postprocess/ named steps are looked for in: the job's kept copy,
-        else the module as it is now."""
-        if job is not None and self.steps_dir(job).is_dir():
-            return self.steps_dir(job)
-        return repo.module_dir(self.cfg)
+    def post_entries(self) -> List[scripts.Step]:
+        return scripts.steps(self.cfg)
 
     def post_step(self, job: Job) -> None:
         child = self.children.get(job.id)
@@ -328,7 +279,7 @@ class Lifecycle:
                 return
             self.finish_post(job, child, code)
             return
-        entries = [] if job.id in self.skip_post else self.post_entries(job)
+        entries = [] if job.id in self.skip_post else self.post_entries()
         if job.post_index >= len(entries):
             self.finalize(job)
             return
@@ -393,7 +344,6 @@ class Lifecycle:
 
     def finalize(self, job: Job) -> None:
         self.skip_post.discard(job.id)
-        fsops.remove_tree(self.steps_dir(job))
         state = JobState.DONE if job.ok else JobState.FAILED
         self.db.jobs.update(job.id, state=state, finished_at=self.db.now())
         self.db.history.add("job done" if job.ok else "job failed", job.name,
@@ -430,12 +380,8 @@ class Lifecycle:
         self.db.jobs.update(job.id, attempt=attempt, reason=None, exit_code=None)
         job = self.reload(job)
         folder = jobs.Folder(Path(job.folder)) if job.folder else None
-        copy = folder.module / job.process_script if folder and job.process_script else None
         try:
-            if copy is not None and copy.is_file():
-                script = scripts.Script(copy.name, copy, tuple(job.args))
-            else:
-                script = self.resolve(job.command)
+            script = self.again(job, folder)
         except scripts.ScriptError as exc:
             self.db.jobs.update(job.id, reason=f"can't run again: {exc}",
                                 state=JobState.PUBLISHING if real else JobState.REPORTING)
@@ -448,6 +394,19 @@ class Lifecycle:
                             f"attempt {attempt} of {self.cfg.max_attempts}")
         source = Path(job.source) if job.source else self.cfg.input_dir
         self.launch(job, script, source, restage=True)
+
+    def again(self, job: Job, folder: Optional[jobs.Folder]) -> scripts.Script:
+        """What an interrupted job runs again: its own copy of its processor, if it has one
+        (the processor may have moved on since), else what it named."""
+        copy = folder.processor / contract.ENTRY_POINT if folder else None
+        if copy is None or not copy.is_file():
+            return self.resolve(job.command)
+        try:
+            command = scripts.named(self.cfg, job.command) if job.command else self.cfg.process
+        except scripts.ScriptError:                 # the setting changed: the copy is what ran
+            command = contract.Command(contract.Source(contract.FOLDER, str(copy.parent)),
+                                       tuple(job.args), job.process_script or "")
+        return scripts.Script(command, copy)
 
     def recover(self) -> None:
         """After a restart: pick up the unfinished jobs."""
@@ -478,9 +437,11 @@ class Lifecycle:
 
 
 def _label(script: scripts.Script) -> str:
-    """The script as the history shows it: with the module's commit when it's a git
-    clone (process.sh at 3f9c2a1+dirty), so every job says which code it ran."""
-    commit = None if script.from_library else repo.describe(script.folder)
+    """The processor as the history shows it: with its commit when it's a git checkout
+    (filebot TheMovieDB at 3f9c2a1, or +dirty for your own folder with changes), so every
+    job says which code it ran."""
+    own = script.command.source.kind == contract.HOPPER
+    commit = None if own else repo.describe(script.folder)
     return f"{script.label} at {commit}" if commit else script.label
 
 

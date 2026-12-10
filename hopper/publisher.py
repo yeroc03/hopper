@@ -44,7 +44,7 @@ from . import fsops, jobs
 from .config import Config
 from .db import Database
 from .model import FileState, Job, JobFile, Outcome, DryStatus
-from .scripts import NONE
+from .contract import NONE
 
 WHY = "why.txt"
 WHY_SPARE = "why.hopper.txt"     # if an input is itself called why.txt

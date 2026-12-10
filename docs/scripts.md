@@ -1,168 +1,167 @@
-# Writing modules and scripts
+# Writing processors and postprocessors
 
 A hopper does two kinds of work:
 
-- a **process module** turns raw arrivals into finished files. hopper runs
-  its `process.sh` with an input folder and an output folder, and nothing
-  else. What it moves into the output goes to the hopper's output folder;
-  what it leaves goes to the unprocessed folder (`_unprocessed/movies-0017`),
-  raw.
-- **postprocess steps** act *around* the files once they're placed:
-  delete the originals, clean up leftovers, notify, refresh a library. They
-  never rename or change a placed file.
+- a **processor** turns raw arrivals into finished files. hopper runs its
+  `process` with an input folder and an output folder, and nothing else.
+  What it moves into the output goes to the hopper's output folder; what it
+  leaves goes to the unprocessed folder (`_unprocessed/movies-0017`), raw.
+- **postprocessors**, the steps, act *around* the files once they're
+  placed: delete the originals, clean up leftovers, notify, refresh a
+  library. They never rename or change a placed file.
 
 hopper does the rest: watching, batching, copying, placing without
 overwriting, recording, retrying, cleaning up after tool containers.
 
-Often you don't need to write anything: hopper's library can file,
-rename and sort by template (`copy`, `move`, `rename`), and its built-in
-steps delete originals, throw away junk and notify. [builtins.md](builtins.md)
-has all of it. This page is for when you do. Every setting named here is
-in [parameters.md](parameters.md); [examples.md](examples.md) puts them
+Often you don't need to write anything: hopper's own processor, `move`,
+files, renames and sorts by template, and its own steps delete originals,
+throw away junk and notify. [builtins.md](builtins.md) has all of it. This
+page is for when you do. Every setting named here is in
+[parameters.md](parameters.md); [examples.md](examples.md) puts them
 together.
 
-## The one contract
+## Where code comes from: sources
+
+`HOPPER_PROCESS` is one command: the processor, then its arguments, as in a
+shell. `HOPPER_POSTPROCESS` is the steps, each a command, separated by `;`
+or new lines. The first word of each command is its **source**, where the
+code comes from:
+
+| First word | Is | Example |
+|---|---|---|
+| a bare word | hopper's own: `move` (also `copy`, `cp`, `mv`, `rename`; `none` is `move ""`), the steps `delete`, `cleanup`, `notify`, `jellyfin`, `webhook` | `copy *.mkv {parent}/{name}` |
+| an address | a repository, at `@` a tag, branch or commit (without `@`, its default branch): hopper clones it | `https://gitea.home.lan/hopper-processor/filebot.git@v1.0 TheMovieDB` |
+| a path | a folder (a processor) or a file (a step), mounted into the hopper at its own path: run as it is | `/volume1/docker/hopper/dev/filebot TheMovieDB` |
+
+Any address git clones is a repository: `https://`, `ssh://`, `git@host:`
+and `file:///volume1/git/filebot.git` (a mirror on the NAS) alike.
+
+```yaml
+HOPPER_PROCESS: ${REPO}/hopper-processor/filebot.git@v1.0 TheMovieDB "{ny} {vf}"   # movies
+HOPPER_PROCESS: ${REPO}/hopper-processor/filebot.git@v1.0 TheTVDB "{ny}/{n} - {s00e00} - {t}"
+HOPPER_POSTPROCESS: cleanup; ${REPO}/hopper-postprocessor/calibre-add.git@v1; notify
+```
+
+What a hopper wants done is the arguments, so one processor serves several
+hoppers. What a processor needs to run at all (an image, a license, a CPU
+limit) is its environment, set in compose. Secrets go in the environment,
+never in arguments: arguments are written to the job's log and shown in the
+web UI.
+
+Unset, `HOPPER_PROCESS` is `move`: every file placed as it arrived. Unset
+(or `none`), `HOPPER_POSTPROCESS` is no steps.
+
+**Where they're kept.** Gitea's organizations hold one repository each:
+`hopper-processor` the processors (`filebot`, `beets`), and
+`hopper-postprocessor` the postprocessors (`calibre-add`, `print`). One
+variable in the stack's env file, `REPO=https://gitea.home.lan`, names the
+server, so a stack moves to another one by changing a line.
+
+**Putting them in place.** Before anything runs, when the manager starts
+(and every scan until it works), hopper puts the code where it always runs
+it from, made afresh each time ([setup](#setup)):
 
 ```
-process.sh INPUT OUTPUT [arguments]
+data/process            -> the processor's folder
+data/postprocess/NAME   -> each step that's a script, by its name
 ```
 
-A module is a folder, mounted at `/process`, with one `process` file at its
-top (`process.sh`, or `process.py`, or any language with a `#!` line).
-hopper runs that file and nothing else in the folder; everything beside it
-is the module's own business:
+In the container, `/process` and `/postprocess` link there, so `ls
+/process` shows what runs. A job runs from its own copy of the processor
+(taken when it starts, kept in the job folder as `.control/processor`), so
+a new version mid-job changes nothing for that job, and a job cut off by a
+restart runs again with the copy it started with. The copy's checksum is
+recorded with the job (`hopper job`).
+
+## A processor
 
 ```
-hopper-filebot/                  hopper-ffmpeg/
-  process.sh   (what hopper runs)  process.sh    (what hopper runs)
+process INPUT OUTPUT [arguments]
+```
+
+A processor is a folder (a repository of its own) with one executable,
+`process`, at its top. hopper runs that file and nothing else in the
+folder; everything beside it is the processor's own business:
+
+```
+filebot/                         ffmpeg/
+  process      (what hopper runs)  process       (what hopper runs)
   test.sh      (stand-ins)         ffmpeg.sh     (one video)
   _hopper.sh   (the adapter)       test.sh
-  README.md                        _hopper.sh, _each.py
-                                   README.md
+  hopper.toml  (what it is)        _hopper.sh, _each.py
+  README.md                        README.md
 ```
 
 **Start from the template.** `template/` in hopper's repository is a
-module that works as it is (it places every file as it arrived): copy it,
-then replace the work at the bottom of `process.sh` with yours. Its
-`_hopper.sh` is the adapter that lets the same `process.sh` run under
-hopper and by hand, run tool containers, and hand files one at a time to a
-script that only knows about one file. See [The template](#the-template).
-
-**`HOPPER_PROCESS` names what runs, then its arguments**, as in a shell.
-Its first word:
-
-| First word | Runs |
-|---|---|
-| `.` (or `process`, or the file's own name, `process.sh`) | the module at `/process` |
-| `copy`, `move`, `rename` | the library's `move` ([builtins.md](builtins.md#move-copy-rename)); no module needed |
-| `none` (or `null`) | nothing: every file is set aside ([builtins.md](builtins.md#none)) |
-
-Unset, it's `.`: a hopper with a module mounted needs no `HOPPER_PROCESS`
-at all, unless the module takes arguments. What a hopper wants done is
-those arguments, so one module serves several hoppers:
-
-```yaml
-HOPPER_PROCESS: '. TheMovieDB "{ny} {vf}"'                  # movies
-HOPPER_PROCESS: '. TheTVDB "{ny}/{n} - {s00e00} - {t}"'     # tv
-```
-
-What a module needs to run at all (an image, a license, a CPU limit) is its
-environment, set in compose. Secrets go in the environment, never in
-arguments: arguments are written to the job's log.
+processor that works as it is (it places every file as it arrived): copy
+it, make it a repository in `hopper-processor`, then replace the work at
+the bottom of `process` with yours. Its `_hopper.sh` is the adapter that
+lets the same `process` run under hopper and by hand, run tool containers,
+and hand files one at a time to a script that only knows about one file.
+See [The template](#the-template). `tools/adapter PROCESSOR...` copies
+hopper's current adapter into your processors' clones.
 
 **Any language.** hopper reads the `#!` line itself and runs that
 interpreter, so a script copied over SMB without its execute bit still
 runs. No `#!` line means bash. The image has bash and Python 3; for
 anything else, run a tool container (below).
 
-**A module can be a repo.** Clone it on the NAS and mount the clone at
-`/process`, or let hopper clone it ([below](#a-module-from-git)).
-`tools/module-repo hopper-filebot DEST`
-makes (or refreshes) a module's repository from hopper's copy in
-`examples/modules`, adding the LICENSE and refreshing the adapter from
-`template/`. A job runs from its own copy of the module (taken when it
-starts, kept in the job folder as `.control/module`), so pulling a new
-version mid-job changes nothing for that job, and a job cut off by a
-restart runs again with the copy it started with. The copy's checksum is
-recorded with the job (`hopper job`).
+**`hopper.toml`**, optional, says what the processor is, for the boards
+that draw it (hopper's web UI and hopper-yard's):
 
-## A module from git
-
-`HOPPER_PROCESS_REPO` names the module's repo, then `@` and a tag, branch
-or commit (without `@`, the default branch):
-
-```yaml
-    environment:
-      HOPPER_PROCESS_REPO: https://gitea.home.lan/doug/hopper-filebot.git@v1.3
+```toml
+consumes = true        # its inputs become something new (an mkv in, an mp4 out):
+                       # the board paints its sleeve red
+[needs]
+docker = true          # it runs tool containers: the hopper needs Docker's socket
 ```
 
-For a private repo, a read-only token in the stack's env file, beside the
-group's other secrets (or `HOPPER_GIT_TOKEN_FILE`, a file holding it):
+What it doesn't say, nobody assumes. hopper-yard's form reads the rest of
+the file (the arguments and options it takes).
 
-```
-HOPPER_GIT_TOKEN=3f9a...          # stack.env
-```
+## Setup
 
-There's only ever one repo, the one the setting names, in one of two places:
+What setup does with each source:
 
-| `/process` | The repo | Whose |
+| Source | Processor | Step |
 |---|---|---|
-| nothing mounted (or an empty folder) | `/data/process`, with `/process` a link to it | hopper's: it clones it, checks out the pin, and deletes and clones it again if the setting names a different repo |
-| a clone mounted there | the clone | yours: never deleted, reset or replaced |
+| hopper's own | `move`, in the image's library | `delete` and `cleanup` are done by hopper itself; `notify`, `jellyfin` and `webhook` are in the library |
+| a repository | hopper's clone, `data/sources/NAME-ID`: the folder | the executable in the clone named like the repository (`print/print`) |
+| a path | the folder | the file |
 
-When the hopper starts (and every scan after that until it works), it
-fetches the setting's branches and tags (into `refs/hopper/...`, never
-your own branches, tags or remotes) and compares:
+One clone per address and ref: a changed setting is a new clone, and
+clones no setting names any more are removed. A repository is fetched each
+time the hopper starts, its branches and tags into `refs/hopper/...`, and
+the pin's commit checked out: a tag or commit never moves, a branch is
+followed when the hopper restarts (`@main` and a restart run the latest
+push; pin a tag to hold still). Without the network, the commit already
+checked out runs, and the history says so; without a clone, setup fails.
 
-| Found | What hopper does |
-|---|---|
-| its own clone: missing, or a different repo | clones it |
-| its own clone: the same repo | checks out the pin's commit |
-| its own clone, no network | runs what's checked out, if it's the setting's URL; otherwise no module |
-| mounted, not a git repo | error: no module |
-| mounted, a different repo | error: no module |
-| mounted, at the pin, clean | runs it |
-| mounted, behind the pin, clean | fast-forwards it (`merge --ff-only`, as `git pull` would), runs it |
-| mounted read-only (`:ro`), behind the pin | runs it as it is, and says so (it can't fetch or fast-forward) |
-| mounted, ahead, dirty or diverged | runs it as it is: **dev code** |
-| mounted, no network | runs it as it is, and says so |
+Then setup checks what's in place: the processor has its `process`, every
+step its file. Until all of it is there, the hopper waits ("no script",
+with the reason, and one alert), and tries again every scan. Nothing it
+made before is ever run in the meantime: a job cut off by a restart reruns
+from its own copy.
 
-A mounted clone is compared **without writing to it**: hopper reads the
-pin's commit from the remote (`git ls-remote`) and checks it against what
-the clone already has. So a read-only mount, as the modules have always
-been mounted, works: at the pin or ahead of it there's nothing to write.
-hopper writes into your clone only to fetch a pin it doesn't have yet, or
-to fast-forward it. `/postprocess` is untouched by the setting: mount it
-as before, or not at all if all you used it for was the module's own
-steps ([below](#postprocess-steps)).
-
-"The same repo" means shared history, not the same URL: Gitea over HTTPS,
-an SSH URL and a `file:///volume1/git/...` mirror of it are one repo. A
-fork shares the history, so it counts as ahead or diverged: dev code.
-
-- **No module** is the usual "no script": files wait, an alert goes out,
-  and the check is tried again every scan. A job cut off by a restart
-  doesn't need the module: it reruns from its own copy.
-- **Dev code** sends one alert ("running dev code"), and the check is in
-  the history (`hopper history`).
 - **Every job** names the commit it ran in its "job started" line:
-  `process.sh at 3f9c2a1`, or `at 3f9c2a1+dirty` with uncommitted changes
-  (untracked files count: they're copied into the job too). This is so for
-  any module that's a git clone, with the setting or without it.
-- **Updating**: a tag or commit never moves. A branch is followed when the
-  hopper starts, so `@main` and a restart run the latest push; pin a tag to
-  hold still.
-- **The token** is sent as an HTTP header (Gitea takes a token as the
-  password of basic authentication), through git's environment: never in
-  the URL, which is shown in the web UI, nor on a command line. `file://`
-  and public repos need none.
+  `filebot TheMovieDB at 3f9c2a1`, or, for a folder of yours that's a git
+  checkout with uncommitted changes, `at 3f9c2a1+dirty` (untracked files
+  count: they're copied into the job too). The web UI shows the commit
+  beside the processor.
+- **The token**, for private repositories: `HOPPER_GIT_TOKEN` in the
+  stack's env file, beside the group's other secrets (or
+  `HOPPER_GIT_TOKEN_FILE`, a file holding it), a Gitea token that can read
+  them. It's sent as an HTTP header (Gitea takes a token as the password of
+  basic authentication), through git's environment: never in the address,
+  which is shown in the web UI, nor on a command line. Public and `file://`
+  repositories need none.
 
-Production is the first row: nothing mounted, a tag pinned. Development is
-a mounted clone: edit, `hopper dry-run`, repeat; the alert and the history
-say you're on dev code until you commit, push, tag, bump the pin and remove
-the mount.
+Production is a tag pinned. Development is a folder: clone the processor
+somewhere on the NAS, mount it at its own path, name the folder in
+`HOPPER_PROCESS`, then edit, `hopper dry-run`, repeat; commit, push, tag
+and name the repository again when it's done.
 
-## What process.sh gets
+## What process gets
 
 The working directory is the job folder (`.hopper/movies/movies-0017`):
 
@@ -204,7 +203,7 @@ which a move or rename inside the job folder keeps. That's why:
   it never sees.
 
 **Be sloppy with `input/`, careful with `output/`, and never tidy up.** A
-module works on a throwaway copy, so it can leave files behind (they're
+processor works on a throwaway copy, so it can leave files behind (they're
 gathered for it), write temp files anywhere outside `output/` (they're
 thrown away with the job folder), change files in place, or crash halfway:
 the originals are never touched. Its care goes into two things:
@@ -212,7 +211,7 @@ the originals are never touched. Its care goes into two things:
 1. `output/` is its one promise. Everything in it is placed, so it holds
    finished files only, moved there, not copied.
 2. It never cleans up after itself. An input it deletes counts as consumed
-   (made into something), so a module that ends with `rm -rf "$1"/*` makes
+   (made into something), so a processor that ends with `rm -rf "$1"/*` makes
    every file it didn't use look used: nothing goes to unprocessed, and with
    `delete` set, those originals are gone. Leave what you didn't use; the
    `cleanup` step decides what's junk. Good scripts usually tidy; here it's
@@ -227,15 +226,15 @@ printf '%s\t%s\n' "Some.Release/sample.mkv" "a sample, not the film" >> "$job/.r
 
 The path is relative to `input/`; a backslash, tab or newline in it is
 written `\\`, `\t`, `\n`. The reason goes into `why.txt`, the database and
-`hopper job`, as `process.sh: a sample, not the film`.
+`hopper job`, as `filebot: a sample, not the film`.
 
 **Exit code 0** means "done": `output/` is placed, leftovers go to
 unprocessed. **Anything else** means "this went wrong": nothing is placed,
-and every input goes to unprocessed raw, with the module's last line of
+and every input goes to unprocessed raw, with the processor's last line of
 output as the reason. A tool that matched nothing isn't a failure: exit 0
-and leave the files (the FileBot module does this).
+and leave the files (the FileBot processor does this).
 
-**Timeouts.** A module running longer than `HOPPER_PROCESS_TIMEOUT_MINUTES`
+**Timeouts.** A processor running longer than `HOPPER_PROCESS_TIMEOUT_MINUTES`
 (default 120; 0 means no limit) is stopped, its tool containers removed,
 and the job fails.
 
@@ -247,24 +246,25 @@ anything else set in compose is there), without hopper's own settings, plus
 the job's: `HOPPER_ENABLED` (1), `HOPPER_NAME`, `HOPPER_JOB`,
 `HOPPER_JOB_DIR`, `HOPPER_LABEL`, `HOPPER_CONTAINER`, `HOPPER_USER`,
 `HOPPER_WORKSPACE`, `HOPPER_LIBRARY_DIR`, `HOPPER_DRY_RUN`,
-`HOPPER_SCRIPT_DIR` (the job's copy of the module) and `TMPDIR`.
+`HOPPER_SCRIPT_DIR` (the job's copy of the processor) and `TMPDIR`.
 [parameters.md](parameters.md#5-what-hopper-sets-for-scripts) says what
-each is. A module reads them through `_hopper.sh` (next), so it runs by
+each is. A processor reads them through `_hopper.sh` (next), so it runs by
 hand too.
 
 ## The template
 
-`template/` holds four files:
+`template/` holds five files:
 
 | File | |
 |---|---|
-| `process.sh` | what hopper runs: yours to change. As it comes, it places every file as it arrived |
-| `test.sh` | stand-ins for hopper's variables, for running by hand; your module's own settings go here too |
-| `_hopper.sh` | the adapter. Never edit it: it's the same file in every module (a test in hopper's repository checks) |
+| `process` | what hopper runs: yours to change. As it comes, it places every file as it arrived |
+| `test.sh` | stand-ins for hopper's variables, for running by hand; your processor's own settings go here too |
+| `_hopper.sh` | the adapter. Never edit it: it's the same file in every processor (`tools/adapter` copies it in) |
 | `_each.py` | runs a script once per file, for `each_file`. Never edit it either |
+| `README.md` | what a processor is and does; replace it with yours |
 
-`process.sh` starts by sourcing the adapter, then shifts INPUT and OUTPUT
-away, so `"$@"` is the module's arguments:
+`process` starts by sourcing the adapter, then shifts INPUT and OUTPUT
+away, so `"$@"` is the processor's arguments:
 
 ```bash
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -279,23 +279,23 @@ shift 2
 | `input`, `output` | the two folders, as absolute paths |
 | `job` | the job folder: `HOPPER_JOB_DIR`, or by hand the folder `input` and `output` sit in |
 | `user`, `label`, `container` | for `docker run --user`, `--label`, `--name` |
-| `workspace` | `HOPPER_WORKSPACE`: what the module keeps between jobs (FileBot's cache) |
+| `workspace` | `HOPPER_WORKSPACE`: what the processor keeps between jobs (FileBot's cache) |
 | `in_job PATH` | where a tool container sees `PATH`, with the job folder mounted at `/scratch/job` |
 | `each_file SCRIPT [args]` | runs `SCRIPT FILE OUTDIR [args]` once per file (below) |
 | `notify [--type TYPE] TITLE [BODY]` | a message, where the hopper sends its own; by hand it's printed (below) |
 
 Under hopper, `HOPPER_ENABLED` is 1 and these come from hopper's variables.
-By hand they come from `test.sh` (see [Testing a module by
-hand](#testing-a-module-by-hand)). Helpers live beside `process.sh`
-(`$here`): under hopper that's the job's copy of the module.
+By hand they come from `test.sh` (see [Testing a processor by
+hand](#testing-a-processor-by-hand)). Helpers live beside `process`
+(`$here`): under hopper that's the job's copy of the processor.
 
 Then the work, in one of three shapes.
 
-### Right in process.sh
+### Right in process
 
 As the template does, or anything else in bash. Using `move` from your own
-module: `HOPPER_LIBRARY_DIR` is hopper's library, so a module can do its
-own work and leave the filing to `move`
+processor: `HOPPER_LIBRARY_DIR` is hopper's library, so a processor can do
+its own work and leave the filing to `move`
 ([builtins.md](builtins.md#move-copy-rename)), with the same rules a
 hopper's `HOPPER_PROCESS` would take:
 
@@ -305,11 +305,11 @@ cd "$input"
 find . -type f -name '* *' -print0 | while IFS= read -r -d '' f; do
     mv "$f" "$(dirname "$f")/$(basename "$f" | tr ' ' '.')"     # a rename keeps the inode
 done
-"${HOPPER_LIBRARY_DIR:?}/process/move.py" "$input" "$output" "{mtime:%Y/%m}/{name}"
+"${HOPPER_LIBRARY_DIR:?}/processors/move/process" "$input" "$output" "{mtime:%Y/%m}/{name}"
 ```
 
 (Its `test.sh` sets `HOPPER_LIBRARY_DIR` to a checkout of hopper's
-`scripts/` folder for runs by hand.)
+`library/` folder for runs by hand.)
 
 ### One file at a time: each_file
 
@@ -321,7 +321,7 @@ SCRIPT FILE OUTDIR [arguments]
 ```
 
 `FILE` is one file, in the job's `input/`; `OUTDIR` is an empty folder of
-its own. `process.sh` hands every file to it, in name order:
+its own. `process` hands every file to it, in name order:
 
 ```bash
 each_file "$here/ffmpeg.sh" "$@"
@@ -343,7 +343,7 @@ scripts that stamp a time give every file of a job the same one. It
 returns 0 unless something went wrong beyond a single file.
 
 A single-file tool from another repository fits here as it is. A minimal
-one, a whole module with the template's `process.sh` ending in
+one, a whole processor with the template's `process` ending in
 `each_file "$here/upper.sh"`:
 
 ```bash
@@ -361,7 +361,7 @@ redoes one file rather than a batch.
 ### With a tool from Docker
 
 hopper's image has no FileBot, no encoder, no tagger, and doesn't need them:
-a module borrows a tool from Docker for the length of the job.
+a processor borrows a tool from Docker for the length of the job.
 
 ```bash
 inside=$(in_job "$input")               # where the container sees INPUT and OUTPUT
@@ -391,14 +391,14 @@ docker run --rm --label "$label" --name "$container-tool" --user "$user" \
   (`--cpus "$FFMPEG_CPUS"`), so each hopper can set its own.
 
 Run it in the foreground (no `-d`) so its output lands in the job's log and
-`process.sh` waits for it. A hopper whose module starts tool containers
-needs Docker's socket mounted; one that doesn't (`copy`, `move`, `rename`)
-doesn't. `hopper-archive` in `examples/modules` is the smallest module of
-this shape, the one to copy.
+`process` waits for it. A hopper whose processor starts tool containers
+needs Docker's socket mounted (its `hopper.toml` says `docker = true`); one
+that doesn't (`move`) doesn't. `archive` is the smallest processor of this
+shape, the one to copy.
 
 ### Saying something: notify
 
-A module that wants to tell you something (two candidates and no way to
+A processor that wants to tell you something (two candidates and no way to
 choose, a license about to run out) uses `notify`, from `_hopper.sh`:
 
 ```bash
@@ -412,43 +412,29 @@ that can't be sent never stops the script. `TYPE` is `info` (the default),
 `success`, `warning` or `failure`; with one argument, that's the whole
 message. [notifications.md](notifications.md) has the rest.
 
-## Postprocess steps
+## Postprocessors: the steps
 
 ```
-SCRIPT UNPROCESSED OUTPUT CHANGES [arguments]
+STEP UNPROCESSED OUTPUT CHANGES [arguments]
 ```
 
-`HOPPER_POSTPROCESS` lists the steps, in order: `cleanup *.nfo; notify
-problems; delete`. Each is a built-in, a script in `/postprocess`, one of
-the module's own, or one from the library. Process is one transformation,
-so it's one module;
-postprocess is several reactions, so it's a folder you fill: without the
-setting, every script in `/postprocess` runs, in name order, like
-`run-parts` (`10-x.sh` before `90-y.sh`), and among named steps `*` stands
-for that whole folder (`cleanup; *; delete`). `none` means no steps.
+`HOPPER_POSTPROCESS` lists the steps, in the order they run: `cleanup
+*.nfo; notify problems; delete`. Each is hopper's own (a bare word), a
+repository, or a file, named by its source like a processor
+([above](#where-code-comes-from-sources)); `none` (or unset) means no
+steps. A process is one transformation, so it's one processor; postprocess
+is several reactions, each its own postprocessor, so a hopper picks the
+ones it wants.
 
-**A module's own steps.** A step that belongs with a module (books'
-`calibre-add`, which only makes sense after ebook-tools has run) lives in
-the module, in a `postprocess/` folder beside `process.sh`, and is
-versioned with it: the same repo, the same pin. A named step is looked for
-in this order:
+**A postprocessor** is a repository of its own in `hopper-postprocessor`,
+with one executable named like the repository at its top: `print` holds
+`print`, `calibre-add` holds `calibre-add`. Named by a file instead
+(`/volume1/docker/hopper/dev/stash.py`), the step is called by the file's
+name. Two steps can't share a name, and a step can't take the name of one
+of hopper's own. A processor carries no steps: what belongs after it is a
+postprocessor of its own, named where it's wanted.
 
-1. `/postprocess`: yours, so yours win (`hopper check` says when one of
-   yours hides one of the module's);
-2. the module's `postprocess/`;
-3. hopper's library.
-
-A module's steps run only when they're named: unset, or `*`, is still
-every script in `/postprocess`, so a module never adds a step you didn't
-ask for. They run from the job's own copy of the module, kept past
-publishing until the job is done (`data/steps/movies-0017/`), so a step is
-the same code as the process that ran, even if the module moved on in
-between (a new pin, a restart, an edit to a mounted clone). Postprocess run
-again later (`hopper post`) uses the module as it is then. Nothing needs
-mounting at `/postprocess` for them, so a module from git
-([above](#a-module-from-git)) brings its steps with it.
-
-**The built-ins**, `delete [globs]` (this job's originals, from the input
+**hopper's own**, `delete [globs]` (this job's originals, from the input
 folder) and `cleanup [globs]` (this job's junk leftovers, from the
 unprocessed folder), are done by hopper itself, because only hopper knows
 each file's identity. With the library's `notify`, `jellyfin` and
@@ -456,7 +442,7 @@ each file's identity. With the library's `notify`, `jellyfin` and
 hopper consume its input: a hopper fed by another hopper usually has it,
 so the hand-off folder empties as it goes.
 
-**A script** gets:
+**A step** gets:
 
 - `UNPROCESSED`: this job's folder in the unprocessed folder
   (`_unprocessed/movies-0017`). It may not exist: a job that left nothing
@@ -483,15 +469,15 @@ so the hand-off folder empties as it goes.
   the original had left the input folder), `trashed` (deleted by an
   earlier step), `cleared` (taken out of `UNPROCESSED` by hand since: only
   when the postprocess runs again later), `retried`, and for files the
-  module made: `extra`, `extra-duplicate`, `extra-unprocessed` (its name
+  processor made: `extra`, `extra-duplicate`, `extra-unprocessed` (its name
   was taken by a different file, so it's kept in `UNPROCESSED/_extras/`),
   `extra-trashed` and `extra-cleared`.
 
-Its environment: as for `process.sh` (without `HOPPER_JOB_DIR` and `TMPDIR`),
+Its environment: as for `process` (without `HOPPER_JOB_DIR` and `TMPDIR`),
 plus `HOPPER_RESULT` (`ok` or `failed`) and `HOPPER_REASON` (why it
 failed). Don't rely on the working directory.
 
-**The rules.** A script may delete files from `UNPROCESSED` and nothing
+**The rules.** A step may delete files from `UNPROCESSED` and nothing
 else: hopper notes each one as `trashed`, rewrites `why.txt` and `CHANGES`
 for the next step, and removes the folder once it's empty. Deleting
 anywhere else is hopper's job (`delete`).
@@ -507,39 +493,41 @@ failures), one after another, each limited to
 `HOPPER_POSTPROCESS_TIMEOUT_SECONDS` (default 300). One failing doesn't
 stop the next or undo anything. They may run twice (`hopper post
 movies-0017` runs them again, and an interrupted one runs again after a
-restart), so make them safe to repeat.
+restart), so make them safe to repeat. A step whose file has gone since
+setup is noted and skipped, with an alert.
 
 ## What ships in the image
 
-[builtins.md](builtins.md): `move` (also `copy` and `rename`) and `none`
-for process; `delete`, `cleanup`, `notify`, `jellyfin`, `webhook` and `*`
-for postprocess.
+[builtins.md](builtins.md): the processor `move` (also `copy`, `cp`, `mv`,
+`rename`, and `none`), and the steps `delete`, `cleanup`, `notify`,
+`jellyfin` and `webhook`.
 
-**Example modules** (in the repository, `examples/modules`, each with a
-README and a `test.sh`): `hopper-filebot` (movies and TV), `hopper-beets`
-(music), `hopper-wrtag` (music, stricter), `hopper-ebooks` (books, with a
-`calibre-add` postprocess script), `hopper-ffmpeg` (re-encoding, a file at
-a time) and `hopper-archive` (a `.tar.gz` per arrival: the smallest tool
-container). Each could be a repo of its own.
+**The owner's processors** are repositories of their own, in
+`hopper-processor` (and on GitHub as `hopper-NAME`), each with a README, a
+`test.sh` and a `hopper.toml`: `filebot` (movies and TV), `beets` (music),
+`wrtag` (music, stricter), `ebooks` (books), `ffmpeg` (re-encoding, a file
+at a time) and `archive` (a `.tar.gz` per arrival: the smallest tool
+container). Postprocessors, in `hopper-postprocessor`: `calibre-add` (books
+into a Calibre library) and `stash`. Each is tested in its own repository.
 
-## Testing a module by hand
+## Testing a processor by hand
 
-A module runs without hopper: give it two folders side by side, and look
-at what it did. That's all a test needs, because a module's whole job is to
-move what it finished from one folder to the other.
+A processor runs without hopper: give it two folders side by side, and look
+at what it did. That's all a test needs, because a processor's whole job is
+to move what it finished from one folder to the other.
 
 ```bash
 mkdir -p /volume1/tmp/t/input /volume1/tmp/t/output
 cp ~/samples/movies/* /volume1/tmp/t/input/
 sudo FILEBOT_LICENSE=/volume1/docker/hopper/filebot.psm \
-    ./process.sh /volume1/tmp/t/input /volume1/tmp/t/output TheMovieDB "{ny} {vf}"
+    ./process /volume1/tmp/t/input /volume1/tmp/t/output TheMovieDB "{ny} {vf}"
 ls -R /volume1/tmp/t
 ```
 
 - What's in `output/` is what hopper would place; what's still in
-  `input/` is what hopper would set aside, with any reasons the module gave
-  in `/volume1/tmp/t/.reasons`. The module moves your samples, so copy
-  them in again for each try.
+  `input/` is what hopper would set aside, with any reasons the processor
+  gave in `/volume1/tmp/t/.reasons`. The processor moves your samples, so
+  copy them in again for each try.
 - A script run by `each_file` can be tried on one file the same way:
   `sudo ./ffmpeg.sh /volume1/tmp/t/input/clip.mkv /volume1/tmp/t/output`.
 - The two folders sit side by side because a tool container mounts the
@@ -549,8 +537,8 @@ ls -R /volume1/tmp/t
   you: `test.sh` takes the user who ran `sudo`.
 
 **`test.sh`** is how this works. Under hopper, `HOPPER_ENABLED` is 1 and
-hopper's variables are set. Run by hand, `_hopper.sh` sources the module's
-`test.sh`, which sets the same variables to stand-ins:
+hopper's variables are set. Run by hand, `_hopper.sh` sources the
+processor's `test.sh`, which sets the same variables to stand-ins:
 
 ```bash
 # test.sh (excerpt)
@@ -561,12 +549,13 @@ export HOPPER_WORKSPACE=${HOPPER_WORKSPACE:-/tmp/hopper-test-workspace}
 export FILEBOT_LICENSE=${FILEBOT_LICENSE:-}
 ```
 
-Every module has one, beside its `process.sh`, with the module's own
+Every processor has one, beside its `process`, with the processor's own
 settings in it. Each line keeps a value you give on the command line, so a
 real license or a test image goes there, after `sudo` (which drops your
-environment): `test.sh` is committed, so it never holds a secret. A module
-run by hand without a `test.sh` says so and stops.
+environment): `test.sh` is committed, so it never holds a secret. A
+processor run by hand without a `test.sh` says so and stops.
 
-Then try it through a real hopper without placing anything:
-`hopper dry-run --process '. TheMovieDB "{ny} {vf}"' --wait`
-([examples.md](examples.md#13-trying-things-dry-runs)).
+Then try it through a real hopper without placing anything: `hopper dry-run
+--process 'filebot TheMovieDB "{ny} {vf}"' --wait` (the hopper's processor,
+by its name, with other arguments;
+[examples.md](examples.md#13-trying-things-dry-runs)).

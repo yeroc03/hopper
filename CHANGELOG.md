@@ -3,7 +3,57 @@
 What changed in each version, and what to do when upgrading. The docs
 describe the current version only; this is where the older names live.
 
-## Unreleased
+## 0.8.0: processors and postprocessors, named by their sources
+
+**A hopper says exactly where its code comes from.** The first word of
+`HOPPER_PROCESS`, and of each step in `HOPPER_POSTPROCESS`, is its source:
+a bare word is hopper's own (`move`, also `copy`, `cp`, `mv`, `rename`, and
+`none`, which is `move ""`; the steps `delete`, `cleanup`, `notify`,
+`jellyfin`, `webhook`), an address a repository at `@` a tag, branch or
+commit, which hopper clones into its data folder, a path a folder (a
+processor) or a file (a step), mounted at its own path. "Module" is now
+**processor**; a step's code is a **postprocessor**. Setup puts them in
+place before anything runs (`data/process`, `data/postprocess`, linked from
+`/process` and `/postprocess`), afresh each time, and the hopper waits ("no
+script", with the reason) until it can. What a hopper is lives in one
+module, `hopper.contract`, which hopper-yard and hop use too.
+
+Upgrading, for each hopper:
+
+| Was | Now |
+|---|---|
+| `HOPPER_PROCESS: . ARGS` with a module mounted at `/process` | `HOPPER_PROCESS: ${REPO}/hopper-processor/NAME.git@TAG ARGS`, and no mount; or the folder's path, mounted at its own path, for one you're working on |
+| `HOPPER_PROCESS_REPO: URL@TAG` | that, as `HOPPER_PROCESS`'s first word |
+| `HOPPER_PROCESS` unset (`.`) | unset is now `move`: every file placed as it arrived |
+| a module's `process.sh` (any `process.*`) | an executable `process`, no suffix |
+| a module's `postprocess/` steps (`calibre-add`) | a postprocessor of its own: `${REPO}/hopper-postprocessor/calibre-add.git@TAG` |
+| your steps mounted at `/postprocess`, named or `*` | each named by its source: a repository, or a file's path |
+| `HOPPER_POSTPROCESS` unset (every script in `/postprocess`) | no steps |
+| `HOPPER_PROCESS_DIR`, `HOPPER_POSTPROCESS_DIR` | gone |
+| `HOPPER_LIBRARY_DIR` `/usr/share/hopper/scripts` | `/usr/share/hopper`: `processors/move`, `postprocessors/` |
+| `null`, `gotify`, `.`, `*` | unknown words now: `none`, `notify`, a source, a step named by its source |
+
+`.env` gains `REPO` (the Gitea that holds `hopper-processor` and
+`hopper-postprocessor`) and `GIT_TOKEN`, passed as `HOPPER_GIT_TOKEN`.
+`hopper check` says what each source will run, and warns about a
+repository not cloned yet.
+
+- **A processor says what it is** in an optional `hopper.toml`:
+  `consumes = true` (its inputs become something new) and `[needs] docker
+  = true`. The web UI paints a consuming processor's sleeve red, and shows
+  where the processor comes from and the commit it's at.
+- **The web UI's `status`** gives the processor and steps as objects
+  (`label`, `written`, `name`, `kind`, `source`; the processor's `consumes`
+  and `commit`), not lists of words; `module` is gone.
+- **Gone with the old way**: `examples/modules` (the processors are
+  repositories of their own, tested there), their stand-ins in
+  `tests/bin`, and `tools/module-repo`; `tools/adapter` copies hopper's
+  current `_hopper.sh` into processors' clones. The template's entry point
+  is `template/process`.
+- `tools/hopper.bash` finds a hopper's container as `hopper-NAME` or
+  `hopper-STACK-NAME` (hopper-yard's).
+
+### Also in 0.8.0
 
 **The web UI's board**: a paused hopper has a white lid over its funnel's
 mouth (was a bar in front of it); an output fills from the moment its job

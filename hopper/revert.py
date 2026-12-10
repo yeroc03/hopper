@@ -3,7 +3,7 @@
 Reverting a job undoes its placing: each file the job put in the output
 folder is set aside **raw** in the job's folder in the unprocessed folder
 (``_unprocessed/movies-0017/``), at the path it arrived with, and ``why.txt``
-says where it was in the library. It's as if the module had left the file: a
+says where it was in the library. It's as if the processor had left the file: a
 leftover like any other, so ``retry`` sends it through again (revert, then
 retry, is "do it again") and you can sort it by hand.
 
@@ -12,18 +12,18 @@ What revert takes, and where it puts it:
 - an input the job **processed** (placed): "raw" means as it arrived, so in order
   (as ``jobs.raw_source`` chooses for any leftover):
 
-  1. the placed file itself, moved, if the module didn't change it (same size and
+  1. the placed file itself, moved, if the processor didn't change it (same size and
      modification time as the original: a FileBot rename);
   2. else a fresh copy of the original, if it's still in the input folder as the
-     job took it, and the placed file (the module's changed copy: beets' tags) is
+     job took it, and the placed file (the processor's changed copy: beets' tags) is
      removed;
   3. else the placed file, moved, changed as it is: it's the only copy left.
 
-- an input the job **consumed** (the module made something from it and deleted
+- an input the job **consumed** (the processor made something from it and deleted
   it, like an encode's source): a fresh copy of the original, if it's still in
   the input folder. The extra it became is reverted too, so the source and its
   encode end up side by side.
-- a file the module **made** (an extra) and the job placed: moved to the job's
+- a file the processor **made** (an extra) and the job placed: moved to the job's
   unprocessed folder under ``_extras/``, as a clashing extra is.
 
 Duplicates placed nothing, and leftovers are already in the unprocessed
@@ -71,7 +71,7 @@ SKIP = "skip"              # nothing to revert: the job placed nothing for it
 # How an input is set aside (a Step's how)
 MOVED = "moved"            # the placed file, as it arrived
 FRESH = "fresh"            # a fresh copy of the original
-CHANGED = "changed"        # the placed file, changed by the module: the original has gone
+CHANGED = "changed"        # the placed file, changed by the processor: the original has gone
 
 FILE = "file"
 EXTRA = "extra"
@@ -84,7 +84,7 @@ class RevertError(Exception):
 @dataclass
 class Step:
     """What revert does (or would do) with one file."""
-    kind: str                       # file (an input) or extra (a file the module made)
+    kind: str                       # file (an input) or extra (a file the processor made)
     path: str                       # an input's path where it arrived; an extra's in output/
     action: str                     # revert | stuck | skip
     library: Optional[str] = None   # where it is in the output folder

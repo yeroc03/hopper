@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """webhook: POST a JSON summary of a job to a URL.
 
-A postprocess script in Python, to show any language works: hopper runs a
+A postprocessor in Python, to show any language works: hopper runs a
 script with the interpreter on its #! line. The URL is this script's first
 argument, or WEBHOOK_URL. The body:
 
@@ -10,7 +10,7 @@ argument, or WEBHOOK_URL. The body:
      "counts": {"processed": 2, "trashed": 1},
      "changes": [{"status": "processed", "from": "...", "to": "..."}, ...]}
 
-hopper postprocess script: $1 = UNPROCESSED, $2 = PROCESSED, $3 = CHANGES.
+a postprocessor: $1 = UNPROCESSED, $2 = PROCESSED, $3 = CHANGES.
 """
 import json
 import os

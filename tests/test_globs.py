@@ -1,9 +1,10 @@
 """Globs: one rule for delete, cleanup and move, the same as pathlib's."""
+import importlib.machinery
 import importlib.util
 import unittest
 from pathlib import PurePosixPath
 
-from helpers import LIBRARY
+from helpers import MOVE
 
 from hopper import globs
 
@@ -34,7 +35,8 @@ CASES = [
 
 
 def load_move():
-    spec = importlib.util.spec_from_file_location("move", LIBRARY / "process" / "move.py")
+    loader = importlib.machinery.SourceFileLoader("move", str(MOVE))
+    spec = importlib.util.spec_from_loader("move", loader)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module

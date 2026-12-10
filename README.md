@@ -1,8 +1,9 @@
 # hopper
 
 A hopper is a container that watches one folder. When new files have
-arrived and the folder has gone quiet, it hands them to a **module** in a
-private job folder, with two folders: `input` and `output`. What the module
+arrived and the folder has gone quiet, it hands them to a **processor** in
+a private job folder, with two folders: `input` and `output`. What the
+processor
 moves to `output` is placed in the **output** folder, never overwriting
 anything. What it leaves is put back raw in the **unprocessed** folder
 (`_unprocessed/movies-0017`), with a note saying why. Then postprocess
@@ -10,9 +11,9 @@ steps act around the result: delete the originals, throw away junk,
 notify, refresh a library. Every step is recorded.
 
 ```
-input folder ──► job: input/ ──[ module ]──► output/ ──► output folder
-                                   │
-                                   └── left in input/ ──► _unprocessed/movies-0017/  (raw, why.txt)
+input folder ──► job: input/ ──[ processor ]──► output/ ──► output folder
+                                    │
+                                    └── left in input/ ──► _unprocessed/movies-0017/  (raw, why.txt)
 ```
 
 It's `tee` for file processing, or a harvester's hopper: what comes in is
@@ -22,7 +23,7 @@ three stages, one turn at a time:
 ```
 while true; do
     wait          # until the folder is quiet
-    process       # copy in, run the module, work out what it did, move out
+    process       # copy in, run the processor, work out what it did, move out
     postprocess   # delete, clean up, notify
 done              # and log every line of it
 ```
@@ -33,16 +34,16 @@ is set aside raw, with the reason. hopper doesn't guess, and nothing is
 lost that you didn't ask to lose.
 
 hopper knows nothing about media. FileBot (movies and TV), beets (music),
-ebook-tools (books) and ffmpeg (encodes) are example modules; the same
+ebook-tools (books) and ffmpeg (encodes) are the owner's processors; the same
 image files phone photos by date, stamps scans, or does anything a script
 can do to a folder. Hoppers combine through folders: one hopper's output is
 the next one's input, and a compose file of hoppers is a pipeline.
 
 - [Examples](docs/examples.md): hoppers to copy, from the smallest to pipelines of several
 - [Parameters](docs/parameters.md): every setting and mount, and where it's set
-- [What ships with hopper](docs/builtins.md): `copy`/`move`/`rename`, `none`, `delete`, `cleanup`, `notify` ...
+- [What ships with hopper](docs/builtins.md): `move` (`copy`, `rename`), `none`, `delete`, `cleanup`, `notify` ...
 - [Notifications](docs/notifications.md): every message a hopper sends, to Gotify, ntfy, Discord, email ... through Apprise: one line in `APPRISE_URLS`
-- [Writing modules](docs/scripts.md): `process.sh INPUT OUTPUT [arguments]`, the template, postprocess steps, tool containers, testing by hand
+- [Processors and postprocessors](docs/scripts.md): where code comes from (a source: hopper's own, a repository, a folder), `process INPUT OUTPUT [arguments]`, the template, steps, tool containers, testing by hand
 - [Design](docs/design.md): how it works and why
 - [Web UI](docs/web.md): one page per group, from its own image: its pipelines side by side, every job's changes, revert
 - [Interface](docs/interface.md): reading and controlling a hopper (the web UI's side)
@@ -51,7 +52,7 @@ the next one's input, and a compose file of hoppers is a pipeline.
 
 ## The smallest hopper
 
-One folder, one library script, a compose service and nothing else:
+One folder, hopper's own processor, a compose service and nothing else:
 
 ```yaml
 services:
@@ -74,15 +75,17 @@ services:
 Photos dropped in `incoming/` end up in `/volume1/photos/processed/2024/07/`,
 by the month each was taken (its modification time); anything already
 filed under the same name with different content goes to
-`/volume1/photos/_unprocessed/photos-NNNN/`. The same script, under the
+`/volume1/photos/_unprocessed/photos-NNNN/`. The same processor, under the
 names `copy`, `move` and `rename`, files by any template of a file's
 folder, name, extension and dates, and routes files by kind with several
 rules.
 
-For your own work, write a module: a folder with a `process.sh` that
-hopper runs as `process.sh INPUT OUTPUT [arguments]`. Copy `template/`
-(it works as it is) and mount the folder at `/process`; `HOPPER_PROCESS`
-is then `.` and the module's arguments, or nothing at all.
+For your own work, write a processor: a repository with an executable
+`process` that hopper runs as `process INPUT OUTPUT [arguments]`. Copy
+`template/` (it works as it is), push it to your Gitea's
+`hopper-processor`, and name it as `HOPPER_PROCESS`'s first word, its
+arguments after: `${REPO}/hopper-processor/sha256.git@v1.0`. hopper clones
+it itself.
 
 ## Two images
 
@@ -91,7 +94,7 @@ from one commit, with one tag:
 
 | Image | Is | Has |
 |---|---|---|
-| `hopper` | a hopper: one per folder | the `hopper` command, git, the docker CLI (modules run tool containers through the NAS's Docker), the library |
+| `hopper` | a hopper: one per folder | the `hopper` command, git (it clones processors), the docker CLI (processors run tool containers through the NAS's Docker), hopper's own processor and steps |
 | `hopper-web` | a group's web UI: one per group | the `hopper-web` command and nothing else: no docker CLI, no git, no shares |
 
 They're separate so the part on the network is the small one, and so that
@@ -104,8 +107,9 @@ each says so rather than guess ([web](docs/web.md#when-the-ui-and-a-hopper-run-d
 The repository's `compose.yaml` runs four hoppers, movies, tv, music and
 books, and the group's web UI. Each hopper watches
 `/volume2/<share>/_download` (Syncthing's folder) and files into `sorted`,
-leaving what it can't sort in `_unsorted`. Their modules are mounted from
-this repo's `examples/modules`.
+leaving what it can't sort in `_unsorted`. Their processors (filebot,
+beets, ebooks) and the books' `calibre-add` step come from your Gitea, as
+`REPO` in `.env` says; each hopper clones what it names.
 
 1. **Get the code.** On the NAS, as an admin user:
 
@@ -113,7 +117,7 @@ this repo's `examples/modules`.
    cd /volume1/docker/hopper
    git clone https://github.com/yeroc03/hopper.git repo
    cd repo
-   cp .env.example .env        # then edit it: PUID, PGID, HOPPERS, tokens, the license
+   cp .env.example .env        # then edit it: PUID, PGID, HOPPERS, REPO, tokens, the license
    ```
 
    `id <media user>` gives PUID and PGID. Nothing else needs making by
@@ -138,7 +142,7 @@ this repo's `examples/modules`.
 
    To pull them from a registry instead (your Gitea's, say), set
    `REGISTRY` and `PULL_POLICY` in `.env` (`.env.example` says how).
-   The tools the modules use are other projects' images, pulled the first
+   The tools the processors use are other projects' images, pulled the first
    time a job needs one: `rednoah/filebot`, `lscr.io/linuxserver/beets`, and
    `ghcr.io/yeroc03/ebook-tools` for books (a fork of ebook-tools with a
    current calibre, at github.com/yeroc03/ebook-tools).
@@ -150,7 +154,7 @@ this repo's `examples/modules`.
    sudo docker compose up -d
    ```
 
-   `check` reads the settings, looks at every folder and the module, tests
+   `check` reads the settings, looks at every folder and the code, tests
    reflinks, and asks Docker whether the shares are mounted at their real
    paths. `FAIL` lines must be fixed; `WARN` lines are worth reading.
 
@@ -163,7 +167,7 @@ this repo's `examples/modules`.
 **Two rules for the mounts**, which `compose.yaml` already follows: mount
 each share **once, whole** (input, output, unprocessed and `.hopper` in one
 mount, so files can move by renaming), and **at the path it has on the
-NAS** (`/volume2/movies:/volume2/movies`), because modules hand those
+NAS** (`/volume2/movies:/volume2/movies`), because processors hand those
 paths to tool containers and Docker reads them on the NAS. Why, and what
 goes wrong otherwise: [Parameters](docs/parameters.md#3-mounts).
 
@@ -184,11 +188,11 @@ in `~/.profile`), then `hopper NAME COMMAND`:
 | `hopper movies status` | what the hopper is doing, the running job, the last job |
 | `hopper movies jobs` | recent jobs |
 | `hopper movies job 17` | every file of movies-0017: where it went, and why |
-| `hopper movies log 17` | what the job's module and steps printed |
+| `hopper movies log 17` | what the job's processor and steps printed |
 | `hopper movies unprocessed` | what's waiting for you in `_unsorted`, and why |
 | `hopper movies waiting` | files waiting for the next job |
 | `hopper movies history` | the timeline |
-| `hopper movies scripts` | what runs (the process and steps), and what's in the library |
+| `hopper movies scripts` | what runs (the processor and steps): where each is from, and where it's in place |
 | `hopper movies pause` / `resume` | stop starting jobs, start again |
 | `hopper movies stop` | stop the running job (its files go to unprocessed) |
 | `hopper movies retry 17` | put that job's leftovers through again (back where they arrived, if their originals have gone) |
@@ -207,15 +211,16 @@ Add `--json` to any reading command for machine-readable output.
 **Where things land.** Finished files: `sorted/`. Leftovers:
 `_unsorted/movies-NNNN/`, at their original paths, with `why.txt`. hopper's
 job folders: `.hopper/movies/` (hidden; empty between jobs, apart from what
-a module keeps, like FileBot's cache). Its database, logs and dry-run
-reports: `/volume1/docker/hopper/media/movies/data/`.
+a processor keeps, like FileBot's cache). Its database, logs, dry-run
+reports and clones of the processor and steps:
+`/volume1/docker/hopper/media/movies/data/`.
 
 **When a job placed the wrong thing** (FileBot picked the 2011 film, not
 1982's): `hopper movies revert 17` (or only the file: `hopper movies revert
 17 'The.Thing.1982.1080p/The.Thing.1982.1080p.mkv'`). It leaves `sorted/`
 and waits raw in `_unsorted/movies-0017/`, why.txt saying where it was. Sort
 it by hand (hopper notices within five minutes that it's gone, and records
-it as cleared), or fix the module's arguments and `hopper movies retry 17`.
+it as cleared), or fix the processor's arguments and `hopper movies retry 17`.
 
 **The web UI**: `http://<nas>:8380` ([web](docs/web.md)), titled after the
 group ("hopper (media)"): the group's pipelines side by side, every hopper
@@ -223,23 +228,23 @@ in one table, every job's changes, revert and retry with a click, and an
 **Unprocessed** tab listing every file waiting for you across the group, with
 its path to copy.
 
-**When a job fails** (the module exits non-zero), nothing is placed and
+**When a job fails** (the processor exits non-zero), nothing is placed and
 everything goes to `_unsorted/movies-NNNN/` raw; `hopper movies job NNNN`
-and `hopper movies log NNNN` say why. Fix the cause (the module, the
+and `hopper movies log NNNN` say why. Fix the cause (the processor, the
 license, the network), then `hopper movies retry NNNN`.
 
 **Changing settings**: edit `compose.yaml` or `.env`, then
 `sudo docker compose up -d` (it recreates only what changed). A job that's
 running is stopped cleanly and runs again when the container is back.
-Modules can be edited, or their repos pulled, any time: each job uses the
+A new pin for a processor is a setting like any other: each job uses the
 copy it started with.
 
-**Trying a module first**: run its `process.sh` by hand on two folders side by
-side, with samples in the first. What it moves to the second is what
+**Trying a processor first**: run its `process` by hand on two folders side
+by side, with samples in the first. What it moves to the second is what
 hopper would place; what it leaves, what hopper would set aside. The
-module's `test.sh` stands in for hopper's variables
-([details](docs/scripts.md#testing-a-module-by-hand)):
-`sudo ./process.sh /volume1/tmp/t/input /volume1/tmp/t/output`, in the module's folder.
+processor's `test.sh` stands in for hopper's variables
+([details](docs/scripts.md#testing-a-processor-by-hand)):
+`sudo ./process /volume1/tmp/t/input /volume1/tmp/t/output`, in its folder.
 
 **Upgrading**: `git pull`, `sudo docker compose -f build.yaml build`,
 `sudo docker compose up -d`. Each database upgrades itself when its hopper
@@ -260,7 +265,7 @@ yours, `_download` is Syncthing's. What hopper made, to delete if you like:
 
 - `/volume2/<share>/.hopper/` in each share (a lock, and FileBot's cache);
 - `/volume2/<share>/_unsorted/<name>-*/` leftovers you've finished with;
-- `/volume1/docker/hopper/media/` (databases, logs, reports);
+- `/volume1/docker/hopper/media/` (databases, logs, reports, clones);
 - `/volume1/docker/hopper/repo/`.
 
 Any tool container still running (there shouldn't be one) carries a
@@ -270,14 +275,15 @@ Any tool container still running (there shouldn't be one) carries a
 
 ```bash
 cd tests && python3 -m unittest          # everything; no Docker, no NAS needed
-python3 -m pyflakes hopper tests tests/bin/apprise scripts/process/move.py template/_each.py   # lint (pip install pyflakes)
-shellcheck -x scripts/postprocess/*.sh template/*.sh examples/modules/*/*.sh examples/modules/*/*/*.sh tools/* tests/bin/hopper
+python3 -m pyflakes hopper tests tests/bin/apprise library/processors/move/process library/postprocessors/webhook template/_each.py
+shellcheck -x library/postprocessors/notify library/postprocessors/jellyfin template/*.sh template/process tools/* tests/bin/docker tests/bin/hopper
 ```
 
-The tests drive the real manager loop with a fake clock, real scripts and
-real files, with stand-ins for `docker`, FileBot, wrtag, beets and ffmpeg in
-`tests/bin`. Set `TEST_ROOT` to a folder on btrfs to run them with real
-reflinks.
+The tests drive the real manager loop with a fake clock, real scripts,
+real files and real git (against `file://` repositories), with stand-ins
+for `docker` and `apprise` in `tests/bin`. Set `TEST_ROOT` to a folder on
+btrfs to run them with real reflinks. Processors are tested in their own
+repositories.
 
 ```bash
 docker build --target hopper -t hopper:test .

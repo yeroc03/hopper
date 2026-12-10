@@ -9,8 +9,9 @@
 
      a hopper     a funnel (its input folder) narrowing into a shaft (its output), a
                   side pipe off it (what it sets aside), one piece of steel or grain;
-                  its module a green sleeve on the shaft with its name (none for
-                  hopper's own move, copy, rename and none), its steps as bands where
+                  its processor a sleeve on the shaft with its name, green, or red
+                  when its inputs become something new (its hopper.toml's consumes);
+                  none for hopper's own move, copy and none; its steps as bands where
                   they act: delete a red ring on the bell, cleanup a red ring on the
                   side pipe, the rest at the outlet end (notify white); paused, a white
                   lid over the funnel's mouth
@@ -24,7 +25,7 @@
 
    The loops say what's happening, not how much: a flask fills while files arrive and
    settle, drains while a hopper stages its job from it, a hand-off pipe fills along
-   the flow or empties out of its far end, a sleeve streams while its module runs, an
+   the flow or empties out of its far end, a sleeve streams while its processor runs, an
    output fills from the moment a job starts placing until a few seconds after it's done
    (placing is often quicker than the page looks). A still board is an idle group.
 
@@ -35,10 +36,9 @@
 
 const Board = (() => {
   const PIPE = 18, SIDE = 6, SIDE_X = 112, FUNNEL = 34, LEN = 160, BOWL = 30, REACH = 55;
-  const SLEEVE = "#3a8a4f";
+  const SLEEVE = "#3a8a4f", CONSUMES = "#c53030";       // red: what goes in doesn't come out
   const STEPS = { cleanup: "#c53030", delete: "#c53030", notify: "#f4f6f8", jellyfin: "#805ad5",
     webhook: "#2c7a7b" };
-  const BUILT_IN = new Set(["move", "copy", "rename", "none", "null"]);
   const HOLD = 8;                  // seconds an output keeps filling after its job is done
   // Between columns (along) and rows (across); where the first sits, leaving room for
   // the names (above the shapes across, beside them down); room after the last.
@@ -54,7 +54,7 @@ const Board = (() => {
     if (parts.length >= 3 && parts[0].startsWith("volume")) return parts.slice(1).join("/");
     return parts.length > 2 ? parts.slice(-2).join("/") : path;
   };
-  const word = (step) => (Array.isArray(step) ? step[0] : String(step).trim().split(/\s+/)[0]);
+  const word = (step) => step.name || "";                // a step, as view.postprocess gives it
 
   // A hue from a step's name, for steps without a colour of their own (FNV-1a).
   function fromName(name) {
@@ -94,38 +94,29 @@ const Board = (() => {
     </defs></svg>`;
   }
 
-  // What the shaft shows of a hopper's module: none for hopper's own, else a sleeve.
-  function moduleOf(h) {
-    const first = (h.process && h.process[0]) || ".";
-    if (BUILT_IN.has(first)) return null;
-    let name = "module";
-    if (h.module) {
-      name = h.module;                                  // its repository's name (view.repo_name)
-    } else if (first !== "." && !/^process(\.|$)/.test(first)) {
-      name = first;                                     // a script hopper doesn't know
-    }
-    return { name };
+  // What the shaft shows of a hopper's processor (view.process): nothing for hopper's own,
+  // else a sleeve with its name, red when it consumes its inputs.
+  function sleeveOf(h) {
+    const p = h.process;
+    if (!p || p.kind === "hopper") return null;
+    return { name: p.name || "processor", colour: p.consumes === true ? CONSUMES : SLEEVE };
   }
-  function stepsOf(h) {
-    const steps = h.postprocess;
-    if (!Array.isArray(steps) || (steps.length === 1 && steps[0] === "none")) return [];
-    return steps;
-  }
+  const stepsOf = (h) => (Array.isArray(h.postprocess) ? h.postprocess : []);
 
   // A hopper in its own frame: the funnel's mouth at (0, 0), the shaft along +a.
   function hopperShape(h, act, clip) {
     const steps = stepsOf(h);
-    const module = moduleOf(h);
+    const sleeve = sleeveOf(h);
     const onShaft = steps.filter((s) => !["delete", "cleanup"].includes(word(s)));
     const top = -PIPE / 2;
     let s = `<rect class="b-hopper-side" x="${SIDE_X}" y="${PIPE / 2 - 1}" width="${SIDE}" height="${FUNNEL - PIPE / 2 + 1}"/>`;
     s += `<rect class="b-hopper-pipe" x="50" y="${top}" width="${LEN - 50}" height="${PIPE}"/>`;
-    if (module) {
-      s += `<rect x="55" y="${top - 1.5}" width="52" height="${PIPE + 3}" rx="1.5" fill="${SLEEVE}"/>`;
+    if (sleeve) {
+      s += `<rect x="55" y="${top - 1.5}" width="52" height="${PIPE + 3}" rx="1.5" fill="${sleeve.colour}"/>`;
       s += `<rect class="b-edge" x="55" y="${top - 1.5}" width="52" height="${PIPE + 3}" rx="1.5" fill="url(#b-shine)"/>`;
     }
-    if (act === "work") {                               // the module running: streaks along it
-      const [from, to] = module ? [55, 107] : [54, 120];
+    if (act === "work") {                               // the processor running: streaks along it
+      const [from, to] = sleeve ? [55, 107] : [54, 120];
       s += `<clipPath id="${clip}"><rect x="${from}" y="${top - 1.5}" width="${to - from}" height="${PIPE + 3}"/></clipPath>`;
       s += `<g clip-path="url(#${clip})"><rect class="b-flow" x="${from - 24}" y="${top - 2}" width="${to - from + 24}" height="${PIPE + 4}" fill="url(#b-flow)"/></g>`;
     }
@@ -363,10 +354,10 @@ const Board = (() => {
         const bad = tone === "bad" ? " has-problem" : "";
         frame += `<a href="#/h/${encodeURIComponent(n.name)}" class="b-hopper${bad}"><g transform="translate(${a} ${c})">`
           + `${hopperShape(h, act[n.id], `b-clip-${index}-${n.name}`)}</g></a>`;
-        const module = moduleOf(h);
-        if (module) {
+        const sleeve = sleeveOf(h);
+        if (sleeve) {
           const [mx, my] = map(a + 81, c);
-          over += `<text class="b-sleeve" x="${mx}" y="${my}"${V ? ` transform="rotate(90 ${mx} ${my})"` : ""}>${esc(module.name)}</text>`;
+          over += `<text class="b-sleeve" x="${mx}" y="${my}"${V ? ` transform="rotate(90 ${mx} ${my})"` : ""}>${esc(sleeve.name)}</text>`;
         }
         const [nx, ny, anchor] = V ? [x - FUNNEL - 8, y + 14, "end"] : [x + 40, y - FUNNEL - 22, "middle"];
         over += `<a href="#/h/${encodeURIComponent(n.name)}"><text class="b-name" x="${nx}" y="${ny}" text-anchor="${anchor}">${esc(n.name)}</text>`

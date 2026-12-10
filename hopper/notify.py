@@ -9,7 +9,7 @@ separated by spaces or commas. Everything that sends a message goes through
 
 - hopper's own alerts (``alerts``), in the manager;
 - ``hopper notify TITLE [BODY]``, the command, which is how scripts send:
-  the library's ``notify`` postprocess step, a module's ``notify`` (from
+  the library's ``notify`` postprocess step, a processor's ``notify`` (from
   ``_hopper.sh``), a script of yours, or you, to try it.
 
 Apprise does the sending. It's in the image, in its own venv, and hopper

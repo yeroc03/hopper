@@ -129,7 +129,7 @@ main:focus { outline: none; }
   paint-order: stroke; stroke: rgba(10, 20, 30, .35); stroke-width: 1.5px; }
 
 /* what's happening, as loops: liquid rising and falling in the folders, streaks along a
-   running module. Loops, not gauges: a still board is an idle group. */
+   running processor. Loops, not gauges: a still board is an idle group. */
 .b-fluid { fill: #4a86c5; fill-opacity: .78; transform-box: fill-box; }
 .b-fluid.arrive { transform-origin: 50% 100%; animation: b-rise 4s ease-in-out infinite; }
 .b-fluid.place { transform-origin: 50% 100%; animation: b-rise 2.7s ease-out infinite; }

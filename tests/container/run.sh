@@ -15,13 +15,14 @@
 #                      workspace.
 #
 # hopper runs the way compose.yaml runs it: started as root with PUID and
-# PGID, the share mounted at its own path, a module at /process, the Docker
-# socket. Then:
+# PGID, the share mounted at its own path, a processor's folder mounted at its
+# own path and named in HOPPER_PROCESS, the Docker socket. Then:
 #
-#   0. it made its links and runs as PUID, with the socket's group;
+#   0. it made its links (/process to the processor) and runs as PUID, with
+#      the socket's group;
 #   1. `hopper check` passes, including the same-path mount check;
-#   2. a job runs the hopper-archive module, whose tool container is a real
-#      `docker run`;
+#   2. a job runs an archiving processor (hopper-archive's pattern), whose tool
+#      container is a real `docker run`;
 #   3. a container a script leaves running is removed by its job's label;
 #   4. `docker stop` mid-job, then start: the job runs again from the start,
 #      and the clean stop doesn't count as an attempt;
@@ -125,39 +126,49 @@ else
 fi
 docker image inspect "$base" > /dev/null 2>&1 || docker pull -q "$base"
 
-say "the library: copy and rename are move"
-checked=$(docker run --rm --entrypoint /usr/share/hopper/scripts/process/copy "$image" --check '*.mkv')
-[[ $checked == "move: *.mkv -> {parent}/{name}" ]] || fail "copy in the image says: $checked"
+say "the library: hopper's own move"
+checked=$(docker run --rm --entrypoint /usr/share/hopper/processors/move/process "$image" --check '*.mkv')
+[[ $checked == "move: *.mkv -> {parent}/{name}" ]] || fail "move in the image says: $checked"
 
 say "folders in $work"
 rm -rf "$work"
-mkdir -p "$work/share/_download" "$work/module"
-# The module: hopper-archive, its process.sh renamed archive.sh behind one
-# that can misbehave first.
-cp -r "$repo/examples/modules/hopper-archive/." "$work/module/"
-mv "$work/module/process.sh" "$work/module/archive.sh"
-cat > "$work/module/process.sh" <<'SCRIPT'
+mkdir -p "$work/share/_download" "$work/archive"
+# The processor: each arrival packed into a .tar.gz by a tool container, as
+# hopper-archive does, after misbehaving if asked: leak leaves a container
+# running, slow takes a while.
+cp "$repo/template/_hopper.sh" "$repo/template/test.sh" "$work/archive/"
+cat > "$work/archive/process" <<'SCRIPT'
 #!/bin/bash
-# leak: leave a container running; slow: take a while; then archive
 set -euo pipefail
-if [[ -e $1/leak ]]; then
-    docker run -d --label "$HOPPER_LABEL" "$ARCHIVE_IMAGE" sleep 300 > /dev/null
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# shellcheck source=/dev/null
+source "$here/_hopper.sh" "$1" "$2"
+if [[ -e $input/leak ]]; then
+    docker run -d --label "$label" "$ARCHIVE_IMAGE" sleep 300 > /dev/null
 fi
-if [[ -e $1/slow ]]; then
+if [[ -e $input/slow ]]; then
     sleep 20
 fi
-exec "$(dirname "$0")/archive.sh" "$@"
+inside=$(in_job "$input")
+outside=$(in_job "$output")
+cd "$input"
+for entry in *; do
+    [[ -e $entry ]] || continue
+    docker run --rm --label "$label" --name "$container-archive" --user "$user" \
+        -v "$job:/scratch/job" -w "$inside" "$ARCHIVE_IMAGE" tar -czf "$outside/$entry.tar.gz" "$entry"
+    rm -rf -- "$entry"
+done
 SCRIPT
-chmod +x "$work/module/process.sh"
+chmod +x "$work/archive/process"
 chown -R "$uid:$uid" "$work/share"
 # The data folder isn't there: hopper makes it, and it's the user's.
 
 docker run -d --name "$name" --init -e PUID="$uid" -e PGID="$uid" \
-    -e HOPPER_NAME=test -e HOPPER_INPUT="$work/share/_download" -e HOPPER_POSTPROCESS=none \
+    -e HOPPER_NAME=test -e HOPPER_INPUT="$work/share/_download" -e HOPPER_PROCESS="$work/archive" \
     -e HOPPER_QUIET_SECONDS=3 -e HOPPER_SCAN_SECONDS=1 -e ARCHIVE_IMAGE="$base" \
     -v /var/run/docker.sock:/var/run/docker.sock \
     -v "$work/share:$work/share" \
-    -v "$work/module:/process:ro" \
+    -v "$work/archive:$work/archive:ro" \
     -v "$work/data:/data" \
     "$image" > /dev/null
 wait_for 20 in_hopper health || fail "the manager never became healthy"
@@ -166,6 +177,7 @@ say "0. links, and the user it runs as"
 [[ $(docker exec "$name" readlink /input) == "$work/share/_download" ]] || fail "no /input link"
 [[ $(docker exec "$name" readlink /workspace) == "$work/share/.hopper/test" ]] \
     || fail "no /workspace link"
+[[ $(docker exec "$name" readlink -f /process) == "$work/archive" ]] || fail "/process isn't the processor"
 [[ $(stat -c %u "$work/data") == "$uid" && $(stat -c %u "$work/data/hopper.db") == "$uid" ]] \
     || fail "the data folder isn't the user's"
 owner=$(uid_of "$name" hopper)

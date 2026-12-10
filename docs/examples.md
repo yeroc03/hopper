@@ -3,7 +3,7 @@
 Hoppers to copy. Each is a compose service; together, the services of a
 group are one stack. [parameters.md](parameters.md) explains every
 setting, [builtins.md](builtins.md) everything that ships with hopper, and
-[scripts.md](scripts.md) how to write a module.
+[scripts.md](scripts.md) how to write a processor.
 
 Every example below assumes this at the top of its compose file, and a
 `.env` beside it with `PUID`, `PGID` and any secrets:
@@ -22,11 +22,17 @@ x-env: &env
   PGID: ${PGID:?set PGID}
   TZ: America/New_York              # for log times and dates in names
   APPRISE_URLS: gotify://gotify.home.lan/${GOTIFY_TOKEN}   # where every message goes
+  HOPPER_GIT_TOKEN: ${GIT_TOKEN:-}  # for private repositories, if yours are
 ```
 
-And every hopper has the same kinds of mount: its share, once, at its own
-path, and its own data folder at `/data`; a module at `/process` if it
-uses one, and Docker's socket if that module runs tool containers.
+and in `.env`, `REPO=https://gitea.home.lan`: where the processors
+(`${REPO}/hopper-processor/NAME.git`) and postprocessors
+(`${REPO}/hopper-postprocessor/NAME.git`) are.
+
+Every hopper has the same kinds of mount: its share, once, at its own path,
+and its own data folder at `/data`; Docker's socket if its processor runs
+tool containers. A processor or step from a repository needs no mount:
+hopper clones it into `/data`.
 
 Contents:
 
@@ -44,8 +50,8 @@ Contents:
 7. [Music with beets](#7-music-with-beets)
 8. [Books with ebook-tools, into Calibre](#8-books-with-ebook-tools-into-calibre)
 9. [Postprocess steps](#9-postprocess-steps)
-10. [Writing a module](#10-writing-a-module)
-11. [Testing a module, and a module from a repo](#11-testing-a-module-and-a-module-from-a-repo)
+10. [Writing a processor](#10-writing-a-processor)
+11. [Testing a processor, and working on one](#11-testing-a-processor-and-working-on-one)
 12. [A folder that already has files in it](#12-a-folder-that-already-has-files-in-it)
 13. [Trying things: dry runs](#13-trying-things-dry-runs)
 14. [Day to day](#14-day-to-day)
@@ -66,7 +72,7 @@ services:
       <<: *env
       HOPPER_NAME: inbox
       HOPPER_INPUT: /volume1/shared/_inbox
-      HOPPER_PROCESS: copy                        # from hopper's library: no module
+      HOPPER_PROCESS: copy                        # hopper's own: nothing to fetch
     volumes:
       - /volume1/shared:/volume1/shared
       - /volume1/docker/hopper/home/inbox/data:/data
@@ -80,7 +86,7 @@ is lost and nothing is touched that you didn't name:
 | `HOPPER_OUTPUT: processed` | finished files go to `/volume1/shared/processed`, beside the input |
 | `HOPPER_UNPROCESSED: _unprocessed` | what can't be placed goes to `/volume1/shared/_unprocessed/inbox-0001/`, raw, with a `why.txt` |
 | `HOPPER_WORKSPACE: .hopper/inbox` | job folders live in `/volume1/shared/.hopper/inbox`, in the same share, so every copy is a reflink and every move a rename |
-| `HOPPER_POSTPROCESS` unset | every script in `/postprocess`: none is mounted, so nothing runs after a job, and **the inbox keeps its files** |
+| `HOPPER_POSTPROCESS` unset | no steps: nothing runs after a job, and **the inbox keeps its files** |
 | `HOPPER_QUIET_SECONDS: 120` | a job starts two minutes after the last change, so a big copy finishes first |
 | `HOPPER_FIRST_SCAN: now` | files already in the inbox when the hopper first starts are left alone; only what arrives after is filed |
 | `HOPPER_MAX_FILES: 500` | at most 500 files a job, a release folder never split |
@@ -165,7 +171,7 @@ Every file ends in one of three places, and only two of them are
 decisions:
 
 - **what you asked for** goes to the output folder: you named it
-  (`copy *.mkv`), or a module recognised it (FileBot matched it);
+  (`copy *.mkv`), or a processor recognised it (FileBot matched it);
 - **what you asked to throw away** is trashed: you named it
   (`cleanup *.nfo`);
 - **everything you didn't say either way** goes to the unprocessed folder,
@@ -347,7 +353,7 @@ rules are right.
 ### Encode, then date, then the library
 
 Your own videos pass through two hoppers, because they're two jobs: an
-encode (a module, `hopper-ffmpeg`), then a date in front of the name
+encode (a processor, `ffmpeg`), then a date in front of the name
 (hopper's own `rename`).
 
 ```
@@ -364,7 +370,7 @@ you (SMB) ─► _personal ─[encode: AV1]─► _encoded ─[dated: date in fr
       HOPPER_INPUT: /volume2/movies/_personal       # copy your videos here
       HOPPER_OUTPUT: _encoded                       # dated's input
       HOPPER_UNPROCESSED: _unsorted
-      HOPPER_PROCESS: . -c:v libsvtav1 -crf 32 -preset 6 -c:a copy     # . is the module
+      HOPPER_PROCESS: ${REPO}/hopper-processor/ffmpeg.git@v1 -c:v libsvtav1 -crf 32 -preset 6 -c:a copy
       HOPPER_POSTPROCESS: notify problems           # failures only: dated announces the rest
       HOPPER_MAX_FILES: "1"                         # one video per job: a restart redoes one encode
       HOPPER_PROCESS_TIMEOUT_MINUTES: "0"           # encodes take as long as they take
@@ -373,7 +379,6 @@ you (SMB) ─► _personal ─[encode: AV1]─► _encoded ─[dated: date in fr
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - /volume2/movies:/volume2/movies
-      - /volume1/docker/hopper/modules/hopper-ffmpeg:/process:ro
       - /volume1/docker/hopper/media/encode/data:/data
 
   dated:
@@ -464,14 +469,15 @@ another hopper at a folder you drop it into.
 
 ## 6. Movies and TV with FileBot
 
-One module, two hoppers: movies and TV differ only in the database and the
-format, which are the module's arguments, after the `.` that names it.
+One processor, two hoppers: movies and TV differ only in the database and
+the format, which are the processor's arguments, after the source that
+names it.
 The license comes from `.env`, as
 one line of base64 (`base64 -w0 FileBot_License_P1234567.psm`).
 
 ```yaml
 x-filebot: &filebot
-  FILEBOT_LICENSE: ${FILEBOT_LICENSE:?set FILEBOT_LICENSE}
+  FILEBOT_LICENSE: ${FILEBOT_LICENSE:?set FILEBOT_LICENSE}   # read by the processor, never by hopper
   FILEBOT_IMAGE: rednoah/filebot:latest           # pin the version you've tested
   JELLYFIN_URL: ${JELLYFIN_URL:-}
   JELLYFIN_TOKEN: ${JELLYFIN_TOKEN:-}
@@ -486,12 +492,11 @@ services:
       HOPPER_INPUT: /volume2/movies/_download     # Syncthing's
       HOPPER_OUTPUT: sorted
       HOPPER_UNPROCESSED: _unsorted
-      HOPPER_PROCESS: '. TheMovieDB "{ny} {vf}"'
+      HOPPER_PROCESS: ${REPO}/hopper-processor/filebot.git@v1 TheMovieDB "{ny} {vf}"
       HOPPER_POSTPROCESS: cleanup; notify; jellyfin   # no delete: _download stays as Syncthing has it
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - /volume2/movies:/volume2/movies
-      - /volume1/docker/hopper/modules/hopper-filebot:/process:ro
       - /volume1/docker/hopper/media/movies/data:/data
 
   tv:
@@ -503,12 +508,11 @@ services:
       HOPPER_INPUT: /volume2/tv/_download
       HOPPER_OUTPUT: sorted
       HOPPER_UNPROCESSED: _unsorted
-      HOPPER_PROCESS: '. TheTVDB "{ny}/{n} - {s00e00} - {t}"'
+      HOPPER_PROCESS: ${REPO}/hopper-processor/filebot.git@v1 TheTVDB "{ny}/{n} - {s00e00} - {t}"
       HOPPER_POSTPROCESS: cleanup; notify; jellyfin
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - /volume2/tv:/volume2/tv
-      - /volume1/docker/hopper/modules/hopper-filebot:/process:ro
       - /volume1/docker/hopper/media/tv/data:/data
 ```
 
@@ -519,8 +523,8 @@ they go to `/volume2/movies/_unsorted/movies-0017/` raw, with `why.txt`;
 Other formats are only other arguments:
 
 ```yaml
-      HOPPER_PROCESS: '. TheMovieDB "{ny}/{ny} {vf}"'      # a folder per movie
-      HOPPER_PROCESS: '. AniDB "{n}/{n} - {absolute} - {t}"'
+      HOPPER_PROCESS: ${REPO}/hopper-processor/filebot.git@v1 TheMovieDB "{ny}/{ny} {vf}"   # a folder per movie
+      HOPPER_PROCESS: ${REPO}/hopper-processor/filebot.git@v1 AniDB "{n}/{n} - {absolute} - {t}"
 ```
 
 (FileBot's `{ny}` is FileBot's own format, evaluated by FileBot: it has
@@ -530,18 +534,17 @@ nothing to do with `move`'s fields.) Give FileBot fewer CPUs with
 When FileBot can't choose between two shows (or movies) for a file, it
 leaves the file, and the job's log lists the candidates with their IDs.
 You answer once, in `ids.txt` in the hopper's workspace, and retry the job;
-from then on the module answers that question itself. The module's README,
-"When FileBot can't choose", says how.
+from then on the processor answers that question itself. Its README, "When
+FileBot can't choose", says how.
 
 ---
 
 ## 7. Music with beets
 
-The beets module takes no arguments, so `HOPPER_PROCESS` isn't needed:
-unset, it's `.`, the module at `/process`. Its settings are beets' own, in
-`_beets.yaml` in the module: the module
-ships the owner's (folders per artist and album, cover art embedded,
-genres from Last.fm, a looser match threshold).
+The beets processor takes no arguments. Its settings are beets' own, in
+`_beets.yaml` in the processor, which ships the owner's (folders per artist
+and album, cover art embedded, genres from Last.fm, a looser match
+threshold).
 
 ```yaml
   music:
@@ -553,21 +556,22 @@ genres from Last.fm, a looser match threshold).
       HOPPER_INPUT: /volume2/music/_download
       HOPPER_OUTPUT: sorted
       HOPPER_UNPROCESSED: _unsorted
+      HOPPER_PROCESS: ${REPO}/hopper-processor/beets.git@v1
       HOPPER_POSTPROCESS: cleanup; notify problems    # only hear about albums it skipped
       HOPPER_QUIET_SECONDS: "300"                     # albums arrive track by track
       BEETS_IMAGE: lscr.io/linuxserver/beets:latest
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - /volume2/music:/volume2/music
-      - /volume1/docker/hopper/modules/hopper-beets:/process:ro
       - /volume1/docker/hopper/media/music/data:/data
 ```
 
-Change anything in `_beets.yaml` in your copy of the module: plugins,
+Change anything in `_beets.yaml` in the processor (a commit and a new tag):
+plugins,
 paths, `match:` thresholds, plugin settings. hopper sets only what it
 needs over it (the output folder, a throwaway library and log, a quiet
 import that moves files inside the job folder). Without a `_beets.yaml`,
-the module files tracks flat with `musicbrainz` and `chroma`; the
+the processor files tracks flat with `musicbrainz` and `chroma`; the
 environment can stand in for the file:
 
 ```yaml
@@ -575,17 +579,16 @@ environment can stand in for the file:
       BEETS_PLUGINS: musicbrainz chroma fetchart embedart                 # over the file's line
 ```
 
-To use wrtag instead (stricter), mount `hopper-wrtag` at `/process`.
+To use wrtag instead (stricter): `HOPPER_PROCESS:
+${REPO}/hopper-processor/wrtag.git@v1`.
 
 ---
 
 ## 8. Books with ebook-tools, into Calibre
 
-The module's `postprocess/` folder holds `calibre-add`: named as a step,
-it's found in the module, so there's no `/postprocess` to mount. From git,
-there's no `/process` either: `HOPPER_PROCESS_REPO:
-https://gitea.home.lan/doug/hopper-ebooks.git@v1.0` in place of the
-module's mount.
+The ebooks processor files books with ebook-tools; `calibre-add`, a
+postprocessor of its own, adds what was placed to a Calibre library. Both
+come from their repositories, so there's nothing to mount but the share.
 
 ```yaml
   books:
@@ -598,15 +601,15 @@ module's mount.
       HOPPER_OUTPUT: sorted
       HOPPER_UNPROCESSED: _unsorted
       HOPPER_MAX_FILES: "25"                          # ebook-tools is slow
+      HOPPER_PROCESS: ${REPO}/hopper-processor/ebooks.git@v1
       HOPPER_POSTPROCESS: |
         cleanup *.nfo *.url *.sfv *.jpg
-        calibre-add
+        ${REPO}/hopper-postprocessor/calibre-add.git@v1
         notify
       CALIBRE_LIBRARY: /volume2/books/_calibre
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - /volume2/books:/volume2/books
-      - /volume1/docker/hopper/modules/hopper-ebooks:/process:ro
       - /volume1/docker/hopper/media/books/data:/data
 ```
 
@@ -626,19 +629,13 @@ module's mount.
       JELLYFIN_TOKEN: ${JELLYFIN_TOKEN}
 ```
 
-**Your own**: a folder of scripts mounted at `/postprocess`. Postprocess
-isn't one thing the way process is, so it's a folder you fill: without
-`HOPPER_POSTPROCESS`, every script in it runs, in name order:
-
-```
-/volume1/docker/hopper/postprocess/
-  10-ntfy.sh
-  20-...           (any more, run in name order)
-```
+**Your own**: a postprocessor is a repository of its own in
+`hopper-postprocessor`, with one executable named like the repository
+(`ntfy/ntfy`):
 
 ```bash
 #!/bin/bash
-# 10-ntfy.sh: a push through ntfy when a job placed something.
+# ntfy: a push through ntfy when a job placed something.
 set -euo pipefail
 changes=$3
 placed=$(grep -c '^processed' "$changes" || true)
@@ -648,29 +645,27 @@ fi
 ```
 
 ```yaml
-    volumes:
-      - /volume1/docker/hopper/postprocess:/postprocess:ro
+      HOPPER_POSTPROCESS: cleanup; ${REPO}/hopper-postprocessor/ntfy.git@v1; delete
 ```
 
-With built-ins too, `*` stands for the whole folder, so you can still just
-drop scripts in:
+Or, while you're writing it, a file on the NAS, mounted at its own path,
+named by its path (the step is called by the file's name):
 
 ```yaml
-      HOPPER_POSTPROCESS: cleanup; *; delete      # cleanup, then the folder, then delete
+      HOPPER_POSTPROCESS: cleanup; /volume1/docker/hopper/dev/ntfy; delete
+    volumes:
+      - /volume1/docker/hopper/dev/ntfy:/volume1/docker/hopper/dev/ntfy:ro
 ```
 
-Or name them one by one, mixed with built-ins and library scripts:
-`HOPPER_POSTPROCESS: delete; 10-backup; notify problems`. A name matches a
-file's whole name, with or without its extension, so `10-backup`, not
-`backup`. And `notify jellyfin` is notify with the argument "jellyfin":
-two steps need a `;`.
+Steps run in the order written, mixed with hopper's own. `notify jellyfin`
+is notify with the argument "jellyfin": two steps need a `;`.
 
 A step may delete leftovers in its first argument (the job's unprocessed
 folder) and nothing else; hopper notes them as `trashed`.
 
 ---
 
-## 10. Writing a module
+## 10. Writing a processor
 
 Write one when a template isn't enough: when a file has to be looked
 inside, looked up, or changed.
@@ -679,28 +674,29 @@ inside, looked up, or changed.
 works as it is, placing every file as it arrived:
 
 ```bash
-cp -r /volume1/docker/hopper/repo/template /volume1/docker/hopper/modules/sha256
+cp -r /volume1/docker/hopper/repo/template /volume1/docker/hopper/dev/sha256
 ```
 
 ```
 sha256/
-  process.sh     what hopper runs: process.sh INPUT OUTPUT [arguments]
+  process        what hopper runs: process INPUT OUTPUT [arguments]
   test.sh        stand-ins for hopper, for running by hand
   _hopper.sh     the adapter (never edit it)
   _each.py       for each_file (never edit it)
+  README.md      replace it with what yours does
 ```
 
-`process.sh` begins by sourcing `_hopper.sh`, which sets `input`, `output`,
+`process` begins by sourcing `_hopper.sh`, which sets `input`, `output`,
 `job` and the rest ([scripts.md](scripts.md#the-template)), and shifts the
-two folders off, so `"$@"` is the module's own arguments. Replace the work
+two folders off, so `"$@"` is the processor's own arguments. Replace the work
 at the bottom with yours, in one of three shapes.
 
 **One file at a time.** Write a script that handles one file, `FILE OUTDIR
-[arguments]`, and end `process.sh` with `each_file`. This one keeps each
+[arguments]`, and end `process` with `each_file`. This one keeps each
 file and adds a checksum beside it:
 
 ```bash
-# the end of process.sh
+# the end of process
 each_file "$here/sha256.sh" "$@"
 ```
 
@@ -717,12 +713,12 @@ The file is placed (it kept its inode), and the `.sha256` is placed as an
 extra. Exit non-zero and that file goes to unprocessed with your last line
 of output as the reason; the rest of the job carries on.
 
-**The whole job at once**, right in `process.sh`: what it moves from
+**The whole job at once**, right in `process`: what it moves from
 `$input` to `$output` is placed, what it leaves goes to unprocessed. Say
 why with `.reasons`:
 
 ```bash
-# the end of process.sh
+# the end of process
 cd "$input"
 find . -type f -print0 | while IFS= read -r -d '' f; do
     f=${f#./}
@@ -735,25 +731,25 @@ find . -type f -print0 | while IFS= read -r -d '' f; do
 done
 ```
 
-(That one is also `HOPPER_PROCESS: copy *.pdf`, with no module at all.)
+(That one is also `HOPPER_PROCESS: copy *.pdf`, hopper's own.)
 
-**Your work, then hopper's filing.** `process.sh` can finish with the
-library's `move`, which every script finds at `$HOPPER_LIBRARY_DIR`:
+**Your work, then hopper's filing.** `process` can finish with hopper's
+`move`, which every script finds at `$HOPPER_LIBRARY_DIR`:
 
 ```bash
-# the end of process.sh: spaces in names become dots, then each file is filed by month.
+# the end of process: spaces in names become dots, then each file is filed by month.
 cd "$input"
 find . -type f -name '* *' -print0 | while IFS= read -r -d '' f; do
     mv "$f" "$(dirname "$f")/$(basename "$f" | tr ' ' '.')"
 done
-"${HOPPER_LIBRARY_DIR:?}/process/move.py" "$input" "$output" "{mtime:%Y/%m}/{name}"
+"${HOPPER_LIBRARY_DIR:?}/processors/move/process" "$input" "$output" "{mtime:%Y/%m}/{name}"
 ```
 
 **A tool container**, for anything the image doesn't have. `_hopper.sh`
 supplies the job folder, user and label (hopper's, or `test.sh`'s
 stand-ins by hand), and `in_job` says where the container sees a path. An
-OCR module, a PDF at a time, with an image whose entrypoint is `ocrmypdf`:
-`process.sh` ends with `each_file "$here/ocr.sh" "$@"`, and
+OCR processor, a PDF at a time, with an image whose entrypoint is `ocrmypdf`:
+`process` ends with `each_file "$here/ocr.sh" "$@"`, and
 
 ```bash
 #!/bin/bash
@@ -769,63 +765,66 @@ docker run --rm --label "$label" --name "$container-ocr" --user "$user" \
 touch -r "$input" "$output/$(basename "$input")"     # keep the scan's date
 ```
 
-with the module's own setting added to its `test.sh`:
+with the processor's own setting added to its `test.sh`:
 
 ```bash
 export OCR_IMAGE=${OCR_IMAGE:-jbarlow83/ocrmypdf:latest}
 ```
 
-(and mount `/var/run/docker.sock` in that hopper). The modules in
-`examples/modules` are complete ones to read: `hopper-archive` is the
-smallest with a tool container, `hopper-ffmpeg` works a file at a time
-like the OCR one, `hopper-filebot` the whole job at once.
+(and mount `/var/run/docker.sock` in that hopper; say so in its
+`hopper.toml`, `[needs] docker = true`). The owner's processors are
+complete ones to read: `archive` is the smallest with a tool container,
+`ffmpeg` works a file at a time like the OCR one, `filebot` the whole job
+at once.
 
-Mount it, and it runs with no `HOPPER_PROCESS` at all (unset, it's `.`):
+While you work on it, name its folder, mounted at its own path:
 
 ```yaml
+    environment:
+      HOPPER_PROCESS: /volume1/docker/hopper/dev/sha256
     volumes:
-      - /volume1/docker/hopper/modules/sha256:/process:ro
+      - /volume1/docker/hopper/dev/sha256:/volume1/docker/hopper/dev/sha256:ro
 ```
 
 ---
 
-## 11. Testing a module, and a module from a repo
+## 11. Testing a processor, and working on one
 
 **By hand**, before any hopper sees it: two folders side by side, samples
-in the first, the module run on them.
+in the first, the processor run on them.
 
 ```bash
 mkdir -p /volume1/tmp/t/input /volume1/tmp/t/output
 cp ~/samples/scans/*.pdf /volume1/tmp/t/input/
-sudo ./process.sh /volume1/tmp/t/input /volume1/tmp/t/output
+sudo ./process /volume1/tmp/t/input /volume1/tmp/t/output
 sudo ./ocr.sh /volume1/tmp/t/input/scan.pdf /volume1/tmp/t/output     # or one file
 ls -R /volume1/tmp/t        # output/: what hopper would place; input/: what it would set aside
 ```
 
-`_hopper.sh` sees that `HOPPER_ENABLED` isn't set, and reads the module's
+`_hopper.sh` sees that `HOPPER_ENABLED` isn't set, and reads the processor's
 `test.sh` for hopper's variables. Give a real secret on the command line
-after `sudo`: `sudo FILEBOT_LICENSE=/path/to.psm ./process.sh ...`.
+after `sudo`: `sudo FILEBOT_LICENSE=/path/to.psm ./process ...`.
 
-**From a repo.** A module is a folder, so a repo makes a good one: clone it
-on the NAS, check out the version you've tested, mount the clone.
+**Through a hopper, from a folder.** A hopper whose `HOPPER_PROCESS` names
+the folder runs it as it is: edit, `hopper dry-run --wait`, repeat. A
+folder that's a git clone shows its commit in each job's history, `+dirty`
+with changes not committed.
 
-```bash
-cd /volume1/docker/hopper/modules
-git clone https://gitea.home.lan/yeroc03/hopper-filebot.git
-git -C hopper-filebot checkout v1.0
-```
+**Then a repository.** Make it one in `hopper-processor` (its name one
+word, `sha256`), push, tag what you've tried, and name it:
 
 ```yaml
-      - /volume1/docker/hopper/modules/hopper-filebot:/process:ro
+      HOPPER_PROCESS: ${REPO}/hopper-processor/sha256.git@v1.0
 ```
 
-To upgrade: `git -C hopper-filebot checkout v1.1`. The next job uses it; a
-job already running keeps the copy it started with. hopper never runs git
-itself, and the job records the module's checksum (`hopper job`), so you
-can tell which version handled what.
+hopper clones it into the hopper's data folder when it starts. To upgrade,
+tag again and change the pin; the next job uses it, and a job already
+running keeps the copy it started with. The job records the processor's
+checksum (`hopper job`) and the history its commit, so you can tell which
+version handled what.
 
-Settings that are the module's own (an image, a license, a CPU limit) go in
-compose's environment; secrets in `.env`; never in the repo.
+Settings that are the processor's own (an image, a license, a CPU limit) go
+in compose's environment; secrets in `.env`; never in the repository.
 
 ---
 
@@ -856,11 +855,15 @@ docker exec hopper-movies hopper dry-run --wait                     # the input 
 docker exec hopper-movies hopper dry-run --limit 20 --wait          # the 20 oldest files (whole releases)
 docker exec hopper-movies hopper dry-run \
     --source /volume2/movies/sorted \
-    --process '. TheMovieDB "{ny}/{ny} {vf}"' --wait                # a new format, over the library
+    --process 'filebot TheMovieDB "{ny}/{ny} {vf}"' --wait          # its processor, by name, a new format
 docker exec hopper-photos hopper dry-run \
     --process 'move *.jpg "{mtime:%Y}/{name}"' --wait               # a different template
 docker exec hopper-movies hopper report movies-dry-0003             # the report again
 ```
+
+`--process` is the hopper's own processor, by its name, with other
+arguments, or hopper's `move` (`copy`, `none` ...): a dry run never fetches
+other code.
 
 Report statuses: `process` (would be placed under the new name),
 `unchanged` (already there under that name), `duplicate`, `clash`,
@@ -877,12 +880,12 @@ From the NAS (`source tools/hopper.bash` makes `hopper NAME ...` short for
 hopper movies status                 # what it's doing, its folders, the running job
 hopper movies jobs                   # recent jobs and their counts (--dry: dry runs)
 hopper movies job 17                 # every file of movies-0017: where it went, why
-hopper movies log 17 --tail 50       # what its module and steps printed
+hopper movies log 17 --tail 50       # what its processor and steps printed
 hopper movies unprocessed            # jobs that left files, and why
 hopper movies waiting                # files waiting for the folder to go quiet
 hopper movies history --limit 20     # the timeline
 hopper movies scripts                # what runs (process, steps), and what's in the library
-hopper movies check                  # folders, mounts, the module, the rules, Docker
+hopper movies check                  # folders, mounts, the code, the rules, Docker
 
 hopper movies pause                  # start no new jobs (resume to carry on)
 hopper movies stop                   # stop the running job: its files go to unprocessed

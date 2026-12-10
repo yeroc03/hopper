@@ -1,0 +1,27 @@
+#!/bin/bash
+# adapter: copy hopper's adapter into processors, so they run the way this hopper's
+# template does.
+#
+#   tools/adapter PROCESSOR...
+#
+#   PROCESSOR  a processor's folder, a clone of its repository: it has a process at
+#              its top
+#
+# _hopper.sh is copied into each, and _each.py into each that already has one (it's
+# only for processors that use each_file). Nothing is committed: look at git diff in
+# each and commit yourself.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+template=$(cd "$here/../template" && pwd)
+die() { echo "adapter: $*" >&2; exit 2; }
+(( $# > 0 )) || die "usage: adapter PROCESSOR..."
+for i in "$@"; do
+    [[ -f $i/process ]] || die "$i isn't a processor (no process at its top)"
+done
+for i in "$@"; do
+    cp "$template/_hopper.sh" "$i/_hopper.sh"
+    if [[ -f $i/_each.py ]]; then
+        cp "$template/_each.py" "$i/_each.py"
+    fi
+    echo "adapter: $i"
+done

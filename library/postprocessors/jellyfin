@@ -4,7 +4,7 @@
 # Needs JELLYFIN_URL (http://jellyfin.home.lan:8096) and JELLYFIN_TOKEN (an
 # API key: Dashboard > API Keys). Does nothing when the job placed nothing.
 #
-# hopper postprocess script: $1 = UNPROCESSED, $2 = PROCESSED, $3 = CHANGES.
+# a postprocessor: $1 = UNPROCESSED, $2 = PROCESSED, $3 = CHANGES.
 set -euo pipefail
 changes=$3
 : "${JELLYFIN_URL:?set JELLYFIN_URL, e.g. http://jellyfin.home.lan:8096}"

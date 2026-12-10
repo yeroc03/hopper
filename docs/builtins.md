@@ -1,34 +1,32 @@
 # What ships with hopper
 
-Everything a hopper can use without a module of yours: the library's
-process script, postprocess steps hopper does itself, and the library's
-postprocess scripts. Name them in `HOPPER_PROCESS` and
-`HOPPER_POSTPROCESS`; [parameters.md](parameters.md) has every setting,
-[examples.md](examples.md) puts them together, and
-[scripts.md](scripts.md) is for writing your own.
+hopper's own: the processor `move`, the steps hopper does itself, and the
+steps in its library. Each is named by a bare word, as the first word of
+`HOPPER_PROCESS` or of a step in `HOPPER_POSTPROCESS`, where any other
+processor or step is named by its source ([scripts.md](scripts.md)).
+[parameters.md](parameters.md) has every setting, and
+[examples.md](examples.md) puts them together.
 
 | Name | Type | Invocation | Does |
 |---|---|---|---|
-| [`move`, `copy`, `rename`](#move-copy-rename) | process | `move [GLOB...] [TEMPLATE] [GLOB... TEMPLATE]...` | puts each file where a template says, choosing files with globs |
-| [`none`](#none) | process, postprocess | `none` (or `null`), alone | nothing: every file is set aside raw / no steps |
-| [`delete`](#delete-and-cleanup) | postprocess, built in | `delete [GLOB...]` | removes this job's originals from the input folder |
-| [`cleanup`](#delete-and-cleanup) | postprocess, built in | `cleanup [GLOB...]` | throws away this job's matching leftovers |
-| [`notify`](#notify) | postprocess | `notify [problems]` | a message per job, wherever the hopper sends its messages |
-| [`jellyfin`](#jellyfin) | postprocess | `jellyfin` | asks Jellyfin to scan, when something was placed |
-| [`webhook`](#webhook) | postprocess | `webhook [URL]` | POSTs a JSON summary of the job |
-| [`*`](#every-script-in-postprocess) | postprocess | `*`, alone in its step | every script in `/postprocess`, in name order |
+| [`move`, `copy`, `cp`, `mv`, `rename`](#move-copy-rename) | processor | `move [GLOB...] [TEMPLATE] [GLOB... TEMPLATE]...` | puts each file where a template says, choosing files with globs |
+| [`none`](#none) | processor, postprocess | `none`, alone | process: `move ""`, every file set aside raw; postprocess: no steps |
+| [`delete`](#delete-and-cleanup) | step, built in | `delete [GLOB...]` | removes this job's originals from the input folder |
+| [`cleanup`](#delete-and-cleanup) | step, built in | `cleanup [GLOB...]` | throws away this job's matching leftovers |
+| [`notify`](#notify) | step | `notify [problems]` | a message per job, wherever the hopper sends its messages |
+| [`jellyfin`](#jellyfin) | step | `jellyfin` | asks Jellyfin to scan, when something was placed |
+| [`webhook`](#webhook) | step | `webhook [URL]` | POSTs a JSON summary of the job |
 
-The first word of `HOPPER_PROCESS` names what runs: `.` is the module
-mounted at `/process` (its `process.sh`, see [scripts.md](scripts.md)),
-and the default when it's unset; `copy`, `move` or `rename` is the
-library's script; `none` is nothing. Everything after the first word is
-arguments.
+In the image they're the library, `/usr/share/hopper` (`HOPPER_LIBRARY_DIR`):
+`processors/move/process` and `postprocessors/notify`, `jellyfin`,
+`webhook`. `delete` and `cleanup` are hopper's code, since only hopper
+knows each file's identity.
 
-Whatever a process module does, it works on the job's own copies of the
-files: **your input folder is only ever changed by `delete`** (and by
-`hopper retry`, which only puts files back). So `copy`, `move` and
-`rename` are the same operation under three names, and the names say what
-you mean, not what happens to your originals.
+Whatever a processor does, it works on the job's own copies of the files:
+**your input folder is only ever changed by `delete`** (and by `hopper
+retry`, which only puts files back). So `copy`, `move` and `rename` are the
+same operation under several names, and the names say what you mean, not
+what happens to your originals.
 
 ---
 
@@ -73,7 +71,7 @@ HOPPER_PROCESS: rename "{parent}/{date:%Y-%m-%d} {name}"      # a date in front 
 HOPPER_PROCESS: move *.jpg *.jpeg "{mtime:%Y/%m}/{name}"      # photos into month folders
 ```
 
-The three names are one operation because a module works on the job's own
+The names are one operation because a processor works on the job's own
 copies: your originals are only ever changed by the [`delete`](#delete-and-cleanup)
 step. `copy` then `delete` is, for your folders, a move.
 
@@ -181,26 +179,26 @@ check at start (`move --check RULES`, which also prints each rule as
 | `move "{stem:%Y}"` | a date format on a name |
 | `move "{{x}}"` | no field: write `{name}` (or another) |
 
-### Run by hand, and from your own module
+### Run by hand, and from your own processor
 
-`move.py` keeps hopper's one contract, `move.py INPUT OUTPUT RULES...`,
+`move` keeps a processor's one contract, `process INPUT OUTPUT RULES...`,
 so it runs on any two folders, no hopper needed (Python 3.13 or later; on
-an older system Python, `uv run move.py ...` fetches one):
+an older system Python, `uv run process ...` fetches one):
 
 ```bash
 mkdir -p t/input t/output && cp ~/samples/* t/input/
-/volume1/docker/hopper/repo/scripts/process/move.py t/input t/output '*.jpg' "{mtime:%Y/%m}/{name}"
+/volume1/docker/hopper/repo/library/processors/move/process t/input t/output '*.jpg' "{mtime:%Y/%m}/{name}"
 ```
 
 What it couldn't move it lists, and writes to `t/.reasons`. Quote the
 globs here: by hand, your shell would expand them first.
 
-A module of yours can use it too: hopper gives every script
-`HOPPER_LIBRARY_DIR`, so a module's `process.sh` can do its own work and
+A processor of yours can use it too: hopper gives every script
+`HOPPER_LIBRARY_DIR`, so a processor's `process` can do its own work and
 finish with
 
 ```bash
-"$HOPPER_LIBRARY_DIR/process/move.py" "$input" "$output" "{parent}/{name}"
+"$HOPPER_LIBRARY_DIR/processors/move/process" "$input" "$output" "{parent}/{name}"
 ```
 
 ---
@@ -213,19 +211,15 @@ HOPPER_POSTPROCESS: none
 ```
 
 One word, the same in both places: nothing. It must stand alone (`none
-*.mkv` and `cleanup; none` are errors). `null` means the same, but YAML
-reads a bare `null` as "no value" and compose then leaves the variable
-unset, which quietly gives you the default instead: write `none`, or
-quote `"null"`.
+*.mkv` and `cleanup; none` are errors).
 
-- **Process `none`**: nothing runs and nothing is placed, so every file
-  of a job is kept raw in `_unprocessed/<job>/`, with a `why.txt` saying
-  so. No module is needed.
-- **Postprocess `none`**: no steps at all.
+- **Process `none`** is `move ""`: one rule, a glob that names no file, so
+  nothing is placed and every file of a job is kept raw in
+  `_unprocessed/<job>/`, with a `why.txt` saying so.
+- **Postprocess `none`**: no steps at all, the same as leaving it unset.
 
-Unset is different from `none`: an unset `HOPPER_PROCESS` means `.`, the
-module at `/process`; an unset `HOPPER_POSTPROCESS` every script in
-`/postprocess`.
+Unset is different from `none` for the process: an unset `HOPPER_PROCESS`
+is `move`, which places every file as it arrived.
 
 With your input folder only ever changed by `delete`, `none` is useful:
 
@@ -275,12 +269,12 @@ junk leftover's original and its only copy. That's asked for, and
 recorded (the name, the glob it matched, when), and `hopper check` says
 so. Name the junk: `cleanup *` with `delete` throws away *everything* that
 wasn't placed, including clashes (a changed file whose name was already
-taken in the library) and files a module couldn't handle.
+taken in the library) and files a processor couldn't handle.
 
 `delete` is what makes a hopper consume its input, so a hopper fed by
 another hopper usually ends with it: the hand-off folder works like a
-queue. A script in `/postprocess` called `delete` or `cleanup` is an
-error.
+queue. A step from a repository or a file can't be called `delete` or
+`cleanup`.
 
 | Variable | Default | |
 |---|---|---|
@@ -307,8 +301,7 @@ sent. Without `APPRISE_URLS` it says so in the job's log, and succeeds.
 | `APPRISE_URLS` | (none: nothing sent) | one or more Apprise URLs: `gotify://gotify.home.lan/${GOTIFY_TOKEN}`; hopper's own alerts go there too |
 
 [notifications.md](notifications.md) has setting it up, a URL for each
-service, sending from a module, and upgrading from the `gotify` step it
-replaced.
+service, and sending from a processor.
 
 ## jellyfin
 
@@ -336,19 +329,3 @@ show that a script can be in any language.
 | Variable | Default | |
 |---|---|---|
 | `WEBHOOK_URL` | the argument | where to POST, when no URL is given |
-
-## Every script in /postprocess
-
-```yaml
-HOPPER_POSTPROCESS: "cleanup; *; delete"
-```
-
-`*` is every script in the folder mounted at `/postprocess`, in name order
-(`10-first.sh` before `90-last.sh`), like `run-parts`. It takes no
-arguments. An unset `HOPPER_POSTPROCESS` means `*` alone: a folder you
-drop scripts into works without naming them. Alone in YAML, quote it:
-`HOPPER_POSTPROCESS: "*"`.
-
-A name in `HOPPER_POSTPROCESS` is looked for as a built-in (`delete`,
-`cleanup`), then in `/postprocess`, then in the library, so a `notify.sh`
-of yours replaces the library's.

@@ -45,8 +45,7 @@ class Stager:
         table (a real job), rather than a dry run's source.
         """
         folder.create()
-        if script.folder is not None:
-            jobs.snapshot(script.folder, folder)
+        jobs.snapshot(script.folder, folder)
         copies = 0
         done: List[Tuple[str, int, Optional[int]]] = []     # path, the copy's inode, generation
         try:
@@ -101,13 +100,12 @@ class Stager:
             old = jobs.Folder(fsops.unique_path(folder.root.with_name(folder.root.name + ".old")))
             os.rename(folder.root, old.root)
         t = jobs.trace(old) if old else jobs.Trace()
-        module = script.folder
-        if module is not None and old and fsops.inside(module, folder.root):   # the job's own copy
-            module = old.root / module.relative_to(folder.root)
+        processor = script.folder
+        if old and fsops.inside(processor, folder.root):     # the job's own copy, moved aside
+            processor = old.root / processor.relative_to(folder.root)
         try:
             folder.create()
-            if module is not None:
-                jobs.snapshot(module, folder)
+            jobs.snapshot(processor, folder)
             staged = copies = 0
             before = self.db.job_files.for_job(job.id)
             self.db.job_files.clear_outcomes(job.id)    # also forgets the old staged inodes

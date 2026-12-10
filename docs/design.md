@@ -4,8 +4,8 @@
 
 A hopper is a container that watches one folder. When new files have
 arrived and the folder has been quiet for a while, it copies them (as
-reflinks, free) into a private job folder and runs its **process module**
-with two folders, `input` and `output`. Whatever the module moves to
+reflinks, free) into a private job folder and runs its **processor**
+with two folders, `input` and `output`. Whatever the processor moves to
 `output` is placed in the **output** folder, never overwriting anything;
 whatever it leaves is put back raw in the **unprocessed** folder
 (`_unprocessed/movies-0017`), with a note saying why. Then **postprocess
@@ -16,7 +16,7 @@ hopper: what comes in is fed through, the grain goes one way and the chaff
 another.
 
 hopper doesn't know what media is. FileBot, beets, ebook-tools and ffmpeg
-are example modules; the same image files phone photos by date, packs
+are the owner's processors; the same image files phone photos by date, packs
 arrivals into archives, or anything else a script can do to a folder.
 
 ## What it does, in two views
@@ -26,33 +26,34 @@ Over time, a loop of three stages:
 ```
 while true; do
     wait          # until the folder is quiet: the clock
-    process       # copy in, execute the module, judge, move out
+    process       # copy in, execute the processor, judge, move out
     postprocess   # delete, execute steps, notify
 done              # and log every line of it
 ```
 
 The job states are this loop: files `waiting`; the job `staging`,
 `running`, `publishing`; then `post`, then `done`. A hopper runs one turn
-at a time. Process has two halves: the module owns only the middle
+at a time. Process has two halves: the processor owns only the middle
 (`running`); hopper copies in before it, then judges and moves out after
-it, and the module never sees either side.
+it, and the processor never sees either side.
 
 To files, five verbs:
 
 | Verb | What hopper does | Where |
 |---|---|---|
 | copy/move | stage the batch into the job (reflinks), place results, gather leftovers, put leftovers back on `retry`, take placed files back on `revert` | `stager`, `jobs`, `publisher`, `revert`, `fsops` |
-| execute | the module's `process.sh`, postprocess scripts, and stopping them and their tool containers | `runner`, `lifecycle`, `docker` |
+| execute | putting the code in place (cloning repositories), the processor's `process`, the steps, and stopping them and their tool containers | `setup`, `repo`, `runner`, `lifecycle`, `docker` |
 | delete | `delete`, `cleanup`, tidying the job folder | `builtins`, `fsops` |
 | log | the database, history, job logs, CHANGES, `why.txt`, `.reasons`, and what the CLI and web UI read | `db`, `post`, `view` |
-| notify | every message, to the places in `APPRISE_URLS`, through Apprise: hopper's own alerts, the `notify` step, a module's `notify` (`jellyfin` and `webhook` are executed steps) | `notify`, `alerts` |
+| notify | every message, to the places in `APPRISE_URLS`, through Apprise: hopper's own alerts, the `notify` step, a processor's `notify` (`jellyfin` and `webhook` are executed steps) | `notify`, `alerts` |
 
 and two things that aren't verbs, and make hopper more than a script
 runner: **when** (watching, waiting for quiet, holding off for temp files,
-batching releases whole: `inventory`) and **knowing** (after the module
+batching releases whole: `inventory`) and **knowing** (after the processor
 runs, working out what happened to each file by following inodes and
-generations, never by asking the module: `jobs.trace`, `compare_taken`).
-The rest is plumbing: `config`, `user`, `checks`, `cli`, `manager`.
+generations, never by asking the processor: `jobs.trace`, `compare_taken`).
+The rest is plumbing: `contract`, `config`, `user`, `checks`, `cli`,
+`manager`.
 
 Every file ends in one of three places, and only two are decisions: what
 was asked for (placed), what was asked to be thrown away (trashed), and
@@ -67,7 +68,7 @@ input folder (Syncthing's _download, another hopper's output, an SMB inbox)
    │  quiet for 120 s, no temp file still growing
    ▼
 .hopper/movies/movies-0017/input/   reflink copies, same layout
-   │  the module: process.sh INPUT OUTPUT [arguments]
+   │  the processor: process INPUT OUTPUT [arguments]
    │  (which may hand each file to a script of its own: FILE OUTDIR [arguments])
    ▼
 .hopper/movies/movies-0017/output/  what it finished, under its new names
@@ -99,7 +100,7 @@ combined without any machinery between them:
 - **Never two hoppers on one folder.** To feed two pipelines from one
   folder, a first hopper splits it into two output folders: `move` with a
   rule per kind (`*.jpg pic/{parent}/{name} *.txt text/{parent}/{name}`)
-  does it without a module.
+  does it with hopper's own processor.
 
 A **group** is a compose stack of related hoppers (media, documents), their
 data folders under `/volume1/docker/hopper/<group>/<name>/data`, and one
@@ -114,20 +115,23 @@ only through `db.py`.
 
 | Module | Responsible for |
 |---|---|
-| `config` | the environment into one `Config`; unknown `HOPPER_` variables are errors |
+| `contract` | what a hopper is (`Hopper`: its name, folders, processor and steps, each by its source; `Processor`, from `hopper.toml`), read from its environment and written back; shared with hopper-yard and hop |
+| `config` | the environment into one `Config`, the contract's hopper as it runs: defaults filled in, its settings read; unknown `HOPPER_` variables are errors |
 | `user` | starting as root: the links, the data folder, then becoming PUID:PGID |
 | `fsops` | walking, reflinks, placing without overwriting, identity (inode + generation), links |
 | `model`, `db`, `schema.sql` | the records, and every SQL statement |
-| `scripts` | finding what runs (the module's `process.sh`, the library's `move`, or `none`), postprocess steps, the `#!` line, checksums |
+| `setup` | putting the processor and steps in place before anything runs: `data/process`, `data/postprocess`, from hopper's own, repositories or folders |
+| `repo` | hopper's clones of repositories, and a token for them |
+| `scripts` | what a job runs, from what setup put in place; the `#!` line, checksums |
 | `globs` | the one glob rule, for `delete`, `cleanup` and `move` (pathlib's) |
 | `inventory` | the input folder against the database: arrivals, changes, gone, quiet, temp files |
-| `stager` | filling a job folder, with its copy of the module; rebuilding one after a restart |
+| `stager` | filling a job folder, with its copy of the processor; rebuilding one after a restart |
 | `runner` | one script as a child process, polled, stoppable with everything it started |
 | `docker` | the two things hopper asks Docker: remove a job's labelled containers; its own mounts |
-| `jobs` | a job folder: tracing what the module did, comparing and placing, getting a raw original back |
+| `jobs` | a job folder: tracing what the processor did, comparing and placing, getting a raw original back |
 | `publisher` | deciding each file's outcome and carrying it out; dry-run reports |
 | `builtins` | the `delete` and `cleanup` steps |
-| `post` | the CHANGES file, and noting leftovers a postprocess script deleted |
+| `post` | the CHANGES file, and noting leftovers a step deleted |
 | `lifecycle` | taking a job from start to finish, one step per call; recovery after a restart |
 | `revert` | taking what a finished job placed back out, raw, into its unprocessed folder |
 | `controls`, `inbox` | requests from the CLI and the web UI |
@@ -139,14 +143,14 @@ only through `db.py`.
 | `web` | the group's web UI (the `hopper-web` image): its command, a JSON API over `group`, `view` and `inbox`, and its page |
 | `checks`, `cli` | `hopper check`, and the command |
 
-The library (`scripts/`: `move`, `notify` ...) and the module template
+The library (`library/`: `move`, `notify` ...) and the processor template
 (`template/`) are outside the core: hopper only knows to ask `move
 --check` about its rules in `hopper check`.
 
 ## Decisions, and why
 
 **One hopper, one folder.** A container watches one folder, runs one
-module, and has one database, one lock, one workspace. The first version ran
+processor, and has one database, one lock, one workspace. The first version ran
 several pipelines per container; every function then had to ask "which
 pipeline?", and the TOML file to set them up made a hopper harder to write
 than a compose service. Now the only way to combine hoppers is through
@@ -180,62 +184,75 @@ instant, free, and the original can't be touched through it. On a
 filesystem without reflinks hopper makes real copies (and says so), unless
 told `HOPPER_STAGING=reflink`.
 
-**A module sees only two folders**, and the arguments the hopper gives it.
-No database, no hopper API. A module can be written, tested and reused
-without hopper, and hopper can't be broken by one: it decides what
-happened by looking. So a module is often ten lines: the guarantees (never
-overwrite, nothing lost, every step can run twice) are hopper's. Testing
-one is running it: two folders side by side, samples in the first. Its
-`test.sh` stands in for hopper's variables, read by `_hopper.sh` only when
-`HOPPER_ENABLED` isn't 1, so `process.sh` is the same file under hopper and
-by hand.
+**A processor sees only two folders**, and the arguments the hopper gives
+it. No database, no hopper API. A processor can be written, tested and
+reused without hopper, and hopper can't be broken by one: it decides what
+happened by looking. So a processor is often ten lines: the guarantees
+(never overwrite, nothing lost, every step can run twice) are hopper's.
+Testing one is running it: two folders side by side, samples in the first.
+Its `test.sh` stands in for hopper's variables, read by `_hopper.sh` only
+when `HOPPER_ENABLED` isn't 1, so `process` is the same file under hopper
+and by hand.
 
-**One contract: `process.sh INPUT OUTPUT [arguments]`.** A module is a
-folder with one `process` file at its top, and that's all hopper runs.
-Drafts had two contracts (one script for the whole job, another run per
-file) and named entries inside a module; hopper had to find the entry, pick
-the contract and loop over the files itself. Now that's the module's
-business, done by an adapter
-(`_hopper.sh`, from `template/`) that every module carries:
-`each_file SCRIPT` hands each file to a single-file script, and the same
-adapter supplies `test.sh`'s stand-ins when there's no hopper. hopper
-gets simpler, a module reads top to bottom from the one file hopper runs,
-and a single-file tool from elsewhere fits unchanged behind `each_file`.
-`HOPPER_PROCESS`'s first word says which thing runs (`.` the module,
-`copy` the library, `none` nothing), so the setting reads correctly
-without knowing what's mounted; unset, it's `.`.
+**One contract: `process INPUT OUTPUT [arguments]`.** A processor is a
+folder with one executable, `process`, at its top, and that's all hopper
+runs. Drafts had two contracts (one script for the whole job, another run
+per file) and named entries inside a processor; hopper had to find the
+entry, pick the contract and loop over the files itself. Now that's the
+processor's business, done by an adapter (`_hopper.sh`, from `template/`)
+that every processor carries: `each_file SCRIPT` hands each file to a
+single-file script, and the same adapter supplies `test.sh`'s stand-ins
+when there's no hopper. hopper gets simpler, a processor reads top to
+bottom from the one file hopper runs, and a single-file tool from
+elsewhere fits unchanged behind `each_file`.
 
-**A job runs its own copy of the module.** Taken when the job starts, kept
-in the job folder with its checksum recorded: pulling a module's repo
-mid-job changes nothing, and a job cut off by a restart reruns with what it
-started with. Where `/process` comes from is then only a convenience: a
-mounted folder, or a repo hopper clones itself.
+**A hopper says exactly where its code comes from.** The first word of
+`HOPPER_PROCESS`, and of each step in `HOPPER_POSTPROCESS`, is its source:
+a bare word is hopper's own (`move`, `delete`, `notify` ...), an address a
+repository at a pin, a path a folder or a file. Nothing is searched for,
+nothing depends on what happens to be mounted, and two hoppers written
+alike run the same code. Earlier versions had `.` (whatever was mounted at
+`/process`), a separate `HOPPER_PROCESS_REPO`, `process.*` matched by stem,
+steps looked for in three places in turn, and a processor's own steps in a
+`postprocess/` folder: each a place where the setting didn't say what ran.
+So that this reads the same everywhere, what a hopper is (its name,
+folders, processor and steps) is one module, `contract`, which hopper-yard
+and hop use too: the board, the compiler and hopper agree on the words.
 
-**A module can come from git, and there's only ever one repo.**
-`HOPPER_PROCESS_REPO` names it (`URL@v1.3`). With nothing mounted at
-`/process`, hopper keeps its own clone in the data folder, so it survives
-the container being recreated, and replaces it if the setting names a
-different repo. A clone mounted at `/process` is yours instead: hopper only
-ever fast-forwards it, when it's clean and behind the pin, and runs it as
-it is when it's ahead, dirty or diverged ("dev code", alerted, and each
-job's history names the commit, `+dirty` included). A mounted folder that
-isn't a git repo, or holds a different repo, is an error. "The same repo"
-means shared history, not the same URL. The check runs when the hopper
-starts, so a branch pin moves on a restart and a tag never does. See
-[scripts](scripts.md#a-module-from-git).
+**Processors and postprocessors are separate repositories.** A process is
+one transformation, so a hopper has one processor; postprocess is several
+reactions, so a hopper picks steps one by one. A step that once lived in a
+processor (books' `calibre-add`) is a postprocessor of its own, named
+where it's wanted: there was no cross-talk between the two worth the
+coupling. Each kind has its own organization in Gitea (`hopper-processor`,
+`hopper-postprocessor`) and its own entry point: a processor's is
+`process`, a postprocessor's the executable named like its repository.
 
-**A module carries its own steps.** A postprocess step that belongs with a
-module (books' `calibre-add`) lives in the module's `postprocess/` folder,
-versioned with it, and is found when it's named: after `/postprocess`, so
-yours win, and before the library. It runs from the job's copy of the
-module, so it's the same code as the process that ran. So every kind of
-step has a versioned home (general ones in the library, a module's in the
-module, local glue in a mounted `/postprocess`), and there's no repo
-setting for postprocess.
+**Setup puts the code in place, then nothing moves.** When the manager
+starts, before anything runs, setup makes `data/process` the processor's
+folder and `data/postprocess` hold one link per step, afresh each time;
+hopper then only ever runs what's there (`/process` and `/postprocess` link
+to it). It clones repositories into the data folder, so they survive the
+container being recreated, one clone per address and ref, so a changed pin
+is a clone of its own and nothing stale is reused; it removes clones no
+setting names. Until it all checks out, the hopper waits and says why. A
+branch pin moves on a restart and a tag never does. See
+[scripts](scripts.md#setup).
+
+**A job runs its own copy of the processor.** Taken when the job starts,
+kept in the job folder with its checksum recorded: a new version mid-job
+changes nothing, and a job cut off by a restart reruns with what it
+started with.
+
+**A processor says what it is.** Its `hopper.toml` (optional) says whether
+it consumes its inputs (they become something new, so they're neither
+placed nor set aside) and whether it needs Docker. Only the boards use it:
+a consuming processor's sleeve is red, the colour of "be aware", like
+`delete`'s and `cleanup`'s rings.
 
 **Follow files by inode and generation.** A move or rename inside the job
 folder keeps a file's inode, so hopper knows which output came from which
-input whatever the module named it. The generation number is checked too,
+input whatever the processor named it. The generation number is checked too,
 because ext4 hands a deleted file's inode number to the next new file at
 once (an encode replacing its source would otherwise look like the source,
 renamed).
@@ -246,7 +263,7 @@ file keeps its inode. A taken name holding the same bytes makes the new file
 a duplicate (nothing to do); different bytes make a clash, and the input
 goes to unprocessed raw, "already in the library as ...". Names differing
 only in case clash too (SMB clients can't tell them apart). Folders merge.
-A file the module made (an extra) that clashes is kept in the job's
+A file the processor made (an extra) that clashes is kept in the job's
 unprocessed folder under `_extras/`, never dropped: it may be an encode.
 
 **Compare first, place after.** Comparing two 50 GB files takes minutes.
@@ -256,15 +273,15 @@ sees the job arrive together. Each answer is kept with the taken file's
 inode, size and time, and the link still has the final say if the name
 changes hands in between.
 
-**Failure means nothing placed.** A module that exits non-zero has said
+**Failure means nothing placed.** A processor that exits non-zero has said
 "this went wrong", so none of its output is trusted: every input goes back
 raw. A tool that merely matched nothing should exit 0 and leave the files.
-(`each_file` decides per file, so a module that works a file at a time
+(`each_file` decides per file, so a processor that works a file at a time
 doesn't fail the job for one bad file.)
 
 **Leftovers are raw, grouped by job, with reasons.** `_unprocessed/movies-0017`
 holds the job's leftovers exactly as they arrived, at their original paths,
-with `why.txt`: the reason the module wrote to `.reasons`, else "left in the
+with `why.txt`: the reason the processor wrote to `.reasons`, else "left in the
 job folder". They gather inside the job folder first and move with one
 rename, so a folder in the unprocessed folder is always complete. Job names
 carry the hopper's name, so hoppers can share an unprocessed folder.
@@ -272,7 +289,7 @@ carry the hopper's name, so hoppers can share an unprocessed folder.
 **Sorting by hand is noticed.** The unprocessed folder is yours: you sort
 what's there by hand, by moving a file where it belongs or deleting it.
 Every five minutes the hopper looks for the files its finished jobs left
-there, and records each one that's gone as **cleared** (a file the module
+there, and records each one that's gone as **cleared** (a file the processor
 made, `extra-cleared`), rewrites the job's `why.txt` and removes the job's
 folder once it's empty. So the list of what's waiting for you (the web UI's
 Unprocessed tab) stays true without your telling hopper anything. It doesn't
@@ -288,7 +305,7 @@ job's originals from the input folder (all, by default), each only if it's
 still the file the job took; `cleanup` removes junk among this job's
 leftovers, recorded as `trashed`. Neither depends on the other. Each alone
 loses nothing: after `delete`, every original has its counterpart (placed,
-a duplicate, set aside, or consumed by the module); after `cleanup`, the
+a duplicate, set aside, or consumed by the processor); after `cleanup`, the
 originals are still in the input folder. Together they're the one
 combination that removes files for good, which is asked for and recorded,
 so nothing is lost that wasn't asked to be. There's no special case for
@@ -297,7 +314,7 @@ fetched again. Postprocess scripts act around files and may delete
 leftovers, nothing else. Postprocess runs after failed jobs too: it's how
 failures are heard about.
 
-**A module can be sloppy with `input/`, and must be careful with
+**A processor can be sloppy with `input/`, and must be careful with
 `output/`.** It works on a throwaway copy: it can leave files, scribble
 temp files anywhere outside `output/`, change files in place, or crash,
 and the originals are untouched, the leftovers are gathered for it, and
@@ -333,11 +350,11 @@ it placed leaves the output folder and waits **raw** in the job's folder in
 the unprocessed folder, at the path it arrived with, `why.txt` saying where
 it had been. It's then a leftover like any other, so `retry` sends it
 through again and revert-then-retry is "do it again". What "raw" means is
-the same as for any leftover: the placed file if the module didn't change it
+the same as for any leftover: the placed file if the processor didn't change it
 (a rename), else a fresh copy of the original if it's still in the input
 folder (beets has written tags into the placed one, which goes), else the
-changed file, the only copy left. An input the module consumed gets a fresh
-copy of its original, and a file the module made goes to `_extras/`, so an
+changed file, the only copy left. An input the processor consumed gets a fresh
+copy of its original, and a file the processor made goes to `_extras/`, so an
 encode and its source end up side by side. Some things it never does:
 
 - *It takes only what's still the job's.* Each placed file is checked by
@@ -414,13 +431,13 @@ it knows without reading anything else of it. Built from one commit with one
 tag, they don't differ unless you choose it.
 
 **One place for every message, through Apprise.** A hopper has three kinds
-of thing to say (its own alerts, a job's summary, whatever a module wants
+of thing to say (its own alerts, a job's summary, whatever a processor wants
 to say) and they all go to one place, `APPRISE_URLS`: the Apprise URLs of
 the services you read (`gotify://...`, `discord://...`). Apprise is the
 adapter, because its URLs are already documented for every service, so
 setting one up is copying a line from Apprise's page for it. Sending is one
 function (`notify.send`), and scripts reach it as one command, `hopper
-notify`, so no module ever knows Apprise is there: by hand, its `notify`
+notify`, so no processor ever knows Apprise is there: by hand, its `notify`
 just prints. Apprise is a tool in the image, run as a command from a venv
 of its own, so hopper's package stays the standard library alone.
 Notifying stayed a step, not a setting of its own: as a step it has a place
@@ -448,17 +465,17 @@ instead of quietly filling the container's own disk.
 because renames and reflinks don't cross mounts, even two mounts of the
 same disk; hopper refuses folders that span mounts rather than let every
 job stop at publishing. And it's mounted at the path it has on the NAS,
-because modules hand job folder paths to tool containers and Docker reads
+because processors hand job folder paths to tool containers and Docker reads
 those paths on the NAS. The links make the same folders easy to find inside
 the container without translating any path.
 
-**Tool containers are throwaway, labelled and named.** A module runs
+**Tool containers are throwaway, labelled and named.** A processor runs
 FileBot or an encoder as `docker run --rm --label "$HOPPER_LABEL" --name
 "$HOPPER_CONTAINER-filebot" ...`. The label (`hopper.job=<id>/<job>`, the id
 made once per hopper) is hopper's only handle on a container that runs
 beside it: when a job ends, is stopped, times out or was cut off, hopper
 removes whatever still carries it. Resource limits are Docker's, set per
-module from the environment.
+processor from the environment.
 
 **A lock per workspace.** Two hoppers given the same name and input would
 share a workspace; the second finds the lock held and waits, saying
@@ -480,9 +497,9 @@ a static folder of unsorted files processes it. A new hopper starts as
 |---|---|---|
 | `state` | (one row) | paused, status in a word, reset time and mode |
 | `files` | file ever seen in the input folder | path, inode, size, mtime, state (`waiting`, `in_job`, `handled`, `gone`) |
-| `jobs` | job or dry run | name, kind and number, state, attempt, the process script and its module's checksum, exit code, reason, progress, counts |
+| `jobs` | job or dry run | name, kind and number, state, attempt, the processor by name, its arguments, and the checksum of its folder, exit code, reason, progress, counts |
 | `job_files` | input of a job | original inode, the copy's inode and generation, outcome, where it ended up, why, when `delete` removed its original, when revert took it back and from where |
-| `job_extras` | file a module made | outcome, where it ended up, why, its identity as placed, when revert took it back and from where |
+| `job_extras` | file a processor made | outcome, where it ended up, why, its identity as placed, when revert took it back and from where |
 | `post_runs` | postprocess step run | exit code, reason |
 | `history` | event | the timeline `hopper history` shows |
 | `kv` | small fact | schema version, the hopper's id, the config snapshot for the web UI |
@@ -499,7 +516,7 @@ or the same; a newer one it only draws.
 ## Open questions
 
 - **Hints.** A web UI action "sort this leftover as *Title (Year)*" needs a
-  way to hand a module a hint per file. Likely a `hints.tsv` in the job
+  way to hand a processor a hint per file. Likely a `hints.tsv` in the job
   folder; to be designed with the UI.
 - **Long jobs.** A restart reruns an interrupted job from the start. An
   encoding hopper gets `HOPPER_MAX_FILES=1` so a rerun costs one file.

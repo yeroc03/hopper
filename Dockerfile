@@ -7,14 +7,15 @@
 # commit always agree on the database and on requests. They differ in what's
 # around it:
 #
-#   hopper      the `hopper` command, git (HOPPER_PROCESS_REPO), the docker
-#               CLI (no daemon: modules run tool containers through the NAS's
+#   hopper      the `hopper` command, git (code from repositories), the docker
+#               CLI (no daemon: processors run tool containers through the NAS's
 #               own Docker), Apprise (hopper notify: every message, to
-#               APPRISE_URLS), bash and curl for scripts, and the library at
-#               /usr/share/hopper/scripts: process/ (move, also copy and
-#               rename) and postprocess/ (notify, jellyfin, webhook). Modules
-#               aren't in the image: one is mounted at /process (a folder with
-#               a process.sh) or cloned by hopper itself. It starts as root:
+#               APPRISE_URLS), bash and curl for scripts, and hopper's own code,
+#               the library, at /usr/share/hopper: processors/move (also copy,
+#               cp, mv, rename and none) and postprocessors/ (notify, jellyfin,
+#               webhook). Other processors and postprocessors aren't in the
+#               image: hopper clones them, or runs a folder you mount, as
+#               HOPPER_PROCESS and HOPPER_POSTPROCESS say. It starts as root:
 #               `hopper run` makes its links, takes over its data folder, then
 #               runs as PUID:PGID with the Docker socket's group (hopper/user.py).
 #
@@ -76,12 +77,12 @@ RUN python -m venv /opt/apprise \
  && ln -s /opt/apprise/bin/apprise /usr/local/bin/apprise \
  && apprise --version | head -n 1
 
-COPY scripts /usr/share/hopper/scripts
+COPY library /usr/share/hopper
 RUN chmod -R a+rX /usr/share/hopper \
- && find /usr/share/hopper -name '*.sh' -o -name '*.py' | xargs chmod a+x
+ && chmod a+x /usr/share/hopper/processors/*/process /usr/share/hopper/postprocessors/*
 
 LABEL org.opencontainers.image.title="hopper" \
-      org.opencontainers.image.description="a container that watches one folder and runs each batch through a module"
+      org.opencontainers.image.description="a container that watches one folder and runs each batch through a processor"
 
 # Healthy while the manager's loop keeps going (see `hopper health`).
 HEALTHCHECK --interval=1m --timeout=15s --start-period=1m CMD ["hopper", "health"]

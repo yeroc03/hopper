@@ -9,10 +9,10 @@ Nothing needs doing on the NAS first, and compose needs no ``user:`` or
 ``links``, which needs root):
 
 - for ``hopper run`` only, as root: the links to the hopper's four folders
-  (``/input`` ...), with ``HOPPER_PROCESS_REPO`` and nothing at ``/process``
-  a link from there to hopper's own clone (``repo``), and its data folder
-  made and given to the user (a data folder from a hopper that once ran as
-  root is taken over);
+  (``/input`` ...), ``/process`` and ``/postprocess`` linked to where setup
+  puts the code (``data/process``, ``data/postprocess``: ``setup``), and its
+  data folder made and given to the user (a data folder from a hopper that
+  once ran as root is taken over);
 - for every command: become the user, with the Docker socket's group added,
   so scripts can run tool containers. ``docker exec hopper-movies hopper
   pause`` runs as root, and becomes the user too, so nothing in the data
@@ -28,7 +28,7 @@ import stat
 from pathlib import Path
 from typing import List, Mapping, Optional, Tuple
 
-from . import config, fsops, repo
+from . import config, fsops
 
 SOCKET = Path("/var/run/docker.sock")
 
@@ -89,19 +89,23 @@ def become(uid: int, gid: int, socket: Path = SOCKET) -> None:
         os.environ["HOME"] = "/tmp"           # root's home isn't the user's (docker reads ~/.docker)
 
 
-def process_link(cfg: config.Config, root: Path = Path("/")) -> List[str]:
-    """With HOPPER_PROCESS_REPO and nothing at /process: /process -> hopper's own clone, so
-    `ls /process` shows the code that runs. Returns what went wrong, if anything."""
-    if not cfg.process_repo or not cfg.process_dir.is_absolute():
-        return []
-    link = root / cfg.process_dir.relative_to("/")
-    if os.path.lexists(link):
-        return []                         # a mount, or the link from last time
-    try:
-        os.symlink(repo.own_clone(cfg), link)
-    except OSError as exc:
-        return [f"can't make {link}: {exc.strerror}"]
-    return []
+def code_links(cfg: config.Config, root: Path = Path("/")) -> List[str]:
+    """/process and /postprocess -> where setup puts the code, so `ls /process` in the
+    container shows the processor that runs. Returns what went wrong, if anything."""
+    notes = []
+    for name, target in (("process", cfg.process_dir), ("postprocess", cfg.postprocess_dir)):
+        link = root / name
+        try:
+            if os.path.lexists(link):
+                if not link.is_symlink():
+                    notes.append(f"/{name} is a folder of its own: hopper fills its own "
+                                 f"{target} (HOPPER_PROCESS and HOPPER_POSTPROCESS name the code)")
+                    continue
+                os.unlink(link)
+            os.symlink(target, link)
+        except OSError as exc:
+            notes.append(f"can't make {link}: {exc.strerror}")
+    return notes
 
 
 def start(command: str, env: Optional[Mapping[str, str]] = None, root: Path = Path("/"),
@@ -120,7 +124,7 @@ def start(command: str, env: Optional[Mapping[str, str]] = None, root: Path = Pa
             cfg = None                        # hopper run says what's wrong, once
         if cfg is not None:
             notes += [line for line in fsops.make_links(cfg.spaces(), root) if " -> " not in line]
-            notes += process_link(cfg, root)
+            notes += code_links(cfg, root)
             if who is not None:
                 try:
                     cfg.data_dir.mkdir(parents=True, exist_ok=True)
