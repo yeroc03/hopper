@@ -70,8 +70,8 @@ Docker reads them on the NAS.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `HOPPER_PROCESS` | `move` | The processor, by its source, then its arguments: `${REPO}/hopper-processor/filebot.git@v1.0 TheMovieDB "{ny} {vf}"`, `copy *.mkv`, `/volume1/docker/hopper/dev/tv TheTVDB`. The first word is hopper's own `move` (also `copy`, `cp`, `mv`, `rename`; `none` is `move ""`, which places nothing, so every file is kept raw in the unprocessed folder), a repository's address and `@` a tag, branch or commit, which hopper clones, or the path of a folder mounted at its own path ([scripts.md](scripts.md#where-code-comes-from-sources)). Unset, every file is placed as it arrived. One command: new lines in it are only spaces, so a long one can be laid out on lines. |
-| `HOPPER_POSTPROCESS` | no steps | The steps after each job, in order, separated by `;` or new lines, each by its source with its arguments: `cleanup *.nfo; ${REPO}/hopper-postprocessor/print.git@v1; delete`. A bare word is one of hopper's own steps (`delete`, `cleanup`, `notify`, `jellyfin`, `webhook`), an address a repository (its executable named like it runs), a path a file. `none`, alone, is no steps. |
+| `HOPPER_PROCESS` | `move` | The processor, by its source, then its arguments: `${PROCESSORS}/filebot.git@v1.0 TheMovieDB "{ny} {vf}"`, `copy *.mkv`, `/volume1/docker/hopper/dev/tv TheTVDB`. The first word is hopper's own `move` (also `copy`, `cp`, `mv`, `rename`; `none` is `move ""`, which places nothing, so every file is kept raw in the unprocessed folder), a repository's address and `@` a tag, branch or commit, which hopper clones, or the path of a folder mounted at its own path ([scripts.md](scripts.md#where-code-comes-from-sources)). Unset, every file is placed as it arrived. One command: new lines in it are only spaces, so a long one can be laid out on lines. |
+| `HOPPER_POSTPROCESS` | no steps | The steps after each job, in order, separated by `;` or new lines, each by its source with its arguments: `cleanup *.nfo; ${POSTPROCESSORS}/print.git@v1; delete`. A bare word is one of hopper's own steps (`delete`, `cleanup`, `notify`, `jellyfin`, `webhook`), an address a repository (its executable named like it runs), a path a file. `none`, alone, is no steps. |
 | `HOPPER_GIT_TOKEN` | (none) | A read-only token for private repositories, the token itself: put it in the stack's env file with the group's other secrets. Every hopper of the group gets it; only one with a repository uses it, so it's never an error elsewhere. A secret, not a setting: it's not in the hopper's config snapshot, `hopper check` or the web UI, and scripts don't get it. Sent as an HTTP header, never in the address. |
 | `HOPPER_GIT_TOKEN_FILE` | (none) | Or a file holding the token (a compose secret: `/run/secrets/gitea_ro`). Not with `HOPPER_GIT_TOKEN`. |
 
@@ -94,7 +94,7 @@ HOPPER_POSTPROCESS: |
 
 Two YAML traps: a bare `null` is YAML's null, which compose turns into
 "unset"; and compose reads `$` as its own variable (write `$$` for a `$`,
-and `${REPO}` for the stack's repository server).
+and `${PROCESSORS}` for where the stack's processors are).
 
 What each of hopper's own does, with its arguments and settings, is in
 [builtins.md](builtins.md). In short:
@@ -276,8 +276,8 @@ its own arguments first:
 So one processor can serve several hoppers that differ only in arguments:
 
 ```yaml
-HOPPER_PROCESS: ${REPO}/hopper-processor/filebot.git@v1.0 TheMovieDB "{ny} {vf}"          # movies
-HOPPER_PROCESS: ${REPO}/hopper-processor/filebot.git@v1.0 TheTVDB "{ny}/{n} - {s00e00} - {t}"   # tv
+HOPPER_PROCESS: ${PROCESSORS}/filebot.git@v1.0 TheMovieDB "{ny} {vf}"          # movies
+HOPPER_PROCESS: ${PROCESSORS}/filebot.git@v1.0 TheTVDB "{ny}/{n} - {s00e00} - {t}"   # tv
 ```
 
 Arguments are written to the job's log, so a secret never goes in one: it

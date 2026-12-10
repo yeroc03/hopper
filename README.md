@@ -84,7 +84,7 @@ For your own work, write a processor: a repository with an executable
 `process` that hopper runs as `process INPUT OUTPUT [arguments]`. Copy
 `template/` (it works as it is), push it to your Gitea's
 `hopper-processor`, and name it as `HOPPER_PROCESS`'s first word, its
-arguments after: `${REPO}/hopper-processor/sha256.git@v1.0`. hopper clones
+arguments after: `${PROCESSORS}/sha256.git@v1.0`. hopper clones
 it itself.
 
 ## Two images
@@ -109,7 +109,8 @@ books, and the group's web UI. Each hopper watches
 `/volume2/<share>/_download` (Syncthing's folder) and files into `sorted`,
 leaving what it can't sort in `_unsorted`. Their processors (filebot,
 beets, ebooks) and the books' `calibre-add` step come from your Gitea, as
-`REPO` in `.env` says; each hopper clones what it names.
+`PROCESSORS` and `POSTPROCESSORS` in `.env` say; each hopper clones what
+it names.
 
 1. **Get the code.** On the NAS, as an admin user:
 
@@ -117,7 +118,7 @@ beets, ebooks) and the books' `calibre-add` step come from your Gitea, as
    cd /volume1/docker/hopper
    git clone https://github.com/yeroc03/hopper.git repo
    cd repo
-   cp .env.example .env        # then edit it: PUID, PGID, HOPPERS, REPO, tokens, the license
+   cp .env.example .env        # then edit it: PUID, PGID, HOPPERS, PROCESSORS, tokens, the license
    ```
 
    `id <media user>` gives PUID and PGID. Nothing else needs making by

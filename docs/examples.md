@@ -25,9 +25,10 @@ x-env: &env
   HOPPER_GIT_TOKEN: ${GIT_TOKEN:-}  # for private repositories, if yours are
 ```
 
-and in `.env`, `REPO=https://gitea.home.lan`: where the processors
-(`${REPO}/hopper-processor/NAME.git`) and postprocessors
-(`${REPO}/hopper-postprocessor/NAME.git`) are.
+and in `.env`, where the processors (`${PROCESSORS}/NAME.git`) and
+postprocessors (`${POSTPROCESSORS}/NAME.git`) are:
+`PROCESSORS=https://gitea.home.lan/hopper-processor` and
+`POSTPROCESSORS=https://gitea.home.lan/hopper-postprocessor`.
 
 Every hopper has the same kinds of mount: its share, once, at its own path,
 and its own data folder at `/data`; Docker's socket if its processor runs
@@ -370,7 +371,7 @@ you (SMB) ─► _personal ─[encode: AV1]─► _encoded ─[dated: date in fr
       HOPPER_INPUT: /volume2/movies/_personal       # copy your videos here
       HOPPER_OUTPUT: _encoded                       # dated's input
       HOPPER_UNPROCESSED: _unsorted
-      HOPPER_PROCESS: ${REPO}/hopper-processor/ffmpeg.git@v1 -c:v libsvtav1 -crf 32 -preset 6 -c:a copy
+      HOPPER_PROCESS: ${PROCESSORS}/ffmpeg.git@v1 -c:v libsvtav1 -crf 32 -preset 6 -c:a copy
       HOPPER_POSTPROCESS: notify problems           # failures only: dated announces the rest
       HOPPER_MAX_FILES: "1"                         # one video per job: a restart redoes one encode
       HOPPER_PROCESS_TIMEOUT_MINUTES: "0"           # encodes take as long as they take
@@ -492,7 +493,7 @@ services:
       HOPPER_INPUT: /volume2/movies/_download     # Syncthing's
       HOPPER_OUTPUT: sorted
       HOPPER_UNPROCESSED: _unsorted
-      HOPPER_PROCESS: ${REPO}/hopper-processor/filebot.git@v1 TheMovieDB "{ny} {vf}"
+      HOPPER_PROCESS: ${PROCESSORS}/filebot.git@v1 TheMovieDB "{ny} {vf}"
       HOPPER_POSTPROCESS: cleanup; notify; jellyfin   # no delete: _download stays as Syncthing has it
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
@@ -508,7 +509,7 @@ services:
       HOPPER_INPUT: /volume2/tv/_download
       HOPPER_OUTPUT: sorted
       HOPPER_UNPROCESSED: _unsorted
-      HOPPER_PROCESS: ${REPO}/hopper-processor/filebot.git@v1 TheTVDB "{ny}/{n} - {s00e00} - {t}"
+      HOPPER_PROCESS: ${PROCESSORS}/filebot.git@v1 TheTVDB "{ny}/{n} - {s00e00} - {t}"
       HOPPER_POSTPROCESS: cleanup; notify; jellyfin
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
@@ -523,8 +524,8 @@ they go to `/volume2/movies/_unsorted/movies-0017/` raw, with `why.txt`;
 Other formats are only other arguments:
 
 ```yaml
-      HOPPER_PROCESS: ${REPO}/hopper-processor/filebot.git@v1 TheMovieDB "{ny}/{ny} {vf}"   # a folder per movie
-      HOPPER_PROCESS: ${REPO}/hopper-processor/filebot.git@v1 AniDB "{n}/{n} - {absolute} - {t}"
+      HOPPER_PROCESS: ${PROCESSORS}/filebot.git@v1 TheMovieDB "{ny}/{ny} {vf}"   # a folder per movie
+      HOPPER_PROCESS: ${PROCESSORS}/filebot.git@v1 AniDB "{n}/{n} - {absolute} - {t}"
 ```
 
 (FileBot's `{ny}` is FileBot's own format, evaluated by FileBot: it has
@@ -556,7 +557,7 @@ threshold).
       HOPPER_INPUT: /volume2/music/_download
       HOPPER_OUTPUT: sorted
       HOPPER_UNPROCESSED: _unsorted
-      HOPPER_PROCESS: ${REPO}/hopper-processor/beets.git@v1
+      HOPPER_PROCESS: ${PROCESSORS}/beets.git@v1
       HOPPER_POSTPROCESS: cleanup; notify problems    # only hear about albums it skipped
       HOPPER_QUIET_SECONDS: "300"                     # albums arrive track by track
       BEETS_IMAGE: lscr.io/linuxserver/beets:latest
@@ -580,7 +581,7 @@ environment can stand in for the file:
 ```
 
 To use wrtag instead (stricter): `HOPPER_PROCESS:
-${REPO}/hopper-processor/wrtag.git@v1`.
+${PROCESSORS}/wrtag.git@v1`.
 
 ---
 
@@ -601,10 +602,10 @@ come from their repositories, so there's nothing to mount but the share.
       HOPPER_OUTPUT: sorted
       HOPPER_UNPROCESSED: _unsorted
       HOPPER_MAX_FILES: "25"                          # ebook-tools is slow
-      HOPPER_PROCESS: ${REPO}/hopper-processor/ebooks.git@v1
+      HOPPER_PROCESS: ${PROCESSORS}/ebooks.git@v1
       HOPPER_POSTPROCESS: |
         cleanup *.nfo *.url *.sfv *.jpg
-        ${REPO}/hopper-postprocessor/calibre-add.git@v1
+        ${POSTPROCESSORS}/calibre-add.git@v1
         notify
       CALIBRE_LIBRARY: /volume2/books/_calibre
     volumes:
@@ -645,7 +646,7 @@ fi
 ```
 
 ```yaml
-      HOPPER_POSTPROCESS: cleanup; ${REPO}/hopper-postprocessor/ntfy.git@v1; delete
+      HOPPER_POSTPROCESS: cleanup; ${POSTPROCESSORS}/ntfy.git@v1; delete
 ```
 
 Or, while you're writing it, a file on the NAS, mounted at its own path,
@@ -814,7 +815,7 @@ with changes not committed.
 word, `sha256`), push, tag what you've tried, and name it:
 
 ```yaml
-      HOPPER_PROCESS: ${REPO}/hopper-processor/sha256.git@v1.0
+      HOPPER_PROCESS: ${PROCESSORS}/sha256.git@v1.0
 ```
 
 hopper clones it into the hopper's data folder when it starts. To upgrade,
