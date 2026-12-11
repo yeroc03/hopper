@@ -74,7 +74,7 @@ services:
       HOPPER_OUTPUT: sorted                       # beside it: /volume2/movies/sorted
       HOPPER_UNPROCESSED: _unsorted
       HOPPER_PROCESS: ${PROCESSORS:?set PROCESSORS}/filebot.git TheMovieDB "{ny} {vf}"
-      HOPPER_POSTPROCESS: cleanup; notify; jellyfin   # no delete: _download is Syncthing's
+      HOPPER_POSTPROCESS: cleanup; notify; ${POSTPROCESSORS:?set POSTPROCESSORS}/jellyfin.git@v1.0   # no delete: _download is Syncthing's
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - /volume2/movies:/volume2/movies           # the share, once, at its own path
@@ -90,7 +90,7 @@ services:
       HOPPER_OUTPUT: sorted
       HOPPER_UNPROCESSED: _unsorted
       HOPPER_PROCESS: ${PROCESSORS}/filebot.git TheTVDB "{ny}/{n} - {s00e00} - {t}"
-      HOPPER_POSTPROCESS: cleanup; notify; jellyfin   # the same processor, other arguments
+      HOPPER_POSTPROCESS: cleanup; notify; ${POSTPROCESSORS}/jellyfin.git@v1.0   # the same processor, other arguments
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - /volume2/tv:/volume2/tv
@@ -106,7 +106,7 @@ services:
       HOPPER_OUTPUT: sorted
       HOPPER_UNPROCESSED: _unsorted
       HOPPER_PROCESS: ${PROCESSORS}/beets.git   # no arguments
-      HOPPER_POSTPROCESS: cleanup; notify; jellyfin
+      HOPPER_POSTPROCESS: cleanup; notify; ${POSTPROCESSORS}/jellyfin.git@v1.0
       BEETS_IMAGE: lscr.io/linuxserver/beets:latest   # beets' settings: the processor's _beets.yaml
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock

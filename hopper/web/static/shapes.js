@@ -38,7 +38,7 @@ const Board = (() => {
   const PIPE = 18, SIDE = 6, SIDE_X = 112, FUNNEL = 34, LEN = 160, BOWL = 30, REACH = 55;
   const SLEEVE = "#3a8a4f", CONSUMES = "#c53030";       // red: what goes in doesn't come out
   const STEPS = { cleanup: "#c53030", delete: "#c53030", notify: "#f4f6f8", jellyfin: "#805ad5",
-    webhook: "#2c7a7b" };
+    webhook: "#2c7a7b" };          // jellyfin and webhook: postprocessors of their own, by name
   const HOLD = 8;                  // seconds an output keeps filling after its job is done
   // Between columns (along) and rows (across); where the first sits, leaving room for
   // the names (above the shapes across, beside them down); room after the last.

@@ -10,7 +10,7 @@ by writing one compose service; nearly everything below is set there.
 | the service's `volumes:` | the share, `/data`, Docker's socket, folders of code you're working on | [3](#3-mounts) |
 | arguments in `HOPPER_PROCESS` and `HOPPER_POSTPROCESS` | a processor's or step's options for this hopper | [4](#4-arguments) |
 | set by hopper, read by scripts | the job a script is working on | [5](#5-what-hopper-sets-for-scripts) |
-| the service's `environment:` | where messages go (`APPRISE_URLS`), and settings of what ships with hopper (`JELLYFIN_URL` ...) | [6](#6-what-ships-with-hopper) |
+| the service's `environment:` | where messages go (`APPRISE_URLS`), and settings of what ships with hopper (`CLEANUP_PATTERNS` ...) | [6](#6-what-ships-with-hopper) |
 | the service's `environment:` | settings of the owner's processors (`FILEBOT_LICENSE` ...) | [7](#7-the-owners-processors) |
 | other compose keys | restart, stopping, CPU and memory limits | [8](#8-compose-keys) |
 | requests, from the CLI or the web UI | start, pause, stop, retry, revert, reset, dry runs | [9](#9-at-run-time-requests) |
@@ -71,13 +71,13 @@ Docker reads them on the NAS.
 | Variable | Default | Meaning |
 |---|---|---|
 | `HOPPER_PROCESS` | `move` | The processor, by its source, then its arguments: `${PROCESSORS}/filebot.git@v1.0 TheMovieDB "{ny} {vf}"`, `copy *.mkv`, `/volume1/docker/hopper/dev/tv TheTVDB`. The first word is hopper's own `move` (also `copy`, `cp`, `mv`, `rename`; `none` is `move ""`, which places nothing, so every file is kept raw in the unprocessed folder), a repository's address and `@` a tag, branch or commit, which hopper clones, or the path of a folder mounted at its own path ([scripts.md](scripts.md#where-code-comes-from-sources)). Unset, every file is placed as it arrived. One command: new lines in it are only spaces, so a long one can be laid out on lines. |
-| `HOPPER_POSTPROCESS` | no steps | The steps after each job, in order, separated by `;` or new lines, each by its source with its arguments: `cleanup *.nfo; ${POSTPROCESSORS}/print.git@v1; delete`. A bare word is one of hopper's own steps (`delete`, `cleanup`, `notify`, `jellyfin`, `webhook`), an address a repository (its executable named like it runs), a path a file. `none`, alone, is no steps. |
+| `HOPPER_POSTPROCESS` | no steps | The steps after each job, in order, separated by `;` or new lines, each by its source with its arguments: `cleanup *.nfo; ${POSTPROCESSORS}/print.git@v1; delete`. A bare word is one of hopper's own steps (`delete`, `cleanup`, `notify`), an address a repository (its executable named like it runs), a path a file. `none`, alone, is no steps. |
 | `HOPPER_GIT_TOKEN` | (none) | A read-only token for private repositories, the token itself: put it in the stack's env file with the group's other secrets. Every hopper of the group gets it; only one with a repository uses it, so it's never an error elsewhere. A secret, not a setting: it's not in the hopper's config snapshot, `hopper check` or the web UI, and scripts don't get it. Sent as an HTTP header, never in the address. |
 | `HOPPER_GIT_TOKEN_FILE` | (none) | Or a file holding the token (a compose secret: `/run/secrets/gitea_ro`). Not with `HOPPER_GIT_TOKEN`. |
 
 Both are written as in a shell: spaces separate a script's arguments,
-quotes keep spaces inside one, `;` separates steps. `notify jellyfin` is
-the notify script with the argument "jellyfin"; `notify; jellyfin` is two
+quotes keep spaces inside one, `;` separates steps. `notify cleanup` is
+the notify script with the argument "cleanup"; `notify; cleanup` is two
 steps (`hopper check` warns about the first). In compose, a YAML block
 reads well:
 
@@ -105,7 +105,7 @@ What each of hopper's own does, with its arguments and settings, is in
 | `none` | either | process: `move ""`, every file kept raw; postprocess: no steps |
 | `delete [globs]` | postprocess | removes this job's originals from the input folder (default: all) |
 | `cleanup [globs]` | postprocess | throws away this job's matching leftovers (default: the junk list) |
-| `notify`, `jellyfin`, `webhook` | postprocess | a message, a library scan, a JSON POST |
+| `notify` | postprocess | a message |
 
 `delete` and `cleanup` together are the one combination that removes
 files for good (a junk leftover's original and its only copy): asked for,
@@ -344,8 +344,6 @@ Read from the container's environment, so set them in the service's
 |---|---|---|---|
 | `APPRISE_URLS` | every message: hopper's own alerts, `notify`, `hopper notify`, a processor's `notify` | (none: alerts only logged, nothing sent) | One or more [Apprise URLs](https://appriseit.com/services/), separated by spaces, commas or new lines: `gotify://gotify.home.lan/${GOTIFY_TOKEN}`. Secrets come from `.env`; never put one in a `HOPPER_` setting, which the web UI shows. See [notifications.md](notifications.md). |
 | `APPRISE_STORAGE_PATH` | Apprise | (none: it keeps nothing) | A folder for Apprise's cache, which a few services use to stay logged in: `/data/apprise`. |
-| `JELLYFIN_URL`, `JELLYFIN_TOKEN` | `jellyfin` | (required by it) | Jellyfin's address and an API key (Dashboard > API Keys). |
-| `WEBHOOK_URL` | `webhook` | (its argument) | Where to POST the job's summary, if not given as the argument. |
 | `CLEANUP_PATTERNS` | the `cleanup` built-in | `*.nfo *.sfv *.srr *.url *.lnk *.exe *.md5 *.par2 Thumbs.db .DS_Store *sample.* *sample/**` | Globs separated by spaces, when the step is given none. |
 
 And their arguments:
@@ -357,8 +355,6 @@ And their arguments:
 | `delete` | step, built in | `[GLOB...]`, default `*` |
 | `cleanup` | step, built in | `[GLOB...]`, default `CLEANUP_PATTERNS`, else the junk list |
 | `notify` | step | `[problems]`: only jobs that failed or left files |
-| `jellyfin` | step | none |
-| `webhook` | step | `[URL]` |
 
 ---
 

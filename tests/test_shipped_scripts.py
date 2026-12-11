@@ -1,10 +1,8 @@
 """hopper's own processor and postprocessors, the library in the image, run the way
 hopper runs them."""
-import http.server
 import json
 import os
 import subprocess
-import threading
 import time
 import unittest
 
@@ -13,35 +11,8 @@ from helpers import FAKE_BIN, LIBRARY, MOVE, temp_root
 from hopper import fsops, scripts
 
 
-class Recorder(http.server.BaseHTTPRequestHandler):
-    calls = []
-
-    def do_POST(self):
-        body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
-        Recorder.calls.append((self.path, dict(self.headers), body))
-        self.send_response(200)
-        self.send_header("Content-Length", "2")
-        self.end_headers()
-        self.wfile.write(b"{}")
-
-    def log_message(self, *args):
-        pass
-
-
 class ShippedScriptTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.server = http.server.HTTPServer(("127.0.0.1", 0), Recorder)
-        cls.url = f"http://127.0.0.1:{cls.server.server_port}"
-        threading.Thread(target=cls.server.serve_forever, daemon=True).start()
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.server.shutdown()
-        cls.server.server_close()
-
     def setUp(self):
-        Recorder.calls.clear()
         self.root = temp_root()
         self.addCleanup(fsops.remove_tree, self.root)
         self.unprocessed = self.root / "_unprocessed" / "movies-0007"
@@ -123,29 +94,6 @@ class ShippedScriptTests(unittest.TestCase):
         result = self.notify([], "jellyfin")
         self.assertEqual(result.returncode, 2)
         self.assertIn("unknown argument jellyfin", result.stderr)
-
-    def test_jellyfin_only_when_something_was_placed(self):
-        env = {"JELLYFIN_URL": self.url, "JELLYFIN_TOKEN": "key"}
-        self.post("jellyfin", [("unprocessed", "a", "a")], **env)
-        self.assertEqual(Recorder.calls, [])
-        result = self.post("jellyfin", [("processed", "a", "A/a")], **env)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        path, headers, _ = Recorder.calls[0]
-        self.assertEqual(path, "/Library/Refresh")
-        self.assertEqual(headers["Authorization"], 'MediaBrowser Token="key"')
-
-    def test_webhook(self):
-        result = self.post("webhook", [("processed", "a\\tb", "x"), ("extra", "-", "poster.jpg")],
-                           self.url + "/hook")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        path, _, body = Recorder.calls[0]
-        data = json.loads(body)
-        self.assertEqual(path, "/hook")
-        self.assertEqual(data["job"], "movies-0007")
-        self.assertEqual(data["hopper"], "movies")
-        self.assertEqual(data["counts"], {"processed": 1, "extra": 1})
-        self.assertEqual(data["changes"][0]["from"], "a\tb")
-        self.assertEqual(data["changes"][1]["from"], "")
 
     # -- process --------------------------------------------------------------------------------
 

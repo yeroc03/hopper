@@ -26,9 +26,9 @@ What a hopper is lives in `hopper/contract.py` (`Hopper`, `Source`,
 `environment(hopper)` undo each other. The first word of `HOPPER_PROCESS`,
 and of each step of `HOPPER_POSTPROCESS`, is a **source**: a bare word is
 hopper's own (`move`, also `copy`/`cp`/`mv`/`rename`, and `none` = `move
-""`; steps `delete`, `cleanup` built in, `notify`, `jellyfin`, `webhook`
-in the library), an address (`https://`, `ssh://`, `file://`, `git@`) a
-repository `@ref`, a path a folder (processor) or file (step). Nothing is
+""`; steps `delete`, `cleanup` built in, `notify` in the library;
+`jellyfin` and `webhook` are repositories of their own since 0.9.0), an
+address (`https://`, `ssh://`, `file://`, `git@`) a repository `@ref`, a path a folder (processor) or file (step). Nothing is
 searched for. A processor's entry point is the executable `process`
 (`process INPUT OUTPUT [arguments]`); a postprocessor's is the executable
 named like its repository. **Setup** (`hopper/setup.py`) puts them in
@@ -165,8 +165,7 @@ hopper/
   cli.py        the hopper command
 library/        hopper's own, in the image at /usr/share/hopper (HOPPER_LIBRARY_DIR):
                 processors/move/process (move, copy, cp, mv, rename, none; its own copy
-                of globs.match, tested equal), postprocessors/ (notify, jellyfin,
-                webhook)
+                of globs.match, tested equal), postprocessors/ (notify)
 template/       a processor that works as it is (places everything): process,
                 test.sh, README.md, and the adapter _hopper.sh (hopper's variables, or
                 test.sh's stand-ins by hand; in_job; each_file; notify) with _each.py
@@ -189,8 +188,8 @@ tests/          unittest; tests/bin has stand-ins for docker and apprise (logs t
 ```
 cd tests && python3 -m unittest              # ~270 tests, about thirty-five seconds
 TEST_ROOT=/mnt/btr python3 -m unittest # on btrfs: real reflinks
-python3 -m pyflakes hopper tests tests/bin/apprise library/processors/move/process library/postprocessors/webhook template/_each.py
-shellcheck -x library/postprocessors/notify library/postprocessors/jellyfin template/*.sh template/process tools/* tests/bin/docker tests/bin/hopper tests/container/run.sh
+python3 -m pyflakes hopper tests tests/bin/apprise library/processors/move/process template/_each.py
+shellcheck -x library/postprocessors/notify template/*.sh template/process tools/* tests/bin/docker tests/bin/hopper tests/container/run.sh
 ```
 
 - `tests/helpers.py` `Env` builds a share, a processor folder
@@ -312,7 +311,7 @@ shellcheck -x library/postprocessors/notify library/postprocessors/jellyfin temp
   period. The web UI starts no processes, so it runs without an init, as PID
   1, with its own SIGTERM handler.
 - Step settings are shell command lines (`contract.split_commands`):
-  `notify jellyfin` is notify with an argument, `notify; jellyfin` is two
+  `notify cleanup` is notify with an argument, `notify; cleanup` is two
   steps. The tests themselves fell for the old space-separated form, so
   `hopper check` warns about arguments that are step names.
 - A test variable named `HOPPER_...` is itself an unknown hopper setting

@@ -480,7 +480,7 @@ one line of base64 (`base64 -w0 FileBot_License_P1234567.psm`).
 x-filebot: &filebot
   FILEBOT_LICENSE: ${FILEBOT_LICENSE:?set FILEBOT_LICENSE}   # read by the processor, never by hopper
   FILEBOT_IMAGE: rednoah/filebot:latest           # pin the version you've tested
-  JELLYFIN_URL: ${JELLYFIN_URL:-}
+  JELLYFIN_URL: ${JELLYFIN_URL:-}          # for the jellyfin step
   JELLYFIN_TOKEN: ${JELLYFIN_TOKEN:-}
 
 services:
@@ -494,7 +494,7 @@ services:
       HOPPER_OUTPUT: sorted
       HOPPER_UNPROCESSED: _unsorted
       HOPPER_PROCESS: ${PROCESSORS}/filebot.git@v1 TheMovieDB "{ny} {vf}"
-      HOPPER_POSTPROCESS: cleanup; notify; jellyfin   # no delete: _download stays as Syncthing has it
+      HOPPER_POSTPROCESS: cleanup; notify; ${POSTPROCESSORS}/jellyfin.git@v1.0   # no delete: _download stays as Syncthing has it
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - /volume2/movies:/volume2/movies
@@ -510,7 +510,7 @@ services:
       HOPPER_OUTPUT: sorted
       HOPPER_UNPROCESSED: _unsorted
       HOPPER_PROCESS: ${PROCESSORS}/filebot.git@v1 TheTVDB "{ny}/{n} - {s00e00} - {t}"
-      HOPPER_POSTPROCESS: cleanup; notify; jellyfin
+      HOPPER_POSTPROCESS: cleanup; notify; ${POSTPROCESSORS}/jellyfin.git@v1.0
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - /volume2/tv:/volume2/tv
@@ -618,14 +618,14 @@ come from their repositories, so there's nothing to mount but the share.
 
 ## 9. Postprocess steps
 
-**From hopper**, nothing to mount:
+**From hopper and the postprocessors' organization**, nothing to mount:
 
 ```yaml
       HOPPER_POSTPROCESS: |
         cleanup
         notify problems                 # only failures and leftovers
-        jellyfin                        # a library scan when something was placed
-        webhook https://n8n.home.lan/webhook/hopper
+        ${POSTPROCESSORS}/jellyfin.git@v1.0     # a library scan when something was placed
+        ${POSTPROCESSORS}/webhook.git@v1.0 https://n8n.home.lan/webhook/hopper
       JELLYFIN_URL: ${JELLYFIN_URL}
       JELLYFIN_TOKEN: ${JELLYFIN_TOKEN}
 ```
@@ -658,8 +658,8 @@ named by its path (the step is called by the file's name):
       - /volume1/docker/hopper/dev/ntfy:/volume1/docker/hopper/dev/ntfy:ro
 ```
 
-Steps run in the order written, mixed with hopper's own. `notify jellyfin`
-is notify with the argument "jellyfin": two steps need a `;`.
+Steps run in the order written, mixed with hopper's own. `notify cleanup`
+is notify with the argument "cleanup": two steps need a `;`.
 
 A step may delete leftovers in its first argument (the job's unprocessed
 folder) and nothing else; hopper notes them as `trashed`.

@@ -29,9 +29,9 @@ jobs:
         run: |
           pip install -q pyflakes
           python -m pyflakes hopper tests tests/bin/apprise library/processors/move/process \
-              library/postprocessors/webhook template/_each.py
+              template/_each.py
           command -v shellcheck > /dev/null || sudo apt-get install -y -q shellcheck
-          shellcheck -x library/postprocessors/notify library/postprocessors/jellyfin template/*.sh \
+          shellcheck -x library/postprocessors/notify template/*.sh \
               template/process tools/hopper.bash tools/adapter tests/bin/docker tests/bin/hopper \
               tests/container/run.sh
 

@@ -112,8 +112,8 @@ that can be revisited.
 - *Empty fields in CHANGES* are `-`, because bash's `read` merges empty
   tab-separated fields.
 - *Step arguments in settings* are written as in a shell, so `notify
-  jellyfin` is one step with an argument, not two steps (that's `notify;
-  jellyfin`). Easy to get wrong (the tests did at once), so `hopper check`
+  cleanup` is one step with an argument, not two steps (that's `notify;
+  cleanup`). Easy to get wrong (the tests did at once), so `hopper check`
   warns when an argument is itself a step's name.
 
 **Deleting**

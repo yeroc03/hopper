@@ -12,8 +12,7 @@
 #               own Docker), Apprise (hopper notify: every message, to
 #               APPRISE_URLS), bash and curl for scripts, and hopper's own code,
 #               the library, at /usr/share/hopper: processors/move (also copy,
-#               cp, mv, rename and none) and postprocessors/ (notify, jellyfin,
-#               webhook). Other processors and postprocessors aren't in the
+#               cp, mv, rename and none) and postprocessors/notify. Other processors and postprocessors aren't in the
 #               image: hopper clones them, or runs a folder you mount, as
 #               HOPPER_PROCESS and HOPPER_POSTPROCESS say. It starts as root:
 #               `hopper run` makes its links, takes over its data folder, then
