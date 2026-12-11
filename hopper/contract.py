@@ -19,7 +19,7 @@ source, written as the first word of its command:
 
     move  (copy, cp, mv, rename)        hopper's own processor; none is move ""
     delete, cleanup                     hopper's own postprocessors, built in
-    notify, jellyfin, webhook           hopper's own postprocessors, in its library
+    notify                              hopper's own postprocessor, in its library
     https://gitea.lan/org/x.git@v1.0    a repository, at a tag, branch or commit
     file:///volume1/git/x.git@v1.0      a repository on the NAS (any address git clones)
     /volume1/hopper/dev/x               a folder (a processor) or a file (a step)
@@ -62,7 +62,10 @@ MOVE = "move"
 MOVE_NAMES = ("move", "copy", "cp", "mv", "rename")   # one processor, five ways to say it
 NONE = "none"                           # process: move "" (every file set aside); postprocess: no steps
 BUILT_IN_STEPS = ("delete", "cleanup")  # hopper does these itself
-LIBRARY_STEPS = ("jellyfin", "notify", "webhook")     # in hopper's library (a test checks the folder)
+LIBRARY_STEPS = ("notify",)            # in hopper's library (a test checks the folder)
+# Once hopper's own, now postprocessors of their own (0.9.0): what to write instead.
+MOVED_OUT = {"jellyfin": "${POSTPROCESSORS}/jellyfin.git@v1.0",
+             "webhook": "${POSTPROCESSORS}/webhook.git@v1.0"}
 ENTRY_POINT = "process"                 # a processor's executable
 
 
@@ -268,6 +271,9 @@ def read_postprocess(text: str) -> Tuple[Command, ...]:
     for first, *arguments in commands:
         step = Command(source(first), tuple(arguments))
         if step.source.kind == HOPPER:
+            if first in MOVED_OUT:
+                raise ContractError(f"{POSTPROCESS}: {first} isn't one of hopper's own steps any "
+                                    f"more: it's a postprocessor of its own, {MOVED_OUT[first]}")
             if first not in BUILT_IN_STEPS + LIBRARY_STEPS:
                 raise ContractError(f"{POSTPROCESS}: {first!r} isn't one of hopper's own steps ("
                                     + ", ".join(BUILT_IN_STEPS + LIBRARY_STEPS)

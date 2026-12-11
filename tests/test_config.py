@@ -33,7 +33,7 @@ class EnvTests(unittest.TestCase):
 
     def test_the_processor_and_steps_are_the_contract_s(self):
         cfg = load({**BASE, "HOPPER_PROCESS": 'rename "{date:%Y %m} {name}"',
-                    "HOPPER_POSTPROCESS": "cleanup '*.nfo' '*.txt'; notify problems\njellyfin"})
+                    "HOPPER_POSTPROCESS": "cleanup '*.nfo' '*.txt'; notify problems\n/x/jellyfin"})
         self.assertEqual((cfg.process.name, cfg.process.arguments), ("move", ("{date:%Y %m} {name}",)))
         self.assertEqual([(s.name, s.arguments) for s in cfg.postprocess],
                          [("cleanup", ("*.nfo", "*.txt")), ("notify", ("problems",)), ("jellyfin", ())])

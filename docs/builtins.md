@@ -14,13 +14,16 @@ processor or step is named by its source ([scripts.md](scripts.md)).
 | [`delete`](#delete-and-cleanup) | step, built in | `delete [GLOB...]` | removes this job's originals from the input folder |
 | [`cleanup`](#delete-and-cleanup) | step, built in | `cleanup [GLOB...]` | throws away this job's matching leftovers |
 | [`notify`](#notify) | step | `notify [problems]` | a message per job, wherever the hopper sends its messages |
-| [`jellyfin`](#jellyfin) | step | `jellyfin` | asks Jellyfin to scan, when something was placed |
-| [`webhook`](#webhook) | step | `webhook [URL]` | POSTs a JSON summary of the job |
 
 In the image they're the library, `/usr/share/hopper` (`HOPPER_LIBRARY_DIR`):
-`processors/move/process` and `postprocessors/notify`, `jellyfin`,
-`webhook`. `delete` and `cleanup` are hopper's code, since only hopper
-knows each file's identity.
+`processors/move/process` and `postprocessors/notify`. `delete` and
+`cleanup` are hopper's code, since only hopper knows each file's identity.
+
+`jellyfin` and `webhook` were here until 0.9.0: they're postprocessors of
+their own now, in `hopper-postprocessor` (on GitHub, `hopper-jellyfin` and
+`hopper-webhook`), named like any other:
+`${POSTPROCESSORS}/jellyfin.git@v1.0`. A bare `jellyfin` or `webhook` is
+refused, saying so.
 
 Whatever a processor does, it works on the job's own copies of the files:
 **your input folder is only ever changed by `delete`** (and by `hopper
@@ -302,30 +305,3 @@ sent. Without `APPRISE_URLS` it says so in the job's log, and succeeds.
 
 [notifications.md](notifications.md) has setting it up, a URL for each
 service, and sending from a processor.
-
-## jellyfin
-
-```
-jellyfin
-```
-
-Asks Jellyfin to scan its libraries, when the job placed something.
-
-| Variable | Default | |
-|---|---|---|
-| `JELLYFIN_URL` | required | `http://jellyfin.home.lan:8096` |
-| `JELLYFIN_TOKEN` | required | an API key (Dashboard > API Keys) |
-
-## webhook
-
-```
-webhook [URL]
-```
-
-POSTs a JSON summary of the job: `{"hopper", "job", "result", "reason",
-"counts", "changes": [{"status", "from", "to"}]}`. Written in Python, to
-show that a script can be in any language.
-
-| Variable | Default | |
-|---|---|---|
-| `WEBHOOK_URL` | the argument | where to POST, when no URL is given |

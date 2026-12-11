@@ -195,7 +195,7 @@ def check_postprocess(cfg: Config) -> List[Finding]:
 
 def check_arguments(step: Command, names: Set[str]) -> List[Finding]:
     """An argument that's itself a step's name is probably a missing `;`:
-    `notify jellyfin` runs notify with the argument "jellyfin"."""
+    `notify cleanup` runs notify with the argument "cleanup"."""
     known = names | set(contract.BUILT_IN_STEPS) | set(contract.LIBRARY_STEPS)
     return [Finding(WARN, "postprocess", f"{step.name} is given the argument {arg!r}, which is "
                     f"also a postprocess step: to run both, separate them with ; "

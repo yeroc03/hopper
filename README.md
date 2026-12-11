@@ -276,8 +276,8 @@ Any tool container still running (there shouldn't be one) carries a
 
 ```bash
 cd tests && python3 -m unittest          # everything; no Docker, no NAS needed
-python3 -m pyflakes hopper tests tests/bin/apprise library/processors/move/process library/postprocessors/webhook template/_each.py
-shellcheck -x library/postprocessors/notify library/postprocessors/jellyfin template/*.sh template/process tools/* tests/bin/docker tests/bin/hopper
+python3 -m pyflakes hopper tests tests/bin/apprise library/processors/move/process template/_each.py
+shellcheck -x library/postprocessors/notify template/*.sh template/process tools/* tests/bin/docker tests/bin/hopper
 ```
 
 The tests drive the real manager loop with a fake clock, real scripts,

@@ -81,9 +81,16 @@ class ReadTests(unittest.TestCase):
                                ("*", "isn't one of hopper's own steps"),
                                ("cleanup; none", "stands alone"),
                                ("https://g/a/notify.git", "one of hopper's own steps"),
-                               ("https://g/a/print.git; /x/print", "two steps are called print")):
+                               ("https://g/a/print.git; /x/print", "two steps are called print"),
+                               ("jellyfin", r"postprocessor of its own, \$\{POSTPROCESSORS\}/jellyfin.git"),
+                               ("notify; webhook http://x", r"\$\{POSTPROCESSORS\}/webhook.git")):
             with self.subTest(written), self.assertRaisesRegex(ContractError, words):
                 read(env(postprocess=written))
+
+    def test_jellyfin_and_webhook_from_their_repositories(self):
+        steps = read(env(postprocess="notify; https://g/p/jellyfin.git@v1.0; /x/webhook http://h")).postprocess
+        self.assertEqual([(step.name, step.source.kind) for step in steps],
+                         [("notify", HOPPER), ("jellyfin", GIT), ("webhook", FOLDER)])
 
     def test_name_and_input_are_required(self):
         with self.assertRaises(ContractError):

@@ -45,7 +45,7 @@ To files, five verbs:
 | execute | putting the code in place (cloning repositories), the processor's `process`, the steps, and stopping them and their tool containers | `setup`, `repo`, `runner`, `lifecycle`, `docker` |
 | delete | `delete`, `cleanup`, tidying the job folder | `builtins`, `fsops` |
 | log | the database, history, job logs, CHANGES, `why.txt`, `.reasons`, and what the CLI and web UI read | `db`, `post`, `view` |
-| notify | every message, to the places in `APPRISE_URLS`, through Apprise: hopper's own alerts, the `notify` step, a processor's `notify` (`jellyfin` and `webhook` are executed steps) | `notify`, `alerts` |
+| notify | every message, to the places in `APPRISE_URLS`, through Apprise: hopper's own alerts, the `notify` step, a processor's `notify` | `notify`, `alerts` |
 
 and two things that aren't verbs, and make hopper more than a script
 runner: **when** (watching, waiting for quiet, holding off for temp files,

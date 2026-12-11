@@ -29,7 +29,7 @@ code comes from:
 
 | First word | Is | Example |
 |---|---|---|
-| a bare word | hopper's own: `move` (also `copy`, `cp`, `mv`, `rename`; `none` is `move ""`), the steps `delete`, `cleanup`, `notify`, `jellyfin`, `webhook` | `copy *.mkv {parent}/{name}` |
+| a bare word | hopper's own: `move` (also `copy`, `cp`, `mv`, `rename`; `none` is `move ""`), the steps `delete`, `cleanup`, `notify` | `copy *.mkv {parent}/{name}` |
 | an address | a repository, at `@` a tag, branch or commit (without `@`, its default branch): hopper clones it | `https://gitea.home.lan/hopper-processor/filebot.git@v1.0 TheMovieDB` |
 | a path | a folder (a processor) or a file (a step), mounted into the hopper at its own path: run as it is | `/volume1/docker/hopper/dev/filebot TheMovieDB` |
 
@@ -127,7 +127,7 @@ What setup does with each source:
 
 | Source | Processor | Step |
 |---|---|---|
-| hopper's own | `move`, in the image's library | `delete` and `cleanup` are done by hopper itself; `notify`, `jellyfin` and `webhook` are in the library |
+| hopper's own | `move`, in the image's library | `delete` and `cleanup` are done by hopper itself; `notify` is in the library |
 | a repository | hopper's clone, `data/sources/NAME-ID`: the folder | the executable in the clone named like the repository (`print/print`) |
 | a path | the folder | the file |
 
@@ -439,8 +439,8 @@ postprocessor of its own, named where it's wanted.
 **hopper's own**, `delete [globs]` (this job's originals, from the input
 folder) and `cleanup [globs]` (this job's junk leftovers, from the
 unprocessed folder), are done by hopper itself, because only hopper knows
-each file's identity. With the library's `notify`, `jellyfin` and
-`webhook`, they're in [builtins.md](builtins.md). `delete` is what makes a
+each file's identity. With the library's `notify`, they're in
+[builtins.md](builtins.md). `delete` is what makes a
 hopper consume its input: a hopper fed by another hopper usually has it,
 so the hand-off folder empties as it goes.
 
@@ -501,8 +501,7 @@ setup is noted and skipped, with an alert.
 ## What ships in the image
 
 [builtins.md](builtins.md): the processor `move` (also `copy`, `cp`, `mv`,
-`rename`, and `none`), and the steps `delete`, `cleanup`, `notify`,
-`jellyfin` and `webhook`.
+`rename`, and `none`), and the steps `delete`, `cleanup` and `notify`.
 
 **The owner's processors** are repositories of their own, in
 `hopper-processor` (and on GitHub as `hopper-NAME`), each with a README, a
@@ -510,7 +509,9 @@ setup is noted and skipped, with an alert.
 `wrtag` (music, stricter), `ebooks` (books), `ffmpeg` (re-encoding, a file
 at a time) and `archive` (a `.tar.gz` per arrival: the smallest tool
 container). Postprocessors, in `hopper-postprocessor`: `calibre-add` (books
-into a Calibre library) and `stash`. Each is tested in its own repository.
+into a Calibre library), `stash`, `jellyfin` (a library scan) and
+`webhook` (a JSON summary POSTed), the last two hopper's own until 0.9.0.
+Each is tested in its own repository.
 
 ## Testing a processor by hand
 

@@ -59,9 +59,9 @@ class CheckTests(unittest.TestCase):
                             if lvl == checks.ERROR))
 
     def test_a_forgotten_semicolon(self):
-        env = Env(self, process="copy", postprocess="notify jellyfin")
+        env = Env(self, process="copy", postprocess="notify cleanup")
         findings = checks.run(env.config(), use_docker=False)
-        self.assertTrue(any(f.level == checks.WARN and "(notify; jellyfin)" in f.message
+        self.assertTrue(any(f.level == checks.WARN and "(notify; cleanup)" in f.message
                             for f in findings))
 
     def test_steps(self):

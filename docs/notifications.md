@@ -48,7 +48,7 @@ holds no secret and can be committed.
 after each job:
 
 ```yaml
-      HOPPER_POSTPROCESS: cleanup; notify; jellyfin
+      HOPPER_POSTPROCESS: cleanup; notify; ${POSTPROCESSORS}/jellyfin.git@v1.0
 ```
 
 hopper's own alerts need nothing more: with `APPRISE_URLS` set, they're

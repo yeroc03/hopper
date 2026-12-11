@@ -3,6 +3,29 @@
 What changed in each version, and what to do when upgrading. The docs
 describe the current version only; this is where the older names live.
 
+## 0.9.0: jellyfin and webhook, postprocessors of their own
+
+**hopper's own steps are the ones only hopper can do, and notify.**
+`delete` and `cleanup` need hopper's record of each file, and `notify`
+sends where hopper's own alerts go, so they stay. `jellyfin` and `webhook`
+needed nothing of hopper's: they're repositories of their own now, in the
+`hopper-postprocessor` organization (on GitHub, `hopper-jellyfin` and
+`hopper-webhook`), as `calibre-add` and `stash` are, each with its README,
+`hopper.toml` and `test.sh`. The image no longer carries them.
+
+Upgrading: write each one by its repository.
+
+```yaml
+      HOPPER_POSTPROCESS: cleanup; notify; jellyfin
+# becomes
+      HOPPER_POSTPROCESS: cleanup; notify; ${POSTPROCESSORS}/jellyfin.git@v1.0
+```
+
+and `webhook URL` becomes `${POSTPROCESSORS}/webhook.git@v1.0 URL`. They
+take the same arguments and variables (`JELLYFIN_URL`, `JELLYFIN_TOKEN`,
+`WEBHOOK_URL`). A bare `jellyfin` or `webhook` is refused, and the message
+says what to write instead.
+
 ## 0.8.0: processors and postprocessors, named by their sources
 
 **A hopper says exactly where its code comes from.** The first word of
