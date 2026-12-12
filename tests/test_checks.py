@@ -24,7 +24,7 @@ class CheckTests(unittest.TestCase):
         env = Env(self, process="move {nmae}")
         findings = checks.run(env.config(), use_docker=False)
         self.assertIn((checks.ERROR, "move: '{nmae}': no field {nmae}; the fields are {parent} "
-                       "{name} {stem} {suffix} {date} {mtime}"), levels(findings, "process"))
+                       "{name} {stem} {suffix} {date} {mtime} {choose}"), levels(findings, "process"))
 
     def test_process_none(self):
         env = Env(self, process="none")

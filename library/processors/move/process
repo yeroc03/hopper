@@ -32,10 +32,19 @@ The fields, for a file that arrived as Taxes/w2.pdf:
     {suffix}   the extension, with its dot     .pdf
     {date}     when the job ran                {date:%Y-%m-%d}  -> 2026-11-25
     {mtime}    when the file was modified      {mtime:%Y/%m}    -> 2024/07
+    {choose}   one of N, by its release        {choose:3}       -> 0, 1 or 2
 
 A field takes a format after a colon: strftime codes for {date} and {mtime} (alone
-they're %Y-%m-%d), Python's string formats for the others ({stem:.40}). {{ and }}
-are a brace.
+they're %Y-%m-%d), how many to choose from for {choose} (it needs one), Python's
+string formats for the others ({stem:.40}). {{ and }} are a brace.
+
+{choose:N} spreads files over N folders, for N hoppers sharing work: a number from 0
+to N-1 worked out from the name of the file's release (what arrived at the top: its
+folder, or the file itself), so a release's files stay together, and the same release
+always gets the same number. It's a hash (SHA-256), not a count: even over many
+releases, not exactly even in a few.
+
+    move *.mkv *.mp4 enc{choose:3}/{parent}/{name}
 
 Globs are pathlib's (PurePath.full_match), matched against the file's path where it
 arrived, case ignored: *.jpg is a name at any depth, a leading / anchors at the top,
@@ -43,6 +52,7 @@ arrived, case ignored: *.jpg is a name at any depth, a leading / anchors at the 
 
 What a file couldn't be placed for goes, one line each, into the job's .reasons.
 """
+import hashlib
 import os
 import shutil
 import string
@@ -51,7 +61,7 @@ from datetime import datetime
 from pathlib import Path, PurePosixPath
 
 ME = "move"                                 # how its messages begin
-FIELDS = ("parent", "name", "stem", "suffix", "date", "mtime")
+FIELDS = ("parent", "name", "stem", "suffix", "date", "mtime", "choose")
 DEFAULT_TEMPLATE = "{parent}/{name}"
 
 
@@ -68,8 +78,23 @@ class Date:
         return self.dt.strftime(spec or "%Y-%m-%d")
 
 
+class Choose:
+    """{choose:N}: one of 0 .. N-1, the same every time for the same release (the
+    top of the file's path), from a SHA-256 of its name: Python's hash() changes
+    with every start, so it can't be used."""
+    def __init__(self, release):
+        self.release = release
+
+    def __format__(self, spec):
+        if not spec.isdigit() or int(spec) < 1:
+            raise ValueError("{choose} needs how many to choose from: {choose:3}")
+        digest = hashlib.sha256(self.release.encode("utf-8", "surrogateescape")).digest()
+        return str(int.from_bytes(digest[:8], "big") % int(spec))
+
+
 SAMPLE = {"parent": "a", "name": "b.c", "stem": "b", "suffix": ".c",
-          "date": Date(datetime(2026, 1, 2)), "mtime": Date(datetime(2026, 1, 2))}
+          "date": Date(datetime(2026, 1, 2)), "mtime": Date(datetime(2026, 1, 2)),
+          "choose": Choose("a")}
 
 
 # -- the rules --------------------------------------------------------------------------------
@@ -136,7 +161,8 @@ def destination(text, rel, mtime, started):
     p = PurePosixPath(rel)
     values = {"parent": "" if p.parent == PurePosixPath(".") else str(p.parent),
               "name": p.name, "stem": p.stem, "suffix": p.suffix,
-              "date": Date(started), "mtime": Date(datetime.fromtimestamp(mtime))}
+              "date": Date(started), "mtime": Date(datetime.fromtimestamp(mtime)),
+              "choose": Choose(p.parts[0])}
     parts = [x for x in text.format_map(values).split("/") if x not in ("", ".")]
     return PurePosixPath(*parts) if parts else None
 

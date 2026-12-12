@@ -224,6 +224,40 @@ class ShippedScriptTests(unittest.TestCase):
         self.assertEqual(out, [])
         self.assertIn("isn't inside the output", self.reasons())
 
+    def test_choose_spreads_releases_and_keeps_each_together(self):
+        t = 1_700_000_000
+        files = {}
+        for n in range(60):
+            files[f"Film {n:02d}/film.mkv"] = ("v", t)
+            files[f"Film {n:02d}/film.srt"] = ("s", t)
+        files["loose.mkv"] = ("l", t)
+        left, out = self.process("move", files, "enc{choose:3}/{parent}/{name}")
+        self.assertEqual(left, [])
+        branch = {}
+        for path in out:
+            number, release = path.split("/")[0], path.split("/")[1]
+            branch.setdefault(release, set()).add(number)
+        self.assertTrue(all(len(numbers) == 1 for numbers in branch.values()), branch)   # together
+        counts = {n: sum(1 for numbers in branch.values() if numbers == {n})
+                  for n in ("enc0", "enc1", "enc2")}
+        self.assertEqual(sum(counts.values()), 61)
+        self.assertTrue(all(10 <= c <= 32 for c in counts.values()), counts)      # spread, not exact
+        # the same release, another run: the same branch
+        self.again()
+        _left, again = self.process("move", {"Film 07/film.mkv": ("v", t)}, "enc{choose:3}/{parent}/{name}")
+        self.assertEqual(again[0].split("/")[0], branch["Film 07"].pop())
+
+    def test_choose_needs_how_many(self):
+        for rules in (["{choose}/{name}"], ["{choose:0}/{name}"], ["{choose:x}/{name}"]):
+            job = self.root / "job"
+            (job / "input").mkdir(parents=True)
+            (job / "input" / "a.txt").write_text("a")
+            result = self.run_script("process", "move", [str(job / "input"), str(job / "output"),
+                                                         *rules])
+            self.assertEqual(result.returncode, 2, rules)
+            self.assertIn("how many to choose from", result.stderr, rules)
+            self.again()
+
     def test_bad_rules_move_nothing(self):
         for rules in (["{nmae}"], ["{name"], ["x/{name}", "y/{name}", "*.jpg"], ["/x/{name}"],
                       ["../{name}"], ["{stem:%Y}"], ["{{x}}"], ["{stem[0]}"]):

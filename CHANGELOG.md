@@ -3,6 +3,21 @@
 What changed in each version, and what to do when upgrading. The docs
 describe the current version only; this is where the older names live.
 
+## 0.9.1: move's {choose:N}
+
+**A fan-out that shares work.** `move` has a field for spreading files over
+several hoppers doing the same job, encoders on several machines, say:
+
+```yaml
+HOPPER_PROCESS: move *.mkv *.mp4 "enc{choose:3}/{parent}/{name}"
+```
+
+`{choose:N}` is a number from `0` to `N-1`, worked out from the name of the
+file's release (what arrived at the top: its folder, or the file itself). A
+release's files stay together, and the same release always gets the same
+number. It's a hash (SHA-256), so the split is even over many releases and
+can be lumpy over a few. `{choose}` without a number is refused.
+
 ## 0.9.0: jellyfin and webhook, postprocessors of their own
 
 **hopper's own steps are the ones only hopper can do, and notify.**
