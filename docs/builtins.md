@@ -92,6 +92,7 @@ that ran on 25 November 2026:
 | `{suffix}` | the extension, with its dot (none: nothing) | `.pdf` |
 | `{date}` | when the job ran, the same for every file of the job | `2026-11-25` |
 | `{mtime}` | when the file was last modified (cameras, scanners and most copy tools keep it) | `2024-07-04` |
+| `{choose:N}` | one of `0` to `N-1`, the same every time for the same release | `{choose:3}`: `0`, `1` or `2` |
 
 So `{parent}/{name}` is always where the file arrived, and
 `{stem}{suffix}` is always `{name}`. The parts are pathlib's: only the
@@ -103,8 +104,23 @@ A field takes a format after a colon:
 - `{date}` and `{mtime}` take strftime codes, the same as `date +FORMAT`:
   `{date:%Y-%m-%d}`, `{mtime:%Y/%m}`, `{date:%H%M%S}`. Alone, they're
   `%Y-%m-%d`. Text between the codes stays: `{date:Scan %d %b}`.
+- `{choose}` takes how many to choose from, and needs it: `{choose:3}`.
 - The others take Python's string formats: `{stem:.40}` cuts a name to 40
   characters.
+
+`{choose:N}` spreads files over `N` folders, so `N` hoppers can share the
+work (a fan-out for parallel encoding, say):
+
+```yaml
+HOPPER_PROCESS: move *.mkv *.mp4 "enc{choose:3}/{parent}/{name}"
+```
+
+with one hopper watching each of `enc0`, `enc1` and `enc2`. The number comes
+from the name of the file's release, what arrived at the top of the job (its
+folder, or the file itself), so a film and its subtitles stay together, and
+the same release always gets the same number, run after run. It's a hash
+(SHA-256), not a count, so the split is even over many releases but can be
+lumpy over a few: nine releases may well land 5, 3, 1.
 
 Outside braces everything is literal, `%` included; `{{` and `}}` are a
 brace. A `/` makes folders. Empty folder parts are dropped, so
