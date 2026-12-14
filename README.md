@@ -143,6 +143,12 @@ it names.
 
    To pull them from a registry instead (your Gitea's, say), set
    `REGISTRY` and `PULL_POLICY` in `.env` (`.env.example` says how).
+   Gitea builds and pushes both itself when it has a runner:
+   `.gitea/workflows/image.yml` (its top says what to set up) pushes
+   `<registry>/<owner>/hopper` and `.../hopper-web`, `:latest` from `main`
+   and `:v0.9.0` from a tag. With the repository in Gitea's `hopper`
+   organization, that's `REGISTRY=gitea.home.lan/hopper/` and
+   `PULL_POLICY=missing`, then `sudo docker compose pull` instead of building.
    The tools the processors use are other projects' images, pulled the first
    time a job needs one: `rednoah/filebot`, `lscr.io/linuxserver/beets`, and
    `ghcr.io/yeroc03/ebook-tools` for books (a fork of ebook-tools with a
