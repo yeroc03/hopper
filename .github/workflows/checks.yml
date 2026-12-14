@@ -1,5 +1,6 @@
 # Checks every push to main and every pull request. Publishes nothing: the
-# images are built on the NAS (see the README).
+# images are built on the NAS, or by Gitea (.gitea/workflows/image.yml, which
+# Gitea runs instead of this file).
 #
 #   tests   lint, then the test suite on ext4 and again on btrfs (reflinks)
 #   images  builds both of the real Dockerfile's images, hopper and hopper-web,
