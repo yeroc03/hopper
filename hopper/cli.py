@@ -24,9 +24,11 @@ Inside a hopper container (``docker exec hopper-movies hopper status``):
     hopper post JOB                    run a job's postprocess steps again
     hopper dry-run [--source DIR] [--process COMMAND] [--limit N]
     hopper report DRY                  a dry run's report
-    hopper notify [--type TYPE] TITLE [BODY]
+    hopper notify [--type TYPE] [--urls NAME] TITLE [BODY]
                                        a message to wherever the hopper sends its own
-                                       (APPRISE_URLS); BODY - reads it from stdin
+                                       (APPRISE_URLS; a failure to APPRISE_URGENT_URLS when
+                                       it's set), or to the URLs in the variable NAME;
+                                       BODY - reads it from stdin
     hopper version
 
 A job is named in full (movies-0017), by its number (17), or as dry-3.
@@ -113,6 +115,9 @@ def build_parser() -> argparse.ArgumentParser:
     p = cmd("notify", cmd_notify, "send a message where the hopper sends its own (APPRISE_URLS)")
     p.add_argument("--type", choices=notify.TYPES, default="info",
                    help="how services that show it mark the message (default: info)")
+    p.add_argument("--urls", metavar="NAME",
+                   help="send to the Apprise URLs in this variable instead (EMAIL_URLS): "
+                        "its name, never the URLs")
     p.add_argument("title", help="the title (after 'hopper NAME: '); alone, it's the message")
     p.add_argument("body", nargs="?", default="", help="the message; - reads it from stdin")
     cmd("version", cmd_version, "print the version")
@@ -480,7 +485,11 @@ def cmd_notify(args) -> int:
     (a step's environment has no hopper settings, only HOPPER_NAME): nothing here reads
     the config. Not being set up isn't a failure; a message that couldn't be sent is."""
     body = sys.stdin.read().strip() if args.body == "-" else args.body
-    result = notify.send(args.title, body, args.type)
+    try:
+        result = notify.send(args.title, body, args.type, to=args.urls)
+    except ValueError as exc:
+        print(f"notify: {exc}", file=sys.stderr)
+        return 2
     print(f"notify: {result.message}", file=sys.stderr)
     return 0 if result.sent or not result.configured else 1
 

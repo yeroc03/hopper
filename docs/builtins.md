@@ -13,7 +13,7 @@ processor or step is named by its source ([scripts.md](scripts.md)).
 | [`none`](#none) | processor, postprocess | `none`, alone | process: `move ""`, every file set aside raw; postprocess: no steps |
 | [`delete`](#delete-and-cleanup) | step, built in | `delete [GLOB...]` | removes this job's originals from the input folder |
 | [`cleanup`](#delete-and-cleanup) | step, built in | `cleanup [GLOB...]` | throws away this job's matching leftovers |
-| [`notify`](#notify) | step | `notify [problems]` | a message per job, wherever the hopper sends its messages |
+| [`notify`](#notify) | step | `notify [problems] [success] [--urls NAME]` | a message per job, wherever the hopper sends its messages |
 
 In the image they're the library, `/usr/share/hopper` (`HOPPER_LIBRARY_DIR`):
 `processors/move/process` and `postprocessors/notify`. `delete` and
@@ -304,7 +304,7 @@ queue. A step from a repository or a file can't be called `delete` or
 ## notify
 
 ```
-notify [problems]
+notify [problems] [success] [--urls NAME]
 ```
 
 A message for each job: what happened, counted, and the first few names
@@ -312,12 +312,17 @@ that reached the library. It goes where every message of the hopper's
 goes, the places in `APPRISE_URLS` (Gotify, ntfy, Discord, email ...),
 through `hopper notify`. A failed job is sent as a failure, with the
 reason; one that left files as a warning, with where they wait; the rest
-as a success. With `problems`, only jobs that failed or left files are
-sent. Without `APPRISE_URLS` it says so in the job's log, and succeeds.
+as a success; a failure goes to `APPRISE_URGENT_URLS` instead when it's
+set. With `problems`, only jobs that failed or left files are sent; with
+`success`, only the rest (both, or neither: every job). `--urls NAME` sends
+to the URLs in the variable `NAME` instead (`--urls EMAIL_URLS`): a
+variable's name, never the URLs, which the step's arguments would show.
+Without the URLs it says so in the job's log, and succeeds.
 
 | Variable | Default | |
 |---|---|---|
 | `APPRISE_URLS` | (none: nothing sent) | one or more Apprise URLs: `gotify://gotify.home.lan/${GOTIFY_TOKEN}`; hopper's own alerts go there too |
+| `APPRISE_URGENT_URLS` | (none: failures go to `APPRISE_URLS`) | where failures go instead: `gotify://gotify.home.lan/${GOTIFY_TOKEN}?priority=high` |
 
 [notifications.md](notifications.md) has setting it up, a URL for each
 service, and sending from a processor.

@@ -128,6 +128,52 @@ class SendTests(unittest.TestCase):
             notify.send("", "", env=self.fake.env())
         self.assertEqual(self.fake.calls(), [])
 
+    def test_a_failure_goes_to_the_urgent_urls_when_they_re_set(self):
+        urgent = "gotify://gotify.home.lan/s3cr3tTok?priority=high mailto://me:pw0rd@gmail.com"
+        result = notify.send("movies-0017 failed", "exited 3", "failure",
+                             env=self.fake.env(APPRISE_URGENT_URLS=urgent))
+        self.assertTrue(result.sent, result.message)
+        self.assertEqual(result.message, "sent to gotify, mailto (APPRISE_URGENT_URLS)")
+        call, = self.fake.calls()
+        self.assertEqual(call["urls"], urgent)
+        self.assertNotIn("pw0rd", result.message)
+
+    def test_everything_else_stays_on_apprise_urls(self):
+        env = self.fake.env(APPRISE_URGENT_URLS="gotify://h/tok?priority=high")
+        for kind in ("info", "success", "warning"):
+            self.assertEqual(notify.send("t", "b", kind, env=env).message,
+                             "sent to gotify, discord")
+        self.assertTrue(all(call["urls"] == URLS for call in self.fake.calls()))
+
+    def test_without_urgent_urls_a_failure_goes_where_the_rest_do(self):
+        result = notify.send("t", "b", "failure", env=self.fake.env())
+        self.assertEqual(result.message, "sent to gotify, discord")
+        self.assertEqual(self.fake.calls()[0]["urls"], URLS)
+
+    def test_a_sender_names_a_variable_of_its_own(self):
+        email = "mailto://me:pw0rd@gmail.com"
+        env = self.fake.env(EMAIL_URLS=email, APPRISE_URGENT_URLS="gotify://h/tok")
+        result = notify.send("t", "b", "failure", env=env, to="EMAIL_URLS")
+        self.assertEqual(result.message, "sent to mailto (EMAIL_URLS)")
+        call, = self.fake.calls()
+        self.assertEqual(call["urls"], email)          # named: urgent doesn't come into it
+        self.assertNotIn(email, " ".join(call["argv"]))
+
+    def test_a_variable_that_isn_t_set(self):
+        result = notify.send("t", "b", env=self.fake.env(), to="EMAIL_URLS")
+        self.assertFalse(result.configured)
+        self.assertEqual(result.message, "EMAIL_URLS isn't set, so nothing was sent")
+        self.assertEqual(self.fake.calls(), [])
+
+    def test_only_a_variable_s_name_never_urls_or_hopper_s_own(self):
+        for to, says in (("mailto://me:pw@gmail.com", "not URLs"),
+                         ("HOPPER_NAME", "hopper's own settings"),
+                         ("EMAIL URLS", "a variable's name")):
+            with self.assertRaises(ValueError) as caught:
+                notify.send("t", "b", env=self.fake.env(), to=to)
+            self.assertIn(says, str(caught.exception))
+        self.assertEqual(self.fake.calls(), [])
+
     def test_schemes_split_and_mask(self):
         value = ("gotify://gotify.home.lan/s3cr3tTok  discord://11112222/tokenABCD, "
                  "mailtos://doug:pa55word@smtp.example.com?to=a@x.com,b@y.com;"
@@ -171,6 +217,18 @@ class CommandTests(unittest.TestCase):
         self.hopper("a test", "-", stdin="line one\nline two\n")
         self.assertEqual(self.fake.option(self.fake.calls()[0], "--body"), "line one\nline two")
 
+    def test_urls_from_a_variable(self):
+        code, said = self.hopper("--urls", "EMAIL_URLS", "a test", EMAIL_URLS="mailto://me:pw@x.com")
+        self.assertEqual((code, said), (0, "notify: sent to mailto (EMAIL_URLS)\n"))
+        self.assertEqual(self.fake.calls()[0]["urls"], "mailto://me:pw@x.com")
+
+    def test_urls_themselves_are_refused(self):
+        code, said = self.hopper("--urls", "mailto://me:pw@x.com", "a test")
+        self.assertEqual(code, 2)
+        self.assertIn("not URLs", said)
+        self.assertNotIn("pw@", said)
+        self.assertEqual(self.fake.calls(), [])
+
     def test_a_type_it_doesn_t_know(self):
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             cli.main(["notify", "--type", "urgent", "t"])
@@ -199,6 +257,14 @@ class AlertTests(unittest.TestCase):
         self.assertEqual(self.fake.option(self.fake.calls()[1], "--notification-type"), "failure")
         self.assertEqual(self.history, [("no process script", "nothing in /process"),
                                         ("no process script", "still nothing")])
+
+    def test_a_failing_alert_goes_to_the_urgent_urls(self):
+        a = self.alerts(APPRISE_URGENT_URLS="gotify://h/tok?priority=high")
+        a.raise_("setup", "can't put the code in place", "no such repository", kind="failure")
+        a.raise_("locked", "locked", "by another hopper")
+        first, second = self.fake.calls()
+        self.assertEqual(first["urls"], "gotify://h/tok?priority=high")
+        self.assertEqual(second["urls"], URLS)
 
     def test_without_apprise_urls_only_logged_and_recorded(self):
         self.alerts(APPRISE_URLS=None).raise_("locked", "locked", "by another hopper")
@@ -247,7 +313,8 @@ class ProcessorNotifyTests(unittest.TestCase):
         script.write_text('#!/bin/bash\nset -euo pipefail\nhere=$(dirname "$0")\n'
                           'source "$here/_hopper.sh" "$1" "$2"\n'
                           'notify --type warning "two candidates" "for The Thing"\n'
-                          'notify "a line"\necho finished\n')
+                          'notify "a line"\n'
+                          'notify --urls EMAIL_URLS --type failure "by email"\necho finished\n')
         script.chmod(0o755)
         job = self.fake.root / "job"
         for name in ("input", "output"):
@@ -267,6 +334,7 @@ class ProcessorNotifyTests(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertIn("notify (warning): two candidates for The Thing", done.stderr)
         self.assertIn("notify (info): a line", done.stderr)
+        self.assertIn("notify (failure): by email", done.stderr)
         self.assertEqual(self.fake.calls(), [])
 
     def test_under_hopper_it_s_sent(self):
@@ -278,6 +346,13 @@ class ProcessorNotifyTests(unittest.TestCase):
         self.assertEqual(self.fake.option(first, "--notification-type"), "warning")
         self.assertEqual(self.fake.option(second, "--title"), "hopper movies")
         self.assertEqual(self.fake.option(second, "--body"), "a line")
+
+    def test_under_hopper_to_a_variable_of_its_own(self):
+        done = self.run_processor(EMAIL_URLS="mailto://me:pw@gmail.com", **self.under_hopper)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        third = self.fake.calls()[2]
+        self.assertEqual(third["urls"], "mailto://me:pw@gmail.com")
+        self.assertEqual(self.fake.option(third, "--notification-type"), "failure")
 
     def test_one_that_can_t_be_sent_doesn_t_stop_the_processor(self):
         done = self.run_processor(APPRISE_FAKE="refused", **self.under_hopper)

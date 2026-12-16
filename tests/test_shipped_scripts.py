@@ -40,9 +40,9 @@ class ShippedScriptTests(unittest.TestCase):
         log = self.root / "apprise.log"
         if not log.exists():
             return []
-        calls = [json.loads(line)["argv"] for line in log.read_text().splitlines()]
-        return [{a: argv[i + 1] for i, a in enumerate(argv[:-1]) if a.startswith("--")}
-                for argv in calls]
+        calls = [json.loads(line) for line in log.read_text().splitlines()]
+        return [{**{a: c["argv"][i + 1] for i, a in enumerate(c["argv"][:-1]) if a.startswith("--")},
+                 "urls": c["urls"]} for c in calls]
 
     def notify(self, lines, *extra, **env):
         """The notify step, through the hopper command (tests/bin) to the stand-in apprise."""
@@ -79,6 +79,45 @@ class ShippedScriptTests(unittest.TestCase):
         self.assertEqual(call["--notification-type"], "failure")
         self.assertTrue(call["--body"].startswith("movies.sh exited with 3\n"))
 
+    def test_notify_success_only(self):
+        self.notify([("unprocessed", "a", "a")], "success")
+        self.notify([("processed", "a", "a")], "success", HOPPER_RESULT="failed")
+        self.assertEqual(self.notify_calls(), [])
+        self.notify([("processed", "a", "a")], "success")
+        call, = self.notify_calls()
+        self.assertEqual(call["--notification-type"], "success")
+
+    def test_notify_problems_and_success_is_every_job(self):
+        self.notify([("processed", "a", "a")], "problems", "success")
+        self.notify([("unprocessed", "a", "a")], "success", "problems")
+        self.assertEqual([c["--notification-type"] for c in self.notify_calls()],
+                         ["success", "warning"])
+
+    def test_notify_to_a_variable_of_its_own(self):
+        for args in (("problems", "--urls", "EMAIL_URLS"), ("--urls=EMAIL_URLS",)):
+            result = self.notify([("unprocessed", "a", "a")], *args,
+                                 EMAIL_URLS="mailto://me:pw@gmail.com")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("sent to mailto (EMAIL_URLS)", result.stderr)
+        self.assertEqual([c["urls"] for c in self.notify_calls()],
+                         ["mailto://me:pw@gmail.com"] * 2)
+
+    def test_notify_failures_to_the_urgent_urls(self):
+        self.notify([("processed", "a", "a")], APPRISE_URGENT_URLS="gotify://h/tok?priority=high")
+        self.notify([("processed", "a", "a")], HOPPER_RESULT="failed",
+                    APPRISE_URGENT_URLS="gotify://h/tok?priority=high")
+        self.assertEqual([c["urls"] for c in self.notify_calls()],
+                         ["gotify://gotify.home.lan/tok", "gotify://h/tok?priority=high"])
+
+    def test_notify_urls_needs_a_name(self):
+        result = self.notify([("processed", "a", "a")], "--urls")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("--urls needs the name", result.stderr)
+        result = self.notify([("processed", "a", "a")], "--urls", "mailto://me:pw@gmail.com")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("not URLs", result.stderr)
+        self.assertEqual(self.notify_calls(), [])
+
     def test_notify_without_apprise_urls_only_says_so(self):
         result = self.notify([("processed", "a", "a")], APPRISE_URLS=None)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -90,7 +129,7 @@ class ShippedScriptTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("not sent to every place (gotify)", result.stderr)
 
-    def test_notify_takes_only_problems(self):
+    def test_notify_takes_only_its_own_arguments(self):
         result = self.notify([], "jellyfin")
         self.assertEqual(result.returncode, 2)
         self.assertIn("unknown argument jellyfin", result.stderr)

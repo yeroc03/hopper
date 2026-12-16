@@ -1,8 +1,10 @@
 # Notifications
 
-Everything a hopper has to tell you goes to one place: the services named
-in `APPRISE_URLS`. That's its own alerts, the `notify` step's message after
-each job, and anything a processor wants to say. [Apprise](https://appriseit.com/)
+Everything a hopper has to tell you goes to the services named in
+`APPRISE_URLS`: its own alerts, the `notify` step's message after each job,
+and anything a processor wants to say. Failures can go somewhere louder
+(`APPRISE_URGENT_URLS`), and one sender can name a place of its own
+(`--urls`). [Apprise](https://appriseit.com/)
 does the sending, so any service Apprise reaches (Gotify, ntfy, Discord,
 Telegram, Pushover, email, Slack and many more) takes one line to set
 up, written exactly as Apprise's documentation gives it.
@@ -125,6 +127,47 @@ elsewhere:
 A hopper without `APPRISE_URLS` sends nothing, and says so where it would
 have.
 
+### Failures somewhere louder
+
+Gotify's priority is part of its URL, so one URL can't send good news
+quietly and bad news loudly. `APPRISE_URGENT_URLS`, when it's set, takes
+every **failure** (a failed job's message, an alert that's an error, a
+script's `hopper notify --type failure`) instead of `APPRISE_URLS`; the rest
+still go to `APPRISE_URLS`:
+
+```
+# .env
+APPRISE_URLS=gotify://gotify.home.lan/AbCdEf0123456789
+APPRISE_URGENT_URLS=gotify://gotify.home.lan/AbCdEf0123456789?priority=high mailto://you:APPPASSWORD@gmail.com
+```
+
+Unset, failures go to `APPRISE_URLS` like everything else. It's a list of
+its own, not an addition: name a place in both to hear about failures there
+too. Warnings (files left over, most alerts) aren't failures: they stay on
+`APPRISE_URLS`.
+
+### One sender somewhere else
+
+A sender can name a variable of its own for its message: `hopper notify
+--urls EMAIL_URLS`, and the `notify` step's `--urls`. Its message goes to the
+URLs in that variable and nowhere else (`APPRISE_URGENT_URLS` doesn't come
+into it), and the rest of the hopper's messages go where they always do.
+
+```
+# .env
+EMAIL_URLS=mailto://you:APPPASSWORD@gmail.com
+```
+
+```yaml
+      HOPPER_POSTPROCESS: cleanup; notify; notify problems --urls EMAIL_URLS
+```
+
+Every job's message to Gotify, and the ones that went wrong by email too.
+`--urls` always takes a variable's **name**: URLs written there are refused
+(see [Secrets](#secrets)), and so are names starting `HOPPER_`. A variable
+that isn't set is like `APPRISE_URLS` not being set: the message is only
+logged.
+
 ## What sends a message
 
 | Who | When | Title | Type |
@@ -141,12 +184,13 @@ history first, so you can always find it, sent or not.
 The type is Apprise's: services that show one (Discord's colors, an icon)
 do; others ignore it. Gotify's priority is part of its URL instead
 (`?priority=high`: `low`, `moderate`, `normal`, `high` or `emergency`), so
-it's the same for every message that URL takes.
+it's the same for every message that URL takes: hence
+[`APPRISE_URGENT_URLS`](#failures-somewhere-louder) for failures.
 
 ## The notify step
 
 ```
-notify [problems]
+notify [problems] [success] [--urls NAME]
 ```
 
 After a job, a message saying what happened: counts by outcome, and the
@@ -166,18 +210,28 @@ leftovers: /volume2/movies/_unsorted/movies-0017
 | left files unprocessed (or lost any) | warning | where they wait (`leftovers: ...`) |
 | failed | failure | the reason first, and `failed` in the title |
 
-`problems`: only jobs that failed or left files unprocessed send one
-(`notify problems`, for a hopper whose good news another step already
-gives).
+Which jobs send one:
 
-Without `APPRISE_URLS` the step says so in the job's log and succeeds. A
+| Arguments | Jobs |
+|---|---|
+| (none) | every job |
+| `problems` | only those that failed or left files unprocessed |
+| `success` | only those that placed everything |
+| `problems success` | every job, the same as none |
+
+`--urls NAME` sends the step's message to the URLs in the variable `NAME`
+instead ([One sender somewhere else](#one-sender-somewhere-else)). Two
+steps split them: `notify success; notify problems --urls EMAIL_URLS`.
+
+Without the URLs (`APPRISE_URLS`, or the variable `--urls` names) the step
+says so in the job's log and succeeds. A
 message that couldn't be sent fails the step: `hopper movies job 17` shows
 its exit code and why, and the next step runs anyway.
 
 ## hopper notify
 
 ```
-hopper notify [--type info|success|warning|failure] TITLE [BODY]
+hopper notify [--type info|success|warning|failure] [--urls NAME] TITLE [BODY]
 ```
 
 The command everything else uses, for you and your scripts:
@@ -187,10 +241,15 @@ The command everything else uses, for you and your scripts:
   message, under the title `hopper NAME`.
 - `BODY` `-` reads the message from standard input:
   `ls -l | hopper notify "the library" -`.
-- `--type`: `info` by default.
-- It prints one line: `notify: sent to gotify, discord`, or why not.
-- Exit status: 0 when it was sent, or when `APPRISE_URLS` isn't set (it
-  says so); 1 when it wasn't sent to every place; 2 for wrong arguments.
+- `--type`: `info` by default. A `failure` goes to `APPRISE_URGENT_URLS`
+  when it's set.
+- `--urls NAME`: to the URLs in the variable `NAME` instead, whatever the
+  type. A name, never URLs.
+- It prints one line: `notify: sent to gotify, discord`, or why not; with
+  the variable when it isn't `APPRISE_URLS`: `sent to mailto (EMAIL_URLS)`.
+- Exit status: 0 when it was sent, or when its variable isn't set (it says
+  so); 1 when it wasn't sent to every place; 2 for wrong arguments (URLs
+  given to `--urls` among them).
 
 In a postprocessor (a step only ever runs under hopper, so it calls it
 directly):
@@ -227,8 +286,10 @@ Apprise URLs hold tokens and passwords, so:
   `APPRISE_URLS` when it creates the container.
 - **Never in a `HOPPER_` setting or in `HOPPER_POSTPROCESS`.** A hopper
   keeps its settings in its database, and the web UI shows them on a page
-  with no login. `APPRISE_URLS` isn't a hopper setting: it's neither kept
-  nor shown.
+  with no login. `APPRISE_URLS`, `APPRISE_URGENT_URLS` and the variables
+  `--urls` names aren't hopper settings: they're neither kept nor shown.
+  That's why `--urls` takes a variable's name: URLs given to it are
+  refused, by `hopper notify` and by `hopper check`.
 - **hopper shows only the schemes**: `sent to gotify, discord` in a job's
   log, `messages go to 2 places: gotify, discord` in `hopper check`. When
   Apprise explains a failure, hopper masks every URL and every part of one
@@ -245,6 +306,8 @@ Apprise URLs hold tokens and passwords, so:
    |---|---|
    | `APPRISE_URLS isn't set: ... only logged` | set it, then `docker compose up -d` |
    | `messages go to 1 place: gotify` | the URL reads; go on to 2 |
+   | `failures go to 2 places: gotify, mailto (APPRISE_URGENT_URLS)` | the same, for failures |
+   | `the notify step sends to EMAIL_URLS, which isn't set ...` | a step's `--urls` names a variable the container doesn't have |
    | `apprise understands 1 of the 2 URLs ...: Unparseable URL bogus://…` | a mistyped scheme, or a URL with an unencoded `@`, `/` or `?` in a secret |
    | `... the apprise command isn't installed in this container` | the web UI's image, which sends nothing |
 
@@ -275,7 +338,9 @@ nothing on disk) unless `APPRISE_STORAGE_PATH` is set: `APPRISE_STORAGE_PATH:
 ## How it's made
 
 - `hopper/notify.py`: `send`, the one function every message goes through:
-  reads `APPRISE_URLS`, runs `apprise` with the URLs in its environment,
+  picks the variable (`variable_for`: the sender's `--urls`, else
+  `APPRISE_URGENT_URLS` for a failure when it's set, else `APPRISE_URLS`),
+  runs `apprise` with its URLs in its environment as `APPRISE_URLS`,
   returns what happened in a line that shows only schemes (`schemes`,
   `mask`).
 - `hopper notify` (`cli.py`): `send` as a command, for scripts. It reads no
@@ -288,7 +353,8 @@ nothing on disk) unless `APPRISE_STORAGE_PATH` is set: `APPRISE_STORAGE_PATH:
   path, the version pinned by `APPRISE_VERSION`. Only in the `hopper`
   image: the web UI sends nothing, and its image has no Apprise.
 - `hopper check` (`checks.py`): asks Apprise (`apprise --dry-run`) how many of
-  the URLs it understands.
+  the URLs it understands, in each variable: `APPRISE_URLS`,
+  `APPRISE_URGENT_URLS`, and any a `notify` step names.
 - Tests: `tests/test_notify.py`, against a stand-in `apprise` in `tests/bin`
   and, when Apprise is installed where the tests run, the real one and a
   listener (`pip install apprise` to run those); `tests/container/run.sh`

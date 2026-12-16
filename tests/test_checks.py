@@ -117,6 +117,30 @@ class NotifyCheckTests(unittest.TestCase):
                       "Unparseable URL bogus://…", message)
         self.assertNotIn("s3cr3t", message)
 
+    def test_where_failures_go(self):
+        found = self.findings(APPRISE_URLS="gotify://gotify.home.lan/s3cr3t",
+                              APPRISE_URGENT_URLS="gotify://gotify.home.lan/s3cr3t?priority=high "
+                                                  "mailto://me:s3cr3t@gmail.com")
+        self.assertEqual(found, [(checks.OK, "messages go to 1 place: gotify"),
+                                 (checks.OK, "failures go to 2 places: gotify, mailto "
+                                  "(APPRISE_URGENT_URLS)")])
+
+    def test_a_notify_step_s_own_variable(self):
+        urls = {"APPRISE_URLS": "gotify://gotify.home.lan/s3cr3t"}
+        self.assertEqual(self.findings("notify problems --urls EMAIL_URLS", **urls)[1:],
+                         [(checks.WARN, "the notify step sends to EMAIL_URLS, which isn't set: "
+                           "its messages are only logged")])
+        self.assertEqual(self.findings("notify --urls=EMAIL_URLS", **urls,
+                                       EMAIL_URLS="mailto://me:s3cr3t@gmail.com")[1:],
+                         [(checks.OK, "the notify step sends to 1 place: mailto (EMAIL_URLS)")])
+
+    def test_a_notify_step_given_urls_instead_of_a_name(self):
+        (level, message), = self.findings("notify --urls mailto://me:s3cr3t@gmail.com",
+                                          APPRISE_URLS="gotify://gotify.home.lan/s3cr3t")[1:]
+        self.assertEqual(level, checks.ERROR)
+        self.assertIn("not URLs", message)
+        self.assertNotIn("s3cr3t", message)
+
     def test_set_but_apprise_isn_t_installed(self):
         hopper = Env(self, process="copy")
         found = levels(checks.run(hopper.config(), use_docker=False,

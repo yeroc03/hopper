@@ -222,41 +222,71 @@ def _described(source: contract.Source, folder: Path) -> str:
 
 
 def check_notify(cfg: Config, env: Mapping[str, str]) -> List[Finding]:
-    """Where messages go: APPRISE_URLS, read by Apprise itself (a dry run), shown by
-    scheme only, since the URLs hold tokens."""
+    """Where messages go: APPRISE_URLS, APPRISE_URGENT_URLS when it's set, and the
+    variable any notify step names with --urls, each read by Apprise itself (a dry
+    run) and shown by scheme only, since the URLs hold tokens."""
     out: List[Finding] = []
-    named = any(step.source == contract.Source(contract.HOPPER, "notify")
-                for step in cfg.postprocess)
+    steps = [step for step in cfg.postprocess
+             if step.source == contract.Source(contract.HOPPER, "notify")]
     value = notify.urls(env)
     if not value:
-        what = "hopper's alerts and the notify step are" if named else "hopper's alerts are"
-        out.append(Finding(WARN if named else OK, "notify",
+        what = "hopper's alerts and the notify step are" if steps else "hopper's alerts are"
+        out.append(Finding(WARN if steps else OK, "notify",
                            f"{notify.URLS} isn't set: {what} only logged"))
-        return out
+    else:
+        out += check_places(notify.URLS, value, env, "messages go to")
+    urgent = notify.urls(env, notify.URGENT)
+    if urgent:
+        out += check_places(notify.URGENT, urgent, env, "failures go to")
+    for name in dict.fromkeys(name for step in steps for name in step_urls(step.arguments)):
+        try:
+            notify.check_variable(name)
+        except ValueError as exc:
+            out.append(Finding(ERROR, "notify", f"the notify step's {exc}"))
+            continue
+        named = notify.urls(env, name)
+        if not named:
+            out.append(Finding(WARN, "notify", f"the notify step sends to {name}, which isn't "
+                               "set: its messages are only logged"))
+        else:
+            out += check_places(name, named, env, "the notify step sends to")
+    return out
+
+
+def step_urls(arguments) -> List[str]:
+    """The variables a notify step names with --urls (--urls NAME, --urls=NAME)."""
+    found = []
+    words = list(arguments)
+    for i, word in enumerate(words):
+        if word == "--urls" and i + 1 < len(words):
+            found.append(words[i + 1])
+        elif word.startswith("--urls="):
+            found.append(word[len("--urls="):])
+    return found
+
+
+def check_places(variable: str, value: str, env: Mapping[str, str], what: str) -> List[Finding]:
+    """One variable's URLs, asked of Apprise with a dry run: how many it understands."""
     places = notify.schemes(value)
     program = shutil.which(notify.APPRISE, path=env.get("PATH"))
     if program is None:
-        out.append(Finding(ERROR, "notify", f"{notify.URLS} is set, but the {notify.APPRISE} "
-                           "command isn't installed in this container"))
-        return out
+        return [Finding(ERROR, "notify", f"{variable} is set, but the {notify.APPRISE} "
+                        "command isn't installed in this container")]
     try:
-        done = subprocess.run([program, "--dry-run", "--body", "check"], env=dict(env),
-                              stdin=subprocess.DEVNULL, capture_output=True, text=True,
-                              timeout=30)
+        done = subprocess.run([program, "--dry-run", "--body", "check"],
+                              env={**env, notify.URLS: value}, stdin=subprocess.DEVNULL,
+                              capture_output=True, text=True, timeout=30)
     except (OSError, subprocess.TimeoutExpired) as exc:
-        out.append(Finding(WARN, "notify", f"couldn't ask {notify.APPRISE} about "
-                           f"{notify.URLS}: {exc}"))
-        return out
+        return [Finding(WARN, "notify", f"couldn't ask {notify.APPRISE} about {variable}: {exc}")]
     understood = sum(1 for line in done.stdout.splitlines() if line.strip()[:1].isdigit())
     if places and understood == len(places):
-        out.append(Finding(OK, "notify", f"messages go to {len(places)} "
-                           f"place{'s' if len(places) != 1 else ''}: {', '.join(places)}"))
-    else:
-        said, _ = notify.explain(done.stderr, value)
-        out.append(Finding(ERROR, "notify", f"{notify.APPRISE} understands {understood} of the "
-                           f"{len(places)} URLs in {notify.URLS} ({', '.join(places) or 'none'})"
-                           + (f": {'; '.join(said[-3:])}" if said else "")))
-    return out
+        where = f"{len(places)} place{'s' if len(places) != 1 else ''}: {', '.join(places)}"
+        named = "" if variable == notify.URLS else f" ({variable})"
+        return [Finding(OK, "notify", f"{what} {where}{named}")]
+    said, _ = notify.explain(done.stderr, value)
+    return [Finding(ERROR, "notify", f"{notify.APPRISE} understands {understood} of the "
+                    f"{len(places)} URLs in {variable} ({', '.join(places) or 'none'})"
+                    + (f": {'; '.join(said[-3:])}" if said else ""))]
 
 
 def check_interpreter(subject: str, path: Path) -> List[Finding]:

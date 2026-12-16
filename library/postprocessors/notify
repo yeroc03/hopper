@@ -6,13 +6,19 @@
 #   + Some Movie (2020)/Some Movie (2020).mkv
 #
 # Sent with `hopper notify`, so it goes to the places in APPRISE_URLS, like
-# hopper's own alerts (docs/notifications.md). A job that failed is sent as a
+# hopper's own alerts (docs/notifications.md); a failure goes to
+# APPRISE_URGENT_URLS instead when that's set. A job that failed is sent as a
 # failure, with the reason; one that left files unprocessed as a warning,
-# with where they wait; the rest as a success. Without APPRISE_URLS it only
-# says so in the job's log.
+# with where they wait; the rest as a success. Without the URLs it only says
+# so in the job's log.
 #
-# Give the argument "problems" to hear only about jobs that failed or left
-# files unprocessed.
+#   notify [problems] [success] [--urls NAME]
+#
+#   problems     only jobs that failed or left files unprocessed
+#   success      only jobs that placed everything
+#                (neither, or both: every job)
+#   --urls NAME  to the Apprise URLs in the variable NAME instead (from .env:
+#                EMAIL_URLS), its name and never the URLs
 #
 # a postprocessor: $1 = UNPROCESSED, $2 = PROCESSED, $3 = CHANGES.
 set -euo pipefail
@@ -20,12 +26,31 @@ unprocessed=$1
 changes=$3
 shift 3
 only_problems=0
+only_success=0
+urls=
+next=
 for i in "$@"; do
+    if [[ $next == urls ]]; then
+        urls=$i
+        next=
+        continue
+    fi
     case $i in
         problems) only_problems=1 ;;
+        success)  only_success=1 ;;
+        --urls)   next=urls ;;
+        --urls=*) urls=${i#--urls=} ;;
         *)        echo "notify: unknown argument $i" >&2; exit 2 ;;
     esac
 done
+if [[ -n $next ]]; then
+    echo "notify: --urls needs the name of a variable holding Apprise URLs" >&2
+    exit 2
+fi
+if (( only_problems && only_success )); then
+    only_problems=0                      # both is every job, the same as neither
+    only_success=0
+fi
 
 # Counts by status, and the first few names that reached the library.
 summary=$(awk '
@@ -49,10 +74,14 @@ if [[ ${HOPPER_RESULT:-ok} == failed ]]; then
     message="${HOPPER_REASON:-the process script failed}"$'\n'"$message"
 elif [[ $verdict == problems ]]; then
     type=warning
-elif (( only_problems )); then
-    exit 0
 else
     type=success
+fi
+if (( only_problems )) && [[ $type == success ]]; then
+    exit 0
+fi
+if (( only_success )) && [[ $type != success ]]; then
+    exit 0
 fi
 if [[ $verdict == problems ]]; then
     message="$message"$'\n'"leftovers: $unprocessed"
@@ -61,4 +90,8 @@ if [[ -z ${message//[[:space:]]/} ]]; then
     exit 0                               # nothing happened worth a message
 fi
 
-exec hopper notify --type "$type" "$title" "$message"
+to=()
+if [[ -n $urls ]]; then
+    to=(--urls "$urls")
+fi
+exec hopper notify "${to[@]}" --type "$type" "$title" "$message"
