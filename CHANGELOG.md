@@ -3,6 +3,28 @@
 What changed in each version, and what to do when upgrading. The docs
 describe the current version only; this is where the older names live.
 
+## 0.10.0: failures somewhere louder, and notify's own places
+
+**`APPRISE_URGENT_URLS`.** When it's set, every failure goes there instead
+of `APPRISE_URLS`: a failed job's `notify`, an alert that's an error, a
+script's `hopper notify --type failure`. Gotify's priority is part of its
+URL, so this is how failures arrive at a higher one
+(`gotify://HOST/TOKEN?priority=high`), or reach email as well. Unset,
+nothing changes: failures go to `APPRISE_URLS` as before.
+
+**`--urls NAME`**, on `hopper notify` and the `notify` step (and
+`_hopper.sh`'s `notify`): the message goes to the URLs in the variable
+`NAME` instead (`notify problems --urls EMAIL_URLS`). Always a variable's
+name: URLs given there are refused, since a step's arguments are kept and
+shown. `hopper check` checks each variable a step names.
+
+**`notify success`**: only jobs that placed everything, the mirror of
+`notify problems`. Both, or neither, is every job.
+
+Nothing to do when upgrading. To use the new pieces, add the variables to
+`.env` and the services' environment, and refresh processors' `_hopper.sh`
+with `tools/adapter` if they'll pass `--urls`.
+
 ## 0.9.1: move's {choose:N}
 
 **A fan-out that shares work.** `move` has a field for spreading files over

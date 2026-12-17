@@ -34,10 +34,12 @@
 #                              this file): what SCRIPT leaves in OUTDIR goes
 #                              to output; a file it fails on stays, with the
 #                              script's last line as the reason
-#   notify [--type TYPE] TITLE [BODY]
+#   notify [--type TYPE] [--urls NAME] TITLE [BODY]
 #                              a message, sent where the hopper sends its own
-#                              (hopper notify, to APPRISE_URLS); TYPE is info
-#                              (the default), success, warning or failure. A
+#                              (hopper notify, to APPRISE_URLS; a failure to
+#                              APPRISE_URGENT_URLS when it's set), or to the
+#                              URLs in the variable NAME; TYPE is info (the
+#                              default), success, warning or failure. A
 #                              message that can't be sent never stops the
 #                              script, and by hand it's only printed
 #
@@ -119,9 +121,14 @@ notify() {
         return 0
     fi
     local type=info
-    case ${1:-} in
-        --type=*) type=${1#--type=}; shift ;;
-        --type)   type=${2:-info}; shift $(( $# > 1 ? 2 : 1 )) ;;
-    esac
+    while (( $# )); do
+        case $1 in
+            --type=*) type=${1#--type=}; shift ;;
+            --type)   type=${2:-info}; shift $(( $# > 1 ? 2 : 1 )) ;;
+            --urls=*) shift ;;
+            --urls)   shift $(( $# > 1 ? 2 : 1 )) ;;
+            *)        break ;;
+        esac
+    done
     echo "notify ($type): $*" >&2
 }

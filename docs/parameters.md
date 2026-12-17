@@ -343,6 +343,7 @@ Read from the container's environment, so set them in the service's
 | Variable | Read by | Default | Meaning |
 |---|---|---|---|
 | `APPRISE_URLS` | every message: hopper's own alerts, `notify`, `hopper notify`, a processor's `notify` | (none: alerts only logged, nothing sent) | One or more [Apprise URLs](https://appriseit.com/services/), separated by spaces, commas or new lines: `gotify://gotify.home.lan/${GOTIFY_TOKEN}`. Secrets come from `.env`; never put one in a `HOPPER_` setting, which the web UI shows. See [notifications.md](notifications.md). |
+| `APPRISE_URGENT_URLS` | every failure: a failed job's `notify`, an alert that's an error, `hopper notify --type failure` | (none: failures go to `APPRISE_URLS`) | Where failures go instead of `APPRISE_URLS`, in the same form: the same places at a higher priority (`gotify://gotify.home.lan/${GOTIFY_TOKEN}?priority=high`), or others. See [notifications.md](notifications.md#failures-somewhere-louder). |
 | `APPRISE_STORAGE_PATH` | Apprise | (none: it keeps nothing) | A folder for Apprise's cache, which a few services use to stay logged in: `/data/apprise`. |
 | `CLEANUP_PATTERNS` | the `cleanup` built-in | `*.nfo *.sfv *.srr *.url *.lnk *.exe *.md5 *.par2 Thumbs.db .DS_Store *sample.* *sample/**` | Globs separated by spaces, when the step is given none. |
 
@@ -426,8 +427,9 @@ Reading commands: `status`, `jobs [--dry] [--limit N] [--before ID]`,
 `scripts`, `report JOB`, `check`, `health [--max-age SECONDS]`, `version`.
 A job is named in full (`movies-0017`) or by number (`17`, `dry-3`).
 
-Sending: `notify [--type info|success|warning|failure] TITLE [BODY]`, a
-message to the places in `APPRISE_URLS` (`BODY` `-` reads standard input;
+Sending: `notify [--type info|success|warning|failure] [--urls NAME] TITLE [BODY]`, a
+message to the places in `APPRISE_URLS` (a failure to `APPRISE_URGENT_URLS`
+when it's set; with `--urls`, the URLs in the variable `NAME`; `BODY` `-` reads standard input;
 [notifications.md](notifications.md#hopper-notify)).
 
 The container's own: `run` (the manager; the default command) and

@@ -138,8 +138,10 @@ hopper/
   revert.py     a finished job's placing taken back: plan (check), record, move, resume
   controls.py   carries out requests (start and revert wait for a ready manager)
   inbox.py      request files: write, read, validate, answer
-  notify.py     every message: send() runs Apprise's apprise command with APPRISE_URLS
-                in its environment; shows only schemes, masks what Apprise says
+  notify.py     every message: send() picks the variable (variable_for: --urls NAME,
+                else APPRISE_URGENT_URLS for a failure when set, else APPRISE_URLS)
+                and runs Apprise's apprise command with its URLs in its environment;
+                shows only schemes, masks what Apprise says
   alerts.py     hopper's own warnings, once per condition, through notify
   manager.py    the loop: prepare (folders, the lock, setup, recover), requests, the
                 hopper's turn, heartbeat; the config snapshot (snapshot_of: commands as
@@ -353,7 +355,8 @@ shellcheck -x library/postprocessors/notify template/*.sh template/process tools
   (git, the docker CLI, Apprise in its own venv at /opt/apprise) are run as
   commands, never imported.
 - Messages: everything goes through `notify.send` (scripts: `hopper notify`),
-  to APPRISE_URLS. Never print, log or record a URL from it, only its schemes
+  to APPRISE_URLS (failures to APPRISE_URGENT_URLS when it's set; a sender's
+  `--urls NAME` to the variable NAME, a name and never URLs). Never print, log or record a URL from it, only its schemes
   (`notify.schemes`), and run anything Apprise says through `notify.mask`.
   The URLs must never be a `HOPPER_` setting or a step's argument: the config
   snapshot and the web UI show those. Alert titles say what happened without

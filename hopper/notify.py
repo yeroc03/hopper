@@ -1,11 +1,20 @@
 """Notify: every message a hopper sends goes out here, whoever sends it.
 
-A hopper's messages have one destination: ``APPRISE_URLS``, in the
-container's environment. It holds one or more Apprise URLs, written exactly
-as Apprise's documentation gives them for each service (``gotify://HOST/TOKEN``,
-``discord://ID/TOKEN``, ``mailtos://...``; https://appriseit.com/services/),
-separated by spaces or commas. Everything that sends a message goes through
-``send``, so everything goes to the same place:
+A hopper's messages go to ``APPRISE_URLS``, in the container's environment.
+It holds one or more Apprise URLs, written exactly as Apprise's documentation
+gives them for each service (``gotify://HOST/TOKEN``, ``discord://ID/TOKEN``,
+``mailtos://...``; https://appriseit.com/services/), separated by spaces or
+commas. Two things can send a message elsewhere:
+
+- ``APPRISE_URGENT_URLS``, when it's set, takes every failure instead
+  (``gotify://HOST/TOKEN?priority=high``): the same places at a higher
+  priority, or others. Unset, failures go to ``APPRISE_URLS`` like the rest.
+- A sender can name another variable for its message (``hopper notify
+  --urls EMAIL_URLS``, the notify step's ``--urls``). Always a variable's
+  name, never the URLs: a step's arguments are kept and shown.
+
+Everything that sends a message goes through ``send``, so those rules hold
+for everyone:
 
 - hopper's own alerts (``alerts``), in the manager;
 - ``hopper notify TITLE [BODY]``, the command, which is how scripts send:
@@ -38,6 +47,8 @@ from typing import List, Mapping, Optional, Set
 from urllib.parse import parse_qsl, urlsplit
 
 URLS = "APPRISE_URLS"              # where messages go: Apprise's own variable
+URGENT = "APPRISE_URGENT_URLS"     # where failures go instead, when it's set
+URGENT_TYPES = ("failure",)        # the messages that are urgent
 STORAGE = "APPRISE_STORAGE_PATH"   # set it to let Apprise keep its cache there
 APPRISE = "apprise"
 TYPES = ("info", "success", "warning", "failure")
@@ -48,19 +59,47 @@ TIMEOUT = 30                       # seconds for one message, every place togeth
 _URL_START = re.compile(r"(?<![A-Za-z0-9])([A-Za-z0-9]+)://")
 _URL_SHOWN = re.compile(r"(?<![A-Za-z0-9])([A-Za-z0-9]+)://\S*")
 _LOG_LINE = re.compile(r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d,\d+ - ([A-Z]+) - (.*)$")
+_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 
 @dataclass
 class Result:
     sent: bool                 # every place took the message
-    configured: bool           # APPRISE_URLS is set
+    configured: bool           # the variable it goes to (APPRISE_URLS ...) is set
     message: str               # one line for a log: where it went, or why it didn't
     places: List[str] = field(default_factory=list)   # the schemes, in order
 
 
-def urls(env: Optional[Mapping[str, str]] = None) -> str:
+def urls(env: Optional[Mapping[str, str]] = None, variable: str = URLS) -> str:
+    """The URLs in a variable (APPRISE_URLS unless another is named), or ""."""
     env = os.environ if env is None else env
-    return (env.get(URLS) or "").strip()
+    return (env.get(variable) or "").strip()
+
+
+def variable_for(kind: str, to: Optional[str] = None,
+                 env: Optional[Mapping[str, str]] = None) -> str:
+    """The variable a message goes to: the one its sender named; else, for a failure,
+    APPRISE_URGENT_URLS when that's set; else APPRISE_URLS."""
+    if to:
+        return to
+    if kind in URGENT_TYPES and urls(env, URGENT):
+        return URGENT
+    return URLS
+
+
+def check_variable(name: str) -> None:
+    """Refuse what can't be the name of a variable holding Apprise URLs. The URLs
+    themselves are refused too: written as a step's argument, they'd be kept in the
+    hopper's database and shown by the web UI."""
+    if "://" in name:
+        raise ValueError("--urls takes the name of a variable holding Apprise URLs, not "
+                         "URLs (they'd be shown with the step): put them in .env as, say, "
+                         "EMAIL_URLS, and write --urls EMAIL_URLS")
+    if not _NAME.fullmatch(name):
+        raise ValueError(f"--urls takes a variable's name (letters, digits and _), not {name!r}")
+    if name.startswith("HOPPER_"):
+        raise ValueError(f"{name} is one of hopper's own settings, which are shown: name a "
+                         "variable of your own for the URLs")
 
 
 def schemes(value: str) -> List[str]:
@@ -112,8 +151,11 @@ def title_for(name: Optional[str], title: str) -> str:
 
 
 def send(title: str, body: str, kind: str = "info", name: Optional[str] = None,
-         env: Optional[Mapping[str, str]] = None, timeout: float = TIMEOUT) -> Result:
-    """Send one message to every place in APPRISE_URLS.
+         env: Optional[Mapping[str, str]] = None, timeout: float = TIMEOUT,
+         to: Optional[str] = None) -> Result:
+    """Send one message to every place in APPRISE_URLS: a failure to
+    APPRISE_URGENT_URLS instead when it's set, and any message to the variable named
+    in to, when there is one.
 
     title is prefixed with "hopper NAME: " (NAME defaults to HOPPER_NAME); with
     no title the message's title is just "hopper NAME". kind is one of TYPES:
@@ -122,20 +164,26 @@ def send(title: str, body: str, kind: str = "info", name: Optional[str] = None,
     """
     if kind not in TYPES:
         raise ValueError(f"the type of a message is one of {', '.join(TYPES)}, not {kind!r}")
+    if to is not None:
+        check_variable(to)
     if not body:
         title, body = "", title
     if not body:
         raise ValueError("a message needs something to say")
     env = dict(os.environ if env is None else env)
-    value = urls(env)
+    variable = variable_for(kind, to, env)
+    value = urls(env, variable)
     if not value:
-        return Result(False, False, f"{URLS} isn't set, so nothing was sent")
+        return Result(False, False, f"{variable} isn't set, so nothing was sent")
+    env[URLS] = value                  # Apprise reads its URLs from APPRISE_URLS
     places = schemes(value)
     where = ", ".join(places) or "?"
+    if variable != URLS:
+        where += f" ({variable})"
     program = shutil.which(APPRISE, path=env.get("PATH"))
     if program is None:
-        return Result(False, True, f"{URLS} is set, but the {APPRISE} command isn't installed "
-                      "in this container", places)
+        return Result(False, True, f"{variable} is set, but the {APPRISE} command isn't "
+                      "installed in this container", places)
     argv = [program, "-v", "--notification-type", kind,
             "--title", title_for(name or env.get("HOPPER_NAME"), title), "--body", body]
     if not env.get(STORAGE):
