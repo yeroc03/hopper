@@ -17,7 +17,7 @@ one place: hopper's (``config`` fills them in).
 **Where code comes from.** A processor or a postprocessor is named by its
 source, written as the first word of its command:
 
-    move  (copy, cp, mv, rename)        hopper's own processor; none is move ""
+    move  (copy, cp, mv, rename)        hopper's own processor; all is move *, none is move ""
     delete, cleanup                     hopper's own postprocessors, built in
     notify                              hopper's own postprocessor, in its library
     https://gitea.lan/org/x.git@v1.0    a repository, at a tag, branch or commit
@@ -60,7 +60,10 @@ FOLDER = "folder"                       # a folder or a file the back end makes 
 
 MOVE = "move"
 MOVE_NAMES = ("move", "copy", "cp", "mv", "rename")   # one processor, five ways to say it
+ALL = "all"                             # process: move * (every file placed, as it arrived)
 NONE = "none"                           # process: move "" (every file set aside); postprocess: no steps
+# A whole command in one word, and the arguments it gives move.
+WHOLE = {ALL: ("*",), NONE: ("",)}
 BUILT_IN_STEPS = ("delete", "cleanup")  # hopper does these itself
 LIBRARY_STEPS = ("notify",)            # in hopper's library (a test checks the folder)
 # Once hopper's own, now postprocessors of their own (0.9.0): what to write instead.
@@ -98,7 +101,7 @@ class Command:
     """A processor or a postprocessor, and its arguments."""
     source: Source
     arguments: Tuple[str, ...] = ()
-    written: str = ""                   # the first word as written (copy, none), if not the source's
+    written: str = ""                   # the first word as written (copy, all), if not the source's
 
     @property
     def name(self) -> str:
@@ -107,8 +110,8 @@ class Command:
     @property
     def words(self) -> List[str]:
         """The command as it's written: its first word, then its arguments."""
-        if self.written == NONE:
-            return [NONE]
+        if self.written in WHOLE:
+            return [self.written]
         return [self.written or str(self.source), *self.arguments]
 
     @property
@@ -246,10 +249,12 @@ def read_process(text: str) -> Command:
     if len(commands) != 1:
         raise ContractError(f"{PROCESS} is one processor and its arguments, not {text!r}")
     first, *arguments = commands[0]
-    if first == NONE:
+    if first in WHOLE:
         if arguments:
-            raise ContractError(f"{PROCESS}: none places nothing, so it takes no arguments")
-        return Command(Source(HOPPER, MOVE), ("",), NONE)
+            places = "every file, as it arrived" if first == ALL else "nothing"
+            raise ContractError(f"{PROCESS}: {first} places {places}, so it takes no arguments "
+                                "(move takes them)")
+        return Command(Source(HOPPER, MOVE), WHOLE[first], first)
     if first in MOVE_NAMES:
         return Command(Source(HOPPER, MOVE), tuple(arguments), "" if first == MOVE else first)
     found = source(first)

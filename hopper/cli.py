@@ -408,7 +408,7 @@ def cmd_scripts(args) -> int:
             found["path"] = str(step.path.resolve())
         post.append(found)
     data["postprocess"] = post
-    data["library"] = {"processors": ["move (copy, cp, mv, rename; none is move \"\")"],
+    data["library"] = {"processors": ["move (copy, cp, mv, rename; all is move *, none is move \"\")"],
                        "postprocessors": [*contract.BUILT_IN_STEPS, *contract.LIBRARY_STEPS]}
 
     def text(d):

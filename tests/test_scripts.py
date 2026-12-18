@@ -33,7 +33,7 @@ class ScriptTests(unittest.TestCase):
 
     def test_hopper_s_own_move_by_any_of_its_names(self):
         for written, name, args in (("move", "move", ()), ("copy *.mkv", "copy", ("*.mkv",)),
-                                    ("none", "none", ("",))):
+                                    ("all", "all", ("*",)), ("none", "none", ("",))):
             with self.subTest(written):
                 found = scripts.processor(self.config(written))
                 self.assertEqual((found.name, found.args, found.label),

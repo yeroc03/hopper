@@ -59,11 +59,14 @@ class ReadTests(unittest.TestCase):
         self.assertEqual(read(env(process="copy *.mkv")).process.label, "copy *.mkv")
         none = read(env(process="none")).process
         self.assertEqual((none.source, none.arguments, none.label), (Source(HOPPER, MOVE), ("",), "none"))
+        every = read(env(process="all")).process
+        self.assertEqual((every.source, every.arguments, every.label), (Source(HOPPER, MOVE), ("*",), "all"))
 
     def test_words_that_mean_nothing_now_say_what_to_write(self):
         for written, words in ((".", "isn't hopper's own processor"),
                                ("filebot", "isn't hopper's own processor"),
-                               ("none *.mkv", "takes no arguments")):
+                               ("none *.mkv", "none places nothing, so it takes no arguments"),
+                               ("all *.mkv", "all places every file, .*takes no arguments")):
             with self.subTest(written), self.assertRaisesRegex(ContractError, words):
                 read(env(process=written))
 
@@ -80,6 +83,7 @@ class ReadTests(unittest.TestCase):
         for written, words in (("calibre-add", "isn't one of hopper's own steps"),
                                ("*", "isn't one of hopper's own steps"),
                                ("cleanup; none", "stands alone"),
+                               ("all", "isn't one of hopper's own steps"),
                                ("https://g/a/notify.git", "one of hopper's own steps"),
                                ("https://g/a/print.git; /x/print", "two steps are called print"),
                                ("jellyfin", r"postprocessor of its own, \$\{POSTPROCESSORS\}/jellyfin.git"),
@@ -105,7 +109,7 @@ class EnvironmentTests(unittest.TestCase):
                       max_files="25") | {"FILEBOT_IDS": "ids.txt"}
         h = read(written)
         self.assertEqual(read(environment(h)), h)
-        for process in ("none", "copy *.mkv", "move \"\"", "/volume1/p/tv x"):
+        for process in ("none", "all", "copy *.mkv", "move \"\"", "/volume1/p/tv x"):
             with self.subTest(process):
                 h = read(env(process=process))
                 self.assertEqual(read(environment(h)), h)

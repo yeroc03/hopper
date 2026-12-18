@@ -50,7 +50,7 @@ class Script:
 
     @property
     def name(self) -> str:
-        """As the history shows it: filebot, move, copy, none, notify."""
+        """As the history shows it: filebot, move, copy, all, none, notify."""
         return self.command.written or self.command.name
 
     @property
@@ -69,7 +69,8 @@ class Script:
 
     @property
     def args_json(self) -> Optional[str]:
-        """Its arguments as the jobs table keeps them: as they're written (none has none)."""
+        """Its arguments as the jobs table keeps them: as they're written (all and none
+        have none)."""
         written = self.command.words[1:]
         return json.dumps(written) if written else None
 
@@ -127,8 +128,8 @@ def processor(cfg: Config, words: Optional[Sequence[str]] = None) -> Script:
 
 
 def named(cfg: Config, words: Sequence[str]) -> Command:
-    """A processor a dry run names: hopper's own move (by any of its names, or none), or
-    this hopper's processor, by its name or its source, with other arguments."""
+    """A processor a dry run names: hopper's own move (by any of its names, all or none),
+    or this hopper's processor, by its name or its source, with other arguments."""
     first, *arguments = words
     own = cfg.process
     if own.source.kind != contract.HOPPER and first in (own.name, own.written, str(own.source)):
@@ -138,7 +139,7 @@ def named(cfg: Config, words: Sequence[str]) -> Command:
     except ContractError as exc:
         raise ScriptError(str(exc)) from None
     if command.source.kind != contract.HOPPER:
-        raise ScriptError(f"a dry run tries hopper's move (move, copy, none ...) or this "
+        raise ScriptError(f"a dry run tries hopper's move (move, copy, all, none ...) or this "
                           f"hopper's processor ({own.shown}), not {command.source}")
     return command
 
