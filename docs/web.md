@@ -128,7 +128,7 @@ rule, a column per step and a row per branch, nothing placed by hand:
   grain (the old yellow). Its processor is a sleeve on the shaft with its
   name (a repository's name, never its address): green, or red when its
   `hopper.toml` says it consumes its inputs (what goes in doesn't come out
-  as it was); hopper's own `move` (`copy`, `none` ...) leaves a bare shaft. Its
+  as it was); hopper's own `move` (`copy`, `all`, `none` ...) leaves a bare shaft. Its
   steps are bands where they act: `delete` a red ring on the funnel's bell,
   `cleanup` a red ring on the side pipe, the rest at the outlet end (`notify`
   white). Above it, its name and what it's doing (the running job and its step

@@ -863,7 +863,7 @@ docker exec hopper-movies hopper report movies-dry-0003             # the report
 ```
 
 `--process` is the hopper's own processor, by its name, with other
-arguments, or hopper's `move` (`copy`, `none` ...): a dry run never fetches
+arguments, or hopper's `move` (`copy`, `all`, `none` ...): a dry run never fetches
 other code.
 
 Report statuses: `process` (would be placed under the new name),

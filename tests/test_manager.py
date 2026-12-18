@@ -164,6 +164,18 @@ class ContractTests(unittest.TestCase):
         self.assertIn("move: 0 moved, 2 left", env.log(job))           # none is move ""
         self.assertEqual(env.outcomes(job)["Rel/a.mkv"], (Outcome.UNPROCESSED, "movies-0001/Rel/a.mkv"))
 
+    def test_all_places_every_file_as_it_arrived(self):
+        env = Env(self, process="all")
+        env.start()
+        env.tick()
+        for rel in ("top.txt", "Rel/a.mkv", "Rel/CD 1/it's #1.mp3", "Rel/no_extension", "Rel/two\nlines"):
+            env.drop(rel, rel)
+        job = env.process()
+        self.assertEqual(env.files(env.processed), {rel: rel for rel in (
+            "top.txt", "Rel/a.mkv", "Rel/CD 1/it's #1.mp3", "Rel/no_extension", "Rel/two\nlines")})
+        self.assertFalse(env.files(env.unprocessed))                  # nothing set aside
+        self.assertEqual((job.process_script, job.process_args), ("all", None))
+
     def test_moved_left_and_consumed(self):
         env = Env(self)
         env.script("process", "movies.sh", '''

@@ -10,7 +10,8 @@ processor or step is named by its source ([scripts.md](scripts.md)).
 | Name | Type | Invocation | Does |
 |---|---|---|---|
 | [`move`, `copy`, `cp`, `mv`, `rename`](#move-copy-rename) | processor | `move [GLOB...] [TEMPLATE] [GLOB... TEMPLATE]...` | puts each file where a template says, choosing files with globs |
-| [`none`](#none) | processor, postprocess | `none`, alone | process: `move ""`, every file set aside raw; postprocess: no steps |
+| [`all`](#all-and-none) | processor | `all` | `move *`: every file placed, as it arrived |
+| [`none`](#all-and-none) | processor, postprocess | `none`, alone | process: `move ""`, every file set aside raw; postprocess: no steps |
 | [`delete`](#delete-and-cleanup) | step, built in | `delete [GLOB...]` | removes this job's originals from the input folder |
 | [`cleanup`](#delete-and-cleanup) | step, built in | `cleanup [GLOB...]` | throws away this job's matching leftovers |
 | [`notify`](#notify) | step | `notify [problems] [success] [--urls NAME]` | a message per job, wherever the hopper sends its messages |
@@ -222,15 +223,24 @@ finish with
 
 ---
 
-## none
+## all and none
 
 ```yaml
-HOPPER_PROCESS: none
+HOPPER_PROCESS: all            # move *
+HOPPER_PROCESS: none           # move ""
 HOPPER_POSTPROCESS: none
 ```
 
-One word, the same in both places: nothing. It must stand alone (`none
-*.mkv` and `cleanup; none` are errors).
+The two ends of `move`: everything, or nothing. Each is a whole command in
+one word, so it takes no arguments (`all *.mkv` is an error: that's `move
+*.mkv`).
+
+- **`all`** is `move *`: one rule, a glob that names every file, so every
+  file is placed as it arrived. An unset `HOPPER_PROCESS` does the same;
+  `all` says so. It's only for the process: there's no "every step".
+
+`none` is the same word in both places: nothing. It must stand alone
+(`cleanup; none` is an error).
 
 - **Process `none`** is `move ""`: one rule, a glob that names no file, so
   nothing is placed and every file of a job is kept raw in
@@ -238,7 +248,7 @@ One word, the same in both places: nothing. It must stand alone (`none
 - **Postprocess `none`**: no steps at all, the same as leaving it unset.
 
 Unset is different from `none` for the process: an unset `HOPPER_PROCESS`
-is `move`, which places every file as it arrived.
+places every file, as `all` does.
 
 With your input folder only ever changed by `delete`, `none` is useful:
 

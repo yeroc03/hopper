@@ -7,7 +7,8 @@ with globs. Runs on any two folders: process INPUT OUTPUT [GLOB...] [TEMPLATE]..
 
 HOPPER_PROCESS can call it move, copy, cp, mv or rename: a processor works on the job's
 own copies, so they all do the same thing, and your originals are only ever changed by
-the delete step. none is move "": nothing placed, every file set aside.
+the delete step. all is move *: every file placed, as it arrived. none is move "":
+nothing placed, every file set aside.
 
 Rules read like cp and mv: the files, then where they go.
 
