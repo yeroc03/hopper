@@ -10,6 +10,8 @@ A hopper is plain information, nothing about how it's run:
     process       one processor, and its arguments
     postprocess   the steps, in order: each a postprocessor and its arguments
     settings      everything else it's given (HOPPER_MAX_FILES, FILEBOT_IDS ...)
+    docker        what starts it: its image, data folder, env file. Not in its
+                  environment, so read() and environment() leave it alone
 
 None means "hopper's default", kept apart from a value: ``folders`` knows where
 a hopper's folders are by default, ``settings`` what its settings are.
@@ -152,6 +154,7 @@ class Hopper:
     process: Optional[Command] = None
     postprocess: Tuple[Command, ...] = ()
     settings: Dict[str, str] = field(default_factory=dict)
+    docker: Dict[str, str] = field(default_factory=dict)    # for whoever starts it; hopper never reads it
 
     @property
     def deletes_input(self) -> bool:

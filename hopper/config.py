@@ -172,6 +172,10 @@ def configure(hopper: contract.Hopper, given: Mapping[str, str],
         if key in values:
             values[key] = Path(values[key])
     where = folders.resolve(hopper)
+    for var, path in ((contract.OUTPUT, where.output), (contract.UNPROCESSED, where.unprocessed),
+                      (contract.WORKSPACE, where.workspace)):
+        if not path.startswith("/"):
+            raise ConfigError(f"{var} is {path}: a variable that hasn't been filled in")
     return Config(
         name=hopper.name,
         input_dir=Path(where.input),
