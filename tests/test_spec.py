@@ -130,6 +130,12 @@ class MoveTests(unittest.TestCase):
                 (["", "pdfs/{name}"], "pdfs", True)):                   # globs still to be typed
             self.assertEqual(move.reaches(words, folder), reached, (words, folder))
 
+    def test_the_branches_it_names_outright(self):
+        self.assertEqual(move.branches(["*.pdf", "pdfs/{parent}/{name}", "*.mkv", "enc{choose:2}/{name}", "*.jpg",
+                                        "{mtime:%Y}/{name}", "*.txt", "{name}", "*.x", "pdfs/x/{name}", "*"]),
+                         ["pdfs", "enc0", "enc1"])
+        self.assertEqual(move.branches([]), [])
+
     def test_it_never_misses_a_folder_move_really_fills(self):
         """move's own destination(), on made-up files: every folder it uses is one reaches() names."""
         dice = random.Random(3)

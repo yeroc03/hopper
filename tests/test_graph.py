@@ -1,7 +1,7 @@
 """The graph: how a stack's hoppers join, from their folders (and move's rules) alone."""
 import unittest
 
-from helpers import REPO  # noqa: F401  (puts the repository on the path)
+import helpers  # noqa: F401  (puts the repository on the path)
 
 from hopper.spec import contract, graph
 from hopper.spec.folders import chain_folder

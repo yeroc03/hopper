@@ -71,6 +71,20 @@ def chosen_branches(folder: str) -> Optional[List[str]]:
     return [CHOOSE.sub(str(number), folder) for number in range(int(found[0]))]
 
 
+def branches(arguments: Sequence[str]) -> List[str]:
+    """The folders at the top of its output that move's rules name outright, in order: a
+    splitter's branches (pdfs, enc0, enc1). Not the ones files' own names decide."""
+    found: List[str] = []
+    for rule in rules(arguments):
+        first, inside, _rest = (rule.destination or DEFAULT_TEMPLATE).partition("/")
+        if not inside:
+            continue                        # {name}: into the output itself
+        for name in chosen_branches(first) or ([] if is_template(first) else [first]):
+            if name not in found:
+                found.append(name)
+    return found
+
+
 def reaches(arguments: Sequence[str], folder: str) -> bool:
     """Whether move, with these arguments, can put a file in a folder of its output (or
     below it). A name with a field in it could be anything that fits around the field, so
