@@ -105,7 +105,10 @@ class Hasher:
     # -- what jobs placed ------------------------------------------------------------------------
 
     def _next_placed(self) -> Optional[Work]:
-        for p in self.db.passes.placed_unhashed(self.after, LOOKS):
+        found = self.db.passes.placed_unhashed(self.after, LOOKS)
+        if not found and self.db.jobs.active() is None:
+            self.after = self.db.passes.last()          # nothing up to here: don't look again
+        for p in found:
             self.after = p.id
             path = self._where(p)
             if not jobs.same_identity(jobs.identity(path), p.copy):

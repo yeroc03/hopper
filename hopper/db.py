@@ -325,15 +325,19 @@ class Database:
         if version > SCHEMA_VERSION:
             raise DatabaseError(f"{self.path} is schema version {version}, newer than this "
                                 f"hopper ({SCHEMA_VERSION}). Upgrade hopper.")
-        if version < SCHEMA_VERSION:
-            self._keep(version)
+        if version == SCHEMA_VERSION:
+            return
+        self._keep(version)
         while version < SCHEMA_VERSION:
             with self.transaction():
                 MIGRATIONS[version](self.conn)
                 version += 1
                 self.execute("UPDATE kv SET value = ? WHERE key = 'schema_version'",
                              (str(version),))
-
+        try:
+            self.execute("VACUUM")                      # give the old tables' room back
+        except sqlite3.OperationalError:
+            pass                                        # no room to do it in: it's only space
 
     def _keep(self, version: int) -> None:
         """A copy of the database as it was before an upgrade, beside it (hopper.db.v3): it's
@@ -777,6 +781,9 @@ class Passes(Table):
                             "(SELECT j.id FROM jobs j JOIN configs c ON c.id = j.config_id WHERE j.kind = ? "
                             "AND json_extract(c.item, '$.preprocess.hash') = 'greedy') ORDER BY id LIMIT ?",
                             (after, Outcome.PROCESSED, KIND_JOB, limit))
+
+    def last(self) -> int:
+        return self.db.one("SELECT COALESCE(MAX(id), 0) AS last FROM job_files")["last"]
 
     def _with_jobs(self, clause: str, args) -> List[Tuple[Job, Pass]]:
         """Each with its job: real jobs only, not dry runs."""
