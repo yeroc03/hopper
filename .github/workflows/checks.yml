@@ -32,7 +32,7 @@ jobs:
           python -m pyflakes hopper tests tests/bin/apprise library/processors/move/process \
               template/_each.py
           command -v shellcheck > /dev/null || sudo apt-get install -y -q shellcheck
-          shellcheck -x library/postprocessors/notify template/*.sh \
+          shellcheck -x library/postprocessors/notify/postprocess template/*.sh \
               template/process tools/hopper.bash tools/adapter tests/bin/docker tests/bin/hopper \
               tests/container/run.sh
 
@@ -67,7 +67,7 @@ jobs:
           docker run --rm --entrypoint docker hopper:ci --version
           docker run --rm --entrypoint apprise hopper:ci --version
           docker run --rm --entrypoint ls hopper:ci -l \
-              /usr/share/hopper/processors/move /usr/share/hopper/postprocessors
+              /usr/share/hopper/processors/move /usr/share/hopper/postprocessors/notify
           docker run --rm hopper-web:ci --version
           # The web UI's image has no docker CLI, git, Apprise or library
           docker run --rm --entrypoint sh hopper-web:ci -c \

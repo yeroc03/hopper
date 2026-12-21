@@ -50,7 +50,7 @@ holds no secret and can be committed.
 after each job:
 
 ```yaml
-      HOPPER_POSTPROCESS: cleanup; notify; ${POSTPROCESSORS}/jellyfin.git@v1.0
+      HOPPER_POSTPROCESS: cleanup; notify; ${POSTPROCESSORS}/jellyfin.git@v2.0
 ```
 
 hopper's own alerts need nothing more: with `APPRISE_URLS` set, they're
@@ -347,7 +347,7 @@ nothing on disk) unless `APPRISE_STORAGE_PATH` is set: `APPRISE_STORAGE_PATH:
   hopper settings, because a script's environment has none (only
   `HOPPER_NAME` and the job's variables).
 - `alerts.py`: hopper's alerts, through `send`.
-- `library/postprocessors/notify`: the step, which ends in `hopper notify`.
+- `library/postprocessors/notify/postprocess`: the step, which ends in `hopper notify`.
 - `template/_hopper.sh`: `notify` for processors.
 - `Dockerfile`: Apprise in its own venv at `/opt/apprise`, `apprise` on the
   path, the version pinned by `APPRISE_VERSION`. Only in the `hopper`

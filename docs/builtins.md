@@ -17,13 +17,13 @@ processor or step is named by its source ([scripts.md](scripts.md)).
 | [`notify`](#notify) | step | `notify [problems] [success] [--urls NAME]` | a message per job, wherever the hopper sends its messages |
 
 In the image they're the library, `/usr/share/hopper` (`HOPPER_LIBRARY_DIR`):
-`processors/move/process` and `postprocessors/notify`. `delete` and
+`processors/move/process` and `postprocessors/notify/postprocess`. `delete` and
 `cleanup` are hopper's code, since only hopper knows each file's identity.
 
 `jellyfin` and `webhook` were here until 0.9.0: they're postprocessors of
 their own now, in `hopper-postprocessor` (on GitHub, `hopper-jellyfin` and
 `hopper-webhook`), named like any other:
-`${POSTPROCESSORS}/jellyfin.git@v1.0`. A bare `jellyfin` or `webhook` is
+`${POSTPROCESSORS}/jellyfin.git@v2.0`. A bare `jellyfin` or `webhook` is
 refused, saying so.
 
 Whatever a processor does, it works on the job's own copies of the files:

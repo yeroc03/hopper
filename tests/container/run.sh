@@ -22,7 +22,8 @@
 #      the socket's group;
 #   1. `hopper check` passes, including the same-path mount check;
 #   2. a job runs an archiving processor (hopper-archive's pattern), whose tool
-#      container is a real `docker run`;
+#      container is a real `docker run`, then its steps: a postprocessor's folder,
+#      mounted like the processor's, and the image's own notify;
 #   3. a container a script leaves running is removed by its job's label;
 #   4. `docker stop` mid-job, then start: the job runs again from the start,
 #      and the clean stop doesn't count as an attempt;
@@ -132,7 +133,7 @@ checked=$(docker run --rm --entrypoint /usr/share/hopper/processors/move/process
 
 say "folders in $work"
 rm -rf "$work"
-mkdir -p "$work/share/_download" "$work/archive"
+mkdir -p "$work/share/_download" "$work/archive" "$work/steps/count"
 # The processor: each arrival packed into a .tar.gz by a tool container, as
 # hopper-archive does, after misbehaving if asked: leak leaves a container
 # running, slow takes a while.
@@ -160,15 +161,27 @@ for entry in *; do
 done
 SCRIPT
 chmod +x "$work/archive/process"
+# The postprocessor: a folder with a postprocess, which uses a file beside it. (It
+# runs in the data folder, and a step may write nowhere in the share.)
+echo "finished" > "$work/steps/count/word"
+cat > "$work/steps/count/postprocess" <<'SCRIPT'
+#!/bin/bash
+set -euo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+echo "$HOPPER_JOB $(cat "$here/word"): $(grep -c '^extra' "$3") placed" >> counted.txt
+SCRIPT
+chmod +x "$work/steps/count/postprocess"
 chown -R "$uid:$uid" "$work/share"
 # The data folder isn't there: hopper makes it, and it's the user's.
 
 docker run -d --name "$name" --init -e PUID="$uid" -e PGID="$uid" \
     -e HOPPER_NAME=test -e HOPPER_INPUT="$work/share/_download" -e HOPPER_PROCESS="$work/archive" \
+    -e HOPPER_POSTPROCESS="$work/steps/count; notify" \
     -e HOPPER_QUIET_SECONDS=3 -e HOPPER_SCAN_SECONDS=1 -e ARCHIVE_IMAGE="$base" \
     -v /var/run/docker.sock:/var/run/docker.sock \
     -v "$work/share:$work/share" \
     -v "$work/archive:$work/archive:ro" \
+    -v "$work/steps/count:$work/steps/count:ro" \
     -v "$work/data:/data" \
     "$image" > /dev/null
 wait_for 20 in_hopper health || fail "the manager never became healthy"
@@ -200,6 +213,12 @@ ls "$work/share/processed"
 tar -tzf "$work/share/processed/photos.tar.gz" | grep -q photos/1.jpg || fail "bad archive"
 [[ $(stat -c %u "$work/share/processed/photos.tar.gz") == "$uid" ]] \
     || fail "the tool container's file isn't owned by the hopper user"
+[[ $(cat "$work/data/counted.txt") == "test-0001 finished: 2 placed" ]] \
+    || fail "the count step said: $(cat "$work/data/counted.txt")"
+in_hopper job test-0001 --json | python3 -c '
+import json, sys
+steps = [(r["script"], r["exit_code"]) for r in json.load(sys.stdin)["post_runs"]]
+assert [code for _, code in steps] == [0, 0], steps' || fail "a step of test-0001 failed"
 
 say "3. a leaked container is removed by its label"
 echo x > "$work/share/_download/leak"

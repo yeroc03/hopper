@@ -76,7 +76,8 @@ that can be revisited.
   folder), and reruns from it after a restart, whatever the processor has
   become since. Its helpers are found beside `process` (`HOPPER_SCRIPT_DIR`).
 - *The code can't be put in place* (a repository that can't be cloned, a
-  folder or a step's file that isn't there): the hopper waits, "no script",
+  folder that isn't there, a step laid out as before 0.11): the hopper waits,
+  "no script",
   with the reason and one alert, and setup is tried again every scan.
   Nothing it put in place before runs meanwhile.
 - *A repository that can't be fetched, with a clone already there*: the

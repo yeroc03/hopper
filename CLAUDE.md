@@ -28,12 +28,14 @@ and of each step of `HOPPER_POSTPROCESS`, is a **source**: a bare word is
 hopper's own (`move`, also `copy`/`cp`/`mv`/`rename`, `all` = `move *` and
 `none` = `move ""`; steps `delete`, `cleanup` built in, `notify` in the library;
 `jellyfin` and `webhook` are repositories of their own since 0.9.0), an
-address (`https://`, `ssh://`, `file://`, `git@`) a repository `@ref`, a path a folder (processor) or file (step). Nothing is
-searched for. A processor's entry point is the executable `process`
-(`process INPUT OUTPUT [arguments]`); a postprocessor's is the executable
-named like its repository. **Setup** (`hopper/setup.py`) puts them in
+address (`https://`, `ssh://`, `file://`, `git@`) a repository `@ref`, a path a folder. Nothing is
+searched for. Both kinds are a folder named for what it does, with one
+executable at its top: `process INPUT OUTPUT [arguments]`, or
+`postprocess UNPROCESSED OUTPUT CHANGES [arguments]` (since 0.11; before, a
+step was one file named like its repository, refused now with what to
+rename: `scripts.step_problem`). **Setup** (`hopper/setup.py`) puts them in
 place before anything runs: `data/process` -> the processor's folder,
-`data/postprocess/NAME` -> each step's file, clones in `data/sources/`;
+`data/postprocess/NAME` -> each step's folder, clones in `data/sources/`;
 `/process` and `/postprocess` link there. Everything else a processor
 does (a file at a time, tool containers, running by hand) is its own
 business, through the adapter `_hopper.sh` from `template/`.
@@ -114,7 +116,9 @@ hopper/
                 checkout, offline); describe (a commit, +dirty); the token header
   scripts.py    what a job runs from what setup put in place: processor (a dry run's
                 words: move, or this hopper's processor by name), steps (Builtin,
-                Script, Missing), argv (#! read), checksum
+                Script, Missing), step_problem (why a folder can't run as a step),
+                argv (#! read), checksum; NOT_CODE (.git, .hoppertest: never copied
+                into a job or checksummed)
   user.py       started as root: links (/input ..., /process, /postprocess), the data
                 folder, then become PUID:PGID
   fsops.py      walk, reflink/stage, publish (link+unlink), identity, tidying;
@@ -163,11 +167,11 @@ hopper/
                 (consumes), live loops and tallies; no build step; Barlow woff2 +
                 OFL.txt in fonts/)
   checks.py     hopper check (each source: hopper's own, cloned yet, a folder's
-                process or a step's file; move --check; interpreters)
+                process or postprocess; move --check; interpreters)
   cli.py        the hopper command
 library/        hopper's own, in the image at /usr/share/hopper (HOPPER_LIBRARY_DIR):
                 processors/move/process (move, copy, cp, mv, rename, all, none; its own copy
-                of globs.match, tested equal), postprocessors/ (notify)
+                of globs.match, tested equal), postprocessors/notify/postprocess
 template/       a processor that works as it is (places everything): process,
                 test.sh, README.md, and the adapter _hopper.sh (hopper's variables, or
                 test.sh's stand-ins by hand; in_job; each_file; notify) with _each.py
@@ -188,19 +192,19 @@ tests/          unittest; tests/bin has stand-ins for docker and apprise (logs t
 ## Working on it
 
 ```
-cd tests && python3 -m unittest              # ~270 tests, about thirty-five seconds
+cd tests && python3 -m unittest              # ~300 tests, about thirty-five seconds
 TEST_ROOT=/mnt/btr python3 -m unittest # on btrfs: real reflinks
 python3 -m pyflakes hopper tests tests/bin/apprise library/processors/move/process template/_each.py
-shellcheck -x library/postprocessors/notify template/*.sh template/process tools/* tests/bin/docker tests/bin/hopper tests/container/run.sh
+shellcheck -x library/postprocessors/notify/postprocess template/*.sh template/process tools/* tests/bin/docker tests/bin/hopper tests/container/run.sh
 ```
 
 - `tests/helpers.py` `Env` builds a share, a processor folder
   (`env.processor`, a folder source: `HOPPER_PROCESS` unless a test names
   another; `env.script("process", "process", body)` writes its `process`,
   `env.script("file", "x.sh", body)` a per-file script plus a `process`
-  calling `each_file` and the template's adapter, `"postprocess"` a step in
-  `env.steps`, named in `HOPPER_POSTPROCESS` by `env.postprocess("@x.sh;
-  notify")`), and data in a temp folder, and drives the real `Manager` with
+  calling `each_file` and the template's adapter, `"postprocess"` a step,
+  `env.steps/NAME/postprocess`, named in `HOPPER_POSTPROCESS` by
+  `env.postprocess("@NAME; notify")`), and data in a temp folder, and drives the real `Manager` with
   a fake clock: `drop`, `settle`, `process`, `finish`, `run_until`, `tick`,
   `advance`. Scripts are real processes; `run_until` gives them real time
   between ticks. A job's processor is named for its folder: `processor`.
@@ -350,7 +354,7 @@ shellcheck -x library/postprocessors/notify template/*.sh template/process tools
   `for i; do`.
 - awk: laid out like his `fstab.sh`: a BEGIN block, then one pattern per
   line, patterns in a left column, `{ action }` blocks aligned to the right
-  (see `library/postprocessors/notify`).
+  (see `library/postprocessors/notify/postprocess`).
 - Explain in plain terms. The owner knows Python and Unix well, SQL and
   testing less. Every module's docstring says what it's responsible for.
 - No dependencies beyond Python's standard library. Tools the image carries
@@ -372,7 +376,12 @@ shellcheck -x library/postprocessors/notify template/*.sh template/process tools
   `tools/module-repo` and the module stand-ins removed; the web UI's red
   sleeve for a consuming processor. hopper-yard and hop move to the
   contract in the same change (hopper is a submodule of hopper-yard).
-- Next: the database's redesign (the owner's, after this); hints for
+- 0.11.0: a postprocessor is a folder with a `postprocess` in it. Part of a
+  larger plan (the project's `claude/hopper/repositories.md`): next, the two
+  template repositories, which replace `template/` and `tools/adapter`
+  (`simulate.md`); the stack's JSON and a spec library; the web UI in a
+  repository of its own, `hopper-stack`.
+- Then: the database's redesign, with the hashing; hints for
   leftovers (design.md's open questions); building and publishing both
   images from Gitea (`REGISTRY`, `PULL_POLICY` in `.env` are ready for it).
 - To confirm on the NAS: the docker CLI against DSM's Docker (`hopper

@@ -225,8 +225,11 @@ reactions, so a hopper picks steps one by one. A step that once lived in a
 processor (books' `calibre-add`) is a postprocessor of its own, named
 where it's wanted: there was no cross-talk between the two worth the
 coupling. Each kind has its own organization in Gitea (`hopper-processor`,
-`hopper-postprocessor`) and its own entry point: a processor's is
-`process`, a postprocessor's the executable named like its repository.
+`hopper-postprocessor`) and the same shape: a folder named for what it
+does, with one executable at its top, `process` or `postprocess`. (Until
+0.11 a step was one file, named like its repository, from when steps were
+to share one folder. Each has had a folder of its own since 0.8, so the
+name only said twice what the folder's says once.)
 
 **Setup puts the code in place, then nothing moves.** When the manager
 starts, before anything runs, setup makes `data/process` the processor's

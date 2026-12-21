@@ -81,8 +81,8 @@ can give, its steps): see hopper-yard's documentation.
 ## Postprocessors are separate
 
 A step in `HOPPER_POSTPROCESS` is a postprocessor, a repository of its own in
-the `hopper-postprocessor` organization, with one executable named like the
-repository at its top (`print/print`). A processor carries none.
+the `hopper-postprocessor` organization, with one executable, `postprocess`, at
+its top. A processor carries none.
 
 ## Testing by hand
 

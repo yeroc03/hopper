@@ -78,7 +78,7 @@ RUN python -m venv /opt/apprise \
 
 COPY library /usr/share/hopper
 RUN chmod -R a+rX /usr/share/hopper \
- && chmod a+x /usr/share/hopper/processors/*/process /usr/share/hopper/postprocessors/*
+ && chmod a+x /usr/share/hopper/processors/*/process /usr/share/hopper/postprocessors/*/postprocess
 
 LABEL org.opencontainers.image.title="hopper" \
       org.opencontainers.image.description="a container that watches one folder and runs each batch through a processor"
