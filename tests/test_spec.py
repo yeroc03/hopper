@@ -127,7 +127,8 @@ class MoveTests(unittest.TestCase):
                 (["*", "x-{stem}/{name}"], "x-1", True), (["*", "x-{stem}/{name}"], "pdfs", False),
                 (["*", "{name}"], "pdfs", False),                       # flat: no folder at all
                 ([], "pdfs", True), (["*.pdf"], "pdfs", True),          # as they arrived: from any folder
-                (["", "pdfs/{name}"], "pdfs", True)):                   # globs still to be typed
+                (["", "pdfs/{name}"], "pdfs", True),                    # globs still to be typed
+                ([""], "pdfs", False)):                                 # none: nothing is placed
             self.assertEqual(move.reaches(words, folder), reached, (words, folder))
 
     def test_the_branches_it_names_outright(self):

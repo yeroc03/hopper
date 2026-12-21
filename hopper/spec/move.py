@@ -88,10 +88,11 @@ def branches(arguments: Sequence[str]) -> List[str]:
 def reaches(arguments: Sequence[str], folder: str) -> bool:
     """Whether move, with these arguments, can put a file in a folder of its output (or
     below it). A name with a field in it could be anything that fits around the field, so
-    this errs towards yes. A rule whose globs are still to be typed ("") counts: it says
-    where its files are to go."""
+    this errs towards yes. A rule whose globs are still to be typed ("") counts, since it
+    says where its files are to go; "" on its own, which is none, places nothing."""
     return any(_reaches(rule.destination or DEFAULT_TEMPLATE, folder)
-               for rule in rules(arguments) or [Rule([], None)])
+               for rule in rules(arguments) or [Rule([], None)]
+               if rule.destination or not rule.globs or any(rule.globs))
 
 
 def _reaches(destination: str, folder: str) -> bool:
