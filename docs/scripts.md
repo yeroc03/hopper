@@ -480,7 +480,7 @@ so the hand-off folder empties as it goes.
   Statuses: `processed`, `duplicate` (an identical file was already in the
   output folder), `unprocessed`, `consumed`, `lost` (couldn't be put back:
   the original had left the input folder), `trashed` (deleted by an
-  earlier step), `cleared` (taken out of `UNPROCESSED` by hand since: only
+  earlier step), `cleared` (taken out of `UNPROCESSED` since: only
   when the postprocess runs again later), `retried`, and for files the
   processor made: `extra`, `extra-duplicate`, `extra-unprocessed` (its name
   was taken by a different file, so it's kept in `UNPROCESSED/_extras/`),

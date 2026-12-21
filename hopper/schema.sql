@@ -112,7 +112,7 @@ INSERT INTO outcomes (word, means) VALUES
     ('duplicate',   'nothing placed: an identical file was already there'),
     ('unprocessed', 'raw, in the unprocessed folder'),
     ('trashed',     'deleted from the unprocessed folder, by cleanup or a step'),
-    ('cleared',     'taken out of the unprocessed folder by hand'),
+    ('cleared',     'taken out of the unprocessed folder since: by you, or by the next hopper'),
     ('consumed',    'the processor made something new from it, then deleted it'),
     ('lost',        'there is no copy of it anywhere'),
     ('retried',     'sent through again'),

@@ -275,8 +275,7 @@ class App:
             events = view.history(h, job_name=data["name"], limit=100)["events"]
         return Response.json({"job": data, "report": report, "history": events,
                               "trail": group.trail(g, m, data),
-                              "hopper": {"name": m.name, "input": m.input, "output": m.output,
-                                         "unprocessed": m.unprocessed},
+                              "hopper": {"name": m.name, **data["folders"]},
                               "read_only": self.read_only, "group": g.name})
 
     def log(self, name, job, query, **_) -> Response:

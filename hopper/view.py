@@ -252,6 +252,9 @@ def job(h: Hopper, name: str) -> Optional[Data]:
     if j is None:
         return None
     data = job_summary(h, j)
+    where = folders.resolve(j.hopper) if j.hopper else None
+    data["folders"] = {name: getattr(where, name) if where else h.folders[name]
+                       for name in ("input", "output", "unprocessed")}      # as they were when it ran
     passes = h.db.passes.for_job(j.id)
     data["files"] = [{**_file(h, j, p), "size": p.size, "removed": p.removed_at,
                       "inode": p.original_inode, "staged_inode": p.inode,

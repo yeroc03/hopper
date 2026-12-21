@@ -3,8 +3,8 @@
 A stack is hoppers that belong together: one compose file, one web UI. This is
 the form one program hands it to another in: hop, hopper-yard, or a script of
 your own. It isn't how you'd usually write one (that's a `.hop` or a compose
-file), and a hopper doesn't read it yet: a container still gets its settings as
-`HOPPER_*` variables.
+file). A hopper can also be run from one: put it at `/config/config.json`
+([a file instead of variables](parameters.md#a-file-instead-of-variables)).
 
 This page is the JSON, field by field. [The spec](spec.md) is the ideas behind it,
 and the same thing in Python.
@@ -111,7 +111,7 @@ the order of their names, not of the work.
         "TZ": "America/New_York"
       },
       "docker": {
-        "image": "hopper:0.12.1",
+        "image": "hopper:0.13.0",
         "env_file": "stack.env"
       }
     },
@@ -262,7 +262,7 @@ looks at it. All of it is optional.
 
 | Field | Is |
 |---|---|
-| `image` | the image: `hopper:0.12.1` |
+| `image` | the image: `hopper:0.13.0` |
 | `data` | the folder on the NAS that hoppers' data folders are in: `/volume1/docker/hopper`, where this one's is `<stack>/<name>/data` |
 | `env_file` | the file the references in `environment` are filled in from: `stack.env` |
 
@@ -293,7 +293,8 @@ its variables filled in (except secrets). What several hoppers share is repeated
 each, so one can be lifted out and stand alone.
 
 **The same stack is the same text**, however it was written before, so two can be
-compared, or hashed:
+compared, or hashed. `stack.digest` is a hopper's sha256, all but its `docker` part, and a
+running hopper says its own (`hopper status --json`, `config`):
 - hoppers in the order of their names;
 - fields in the order above, and `environment`'s in alphabetical order;
 - `temp_patterns` sorted, since their order means nothing. The steps and every list

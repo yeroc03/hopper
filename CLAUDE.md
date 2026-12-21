@@ -74,7 +74,7 @@ are the current ones.
    duplicate, unprocessed (raw), consumed (the processor deleted it on purpose),
    trashed (`cleanup` or a postprocess script deleted the leftover),
    cleared (you took it out of the unprocessed folder by hand: the hopper
-   notices) or, only when there's no copy anywhere, lost (always a bug).
+   notices; or the next hopper took it) or, only when there's no copy anywhere, lost (always a bug).
    `delete` alone or `cleanup` alone loses nothing; `delete` with `cleanup` is the one
    combination that removes a file for good, asked for and recorded. Extras
    that clash are kept, not dropped. Undecided means kept: filters (`copy
@@ -117,9 +117,13 @@ hopper/
                   name), reaches(arguments, folder): can a file land there
     manifest.py   hopper.toml: read -> (what it says, what's wrong with it)
     graph.py      Graph(nodes): folders, edges (output, unprocessed), circles, lanes
-    stack.py      Stack <-> JSON: write (canonical), read (strict, says where)
+    stack.py      Stack <-> JSON: write (canonical), read (strict, says where); item <-> hopper
+                  (one hopper), digest (what two programs compare)
+  given.py      what a hopper is told, once, before anything else looks: read (config.json,
+                references filled in, under the container's variables), apply (to
+                os.environ), record (the hopper as kept: no secret's value)
   config.py     the environment -> Config: the spec's hopper as it runs; unknown HOPPER_
-                variables are errors
+                variables are errors; as_of (with the folders an old job had)
   setup.py      the code put in place before anything runs: data/process,
                 data/postprocess/NAME (made afresh), clones pruned; Done (processor,
                 commits, notes); SetupError until everything checks out
@@ -134,8 +138,15 @@ hopper/
                 folder, then become PUID:PGID
   fsops.py      walk, reflink/stage, publish (link+unlink), identity, tidying;
                 CaseIndex (each library folder listed once per job, for case twins)
-  model.py      row dataclasses and state words
-  db.py         every SQL statement; one object per table; migrations
+  content.py    fingerprint (first and last MiB), known and mark (the sha256 a file carries,
+                user.hopper.sha256, believed while size, time and fingerprint fit), compare,
+                copy, stage, Reading (a hash in slices)
+  model.py      row dataclasses and state words: Pass (a file a job took, or made: one row of
+                manifest), Job (hopper, ran: from its configuration), Ran (a configs row)
+  db.py         every SQL statement; one object per table (passes is job_files); migrations,
+                the old database kept as hopper.db.v3
+  old.py        what a database from before schema 4 says: its snapshot as a hopper, a row's
+                reason taken apart from its fate (the upgrade, and a UI meeting one)
   schema.sql    the schema, commented for SQL beginners
   globs.py      the one glob rule (pathlib's), for delete, cleanup and move
   inventory.py  input folder vs database: arrivals, quiet, temp files, batches
@@ -144,6 +155,8 @@ hopper/
   docker.py     remove labelled containers; own mounts (for check)
   jobs.py       a job folder: trace by identity (same_identity), compare_taken, place,
                 raw_source
+  hasher.py     greedy's work, a slice at the end of each turn: arrivals, then what greedy jobs
+                placed unhashed
   publisher.py  outcomes for a finished job (compare first); dry runs; why.txt
   builtins.py   the delete and cleanup postprocess steps
   post.py       CHANGES; trashed detection after each postprocess step; cleared: what's
@@ -159,15 +172,15 @@ hopper/
                 shows only schemes, masks what Apprise says
   alerts.py     hopper's own warnings, once per condition, through notify
   manager.py    the loop: prepare (folders, the lock, setup, recover), requests, the
-                hopper's turn, heartbeat; the config snapshot (snapshot_of: commands as
-                written) and kv "processor" (consumes, commits) for the web UI
-  view.py       read-only, JSON-ready: the web UI's (and CLI's) side; process() and
-                postprocess() read the snapshot back through the contract; logs read
+                hopper's turn, the hasher's, heartbeat; start records what it runs with
+                (configs, data/config.json), setup its code
+  view.py       read-only, JSON-ready: the web UI's (and CLI's) side: h.hopper (what it is),
+                h.is_old (before schema 4: nothing else is read); logs read
                 from their end (tail_lines)
   group.py      a group's hoppers read together (on view and spec only): lanes from
                 the spec's graph, a file's trail between hoppers by path and inode, problems
-                (duplicate names, circles, old and newer schemas: Member.newer,
-                NewerError), merged history, every unprocessed file (unprocessed,
+                (duplicate names, circles, old and newer schemas: Member.check,
+                NewerError, OlderError), fallbacks (who takes what one sets aside), merged history, every unprocessed file (unprocessed,
                 unprocessed_count); board reads each database once
   web/          the hopper-web image: cli.py (the hopper-web command: become PUID,
                 serve, --health), server.py (stdlib ThreadingHTTPServer, a JSON API,
@@ -203,7 +216,7 @@ tests/          unittest; tests/bin has stand-ins for docker and apprise (logs t
 ## Working on it
 
 ```
-cd tests && python3 -m unittest              # ~300 tests, about thirty-five seconds
+cd tests && python3 -m unittest              # ~435 tests, under a minute
 TEST_ROOT=/mnt/btr python3 -m unittest # on btrfs: real reflinks
 python3 -m pyflakes hopper tests tests/bin/apprise library/processors/move/process template/_each.py
 shellcheck -x library/postprocessors/notify/postprocess template/*.sh template/process tools/* tests/bin/docker tests/bin/hopper tests/container/run.sh
@@ -227,9 +240,17 @@ shellcheck -x library/postprocessors/notify/postprocess template/*.sh template/p
   in the Claude workspace (`apt-get install btrfs-progs`, `mkfs.btrfs`,
   `mount -o loop`).
 - Schema changes: bump `SCHEMA_VERSION`, add a function to `MIGRATIONS`,
-  update `schema.sql`, and test the upgrade like `tests/test_db.py` does
-  (`FromVersionOneTests` also checks an upgraded database has exactly a
-  fresh one's tables, columns and indexes).
+  update `schema.sql`, and test the upgrade like `tests/test_db.py` does: an
+  upgraded database is exactly a fresh one, and `fixtures/made_by_0_12.sql` is one a real
+  0.12.1 made, with files ended every way there is. `_from_v3` runs schema.sql itself:
+  a schema 5 has to keep version 4's for it.
+- Each fact once: before adding a column, see whether it can be worked out. A pass's first half
+  (`decide`, `because`) is written once; `moved` changes only where it is now.
+- A job's folders are `cfg.as_of(job.hopper)`'s, never `cfg`'s: the settings may have changed.
+- `test_cut_off.py` cuts the hopper off at every write while it publishes and reverts, and
+  checks it ends where it would have. Anything new that moves files belongs in it.
+- Tests that care whether a file was read stand in for a reflink (`test_hashing`'s
+  `reflinks`): on ext4 staging makes real copies, which lazy hashes on the way.
 - New settings: add to `SETTINGS` in `spec/settings.py` (a hopper's shape, its
   name, folders and code, is the contract's `SHAPE`), with a place and a key in the
   stack's JSON, a field in `Config`, and document them in
@@ -395,9 +416,12 @@ shellcheck -x library/postprocessors/notify/postprocess template/*.sh template/p
   template repositories, which replace `template/` and `tools/adapter`
   (`simulate.md`).
 - 0.12.0: `hopper/spec`, the stack's JSON, `.hopperstack`. hopper-yard uses it
-  since 0.10.0. Next: the database's redesign, with the hashing (its
-  `configs` table holds a hopper's JSON, and a hopper reads it from a file); then hop
-  in a repository of its own, and the web UI as `hopper-stack`.
+  since 0.10.0.
+- 0.13.0: schema 4, a hopper's `config.json`, `HOPPER_HASH`. Recorded and not used yet: the
+  fingerprint, for a breaker that stops a file going round for ever, and "seen before"
+  (the project's `claude/hopper/refactor.md`, "Content identity"); `wanted_path` of a clash,
+  for a step that places it under a free name. Next: hop in a repository of its own, then the
+  web UI as `hopper-stack`; hopper-yard writing each hopper's config.json and comparing digests.
 - Then: hints for
   leftovers (design.md's open questions); building and publishing both
   images from Gitea (`REGISTRY`, `PULL_POLICY` in `.env` are ready for it).

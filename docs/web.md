@@ -82,7 +82,7 @@ one and not the other), each side says so instead of guessing:
 
 | | |
 |---|---|
-| a hopper's database is **older** than the UI's (it hasn't restarted since an upgrade) | shown, with a note at the top of the board; its jobs can't be reverted or followed until it restarts |
+| a hopper's database is **older** than the UI's (it hasn't restarted since an upgrade) | drawn in its lane from its settings, with a note at the top of the board; its jobs are there again once it has restarted |
 | a hopper's database is **newer** than the UI's | drawn in its lane from its settings, and nothing else of it is read: its node says "newer than this web UI", its page and its requests answer 409 with the reason. Update the UI's image |
 | a request in a **newer format** than the hopper's (requests carry `v`) | the hopper refuses it and says to update the hopper |
 
@@ -103,8 +103,8 @@ in two UIs at once. So within a group, the UI shows every pipeline, each as
 a **lane**, side by side.
 
 **How it finds the pipelines.** It doesn't need telling. Every hopper's
-config snapshot (in its database) names its input, output and unprocessed
-folders, and a hopper whose input is another's output folder is the next
+database says what it runs with, its input, output and unprocessed
+folders among it, and a hopper whose input is another's output folder is the next
 stage. So is one that watches a folder inside it, after a splitter whose
 rules reach that folder, and one that watches what another sets aside
 ([how they join](stack.md#how-they-join)):

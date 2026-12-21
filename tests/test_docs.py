@@ -134,6 +134,13 @@ class SpecPageTests(unittest.TestCase):
                 self.assertTrue(hasattr(importlib.import_module(f"hopper.spec.{module}"), name), f"{module}.{name}")
 
 
+class DesignTests(unittest.TestCase):
+    def test_every_table_is_in_the_design(self):
+        schema = (helpers.REPO / "hopper" / "schema.sql").read_text()
+        self.assertEqual(sorted(rows("design.md", "What the database keeps")),
+                         sorted(re.findall(r"^CREATE TABLE (\w+)", schema, re.MULTILINE)))
+
+
 class LinkTests(unittest.TestCase):
     def test_links_between_the_docs_lead_somewhere(self):
         def anchors(path):

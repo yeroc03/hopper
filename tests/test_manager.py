@@ -592,7 +592,7 @@ class SortedByHandTests(unittest.TestCase):
         self.check(env)
         steps = env.manager.lifecycle.reverter.plan(job, files=["Rel/a.mkv"])
         self.assertEqual((steps[0].action, steps[0].why),
-                         ("skip", "cleared: taken out of the unprocessed folder by hand"))
+                         ("skip", "cleared: taken out of the unprocessed folder since"))
         rid = inbox.submit(env.data / "requests", "retry", job=job.name)
         env.tick()
         self.assertTrue(inbox.wait(env.data / "requests", rid, seconds=0)["ok"])

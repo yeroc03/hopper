@@ -20,7 +20,7 @@ MOVIES = Hopper(
     settings={"HOPPER_STALLED_MINUTES": "20", "HOPPER_MAX_FILES": "25", "HOPPER_TEMP_PATTERNS": "*.part *.!qB",
               "HOPPER_POSTPROCESS_TIMEOUT_SECONDS": "600", "HOPPER_HASH": "greedy", "TZ": "America/New_York", "PUID": "1026",
               "FILEBOT_LICENSE": "${FILEBOT_LICENSE}"},
-    docker={"image": "hopper:0.12.1", "env_file": "stack.env"})
+    docker={"image": "hopper:0.13.0", "env_file": "stack.env"})
 TAKE = Hopper("take", "/volume2/movies/_download", output="/volume2/movies/.hopperstack/media/movies")
 
 WRITTEN = """{
@@ -75,7 +75,7 @@ WRITTEN = """{
         "TZ": "America/New_York"
       },
       "docker": {
-        "image": "hopper:0.12.1",
+        "image": "hopper:0.13.0",
         "env_file": "stack.env"
       }
     },

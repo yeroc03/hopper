@@ -302,7 +302,7 @@ def follow(group: Group, name: str, job_name: str, path: str, kind: str = "file"
             row = next((r for r in rows if r["path"] == p), None)
             return None if row is None else {"hopper": m.name, "job": j["name"], "kind": k,
                                              "state": j["state"], "finished_at": j["finished_at"],
-                                             "folders": {"input": m.input, "output": m.output},
+                                             "folders": j["folders"],
                                              **row}
         try:
             with m.open() as h:

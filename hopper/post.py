@@ -32,8 +32,8 @@ and the CHANGES file are rewritten for the next step, and the folder is
 removed once nothing is left in it.
 
 The unprocessed folder is yours to sort by hand, too: move a leftover where
-it belongs (or delete it), and within a few minutes hopper notices it has
-gone (``Post.cleared``, from the manager's turn) and notes it ``cleared``.
+it belongs (or delete it, or have another hopper watch that folder), and
+within a few minutes hopper notices it has gone (``Post.cleared``, from the manager's turn) and notes it ``cleared``.
 Then it no longer counts as waiting for you, why.txt is rewritten, and a job
 folder you've emptied is removed.
 """
@@ -56,7 +56,7 @@ EXTRA_STATUS = {Outcome.PROCESSED: "extra", Outcome.DUPLICATE: "extra-duplicate"
                 Outcome.CLEARED: "extra-cleared"}
 
 
-CLEARED_NOTE = "no longer in the unprocessed folder: taken out by hand (moved or deleted)"
+CLEARED_NOTE = "no longer in the unprocessed folder: moved, deleted, or taken by the next hopper"
 
 
 class Post:
@@ -148,8 +148,7 @@ class Post:
                 for p in passes:
                     self.db.passes.moved(p.id, Outcome.CLEARED, p.current_path, CLEARED_NOTE)
                 self.db.history.add("cleared", job.name,
-                                    f"{n} {'file' if n == 1 else 'files'} no longer in {where}: "
-                                    "taken out by hand")
+                                    f"{n} {'file' if n == 1 else 'files'} no longer in {where}")
         for job, _passes in gone:
             self._tidy(self.unprocessed_folder(job), job)
         return sum(len(passes) for _job, passes in gone)

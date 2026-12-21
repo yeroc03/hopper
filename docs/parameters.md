@@ -167,8 +167,34 @@ Rarely changed: these are the mount points of section 3.
 
 ### A file instead of variables
 
-A hopper can be given its settings as a file, `/config/config.json`: a
-[stack as JSON](stack.md) with this hopper in it. (To be written.)
+Everything above can come from a file: a [stack as JSON](stack.md) with this
+hopper in it, at `/config/config.json`. Mount a folder that holds it:
+
+```yaml
+    volumes:
+      - /volume2/movies:/volume2/movies
+      - /volume1/docker/hopper/media/movies/data:/data
+      - /volume1/docker/hopper/media/movies/config:/config:ro      # config.json is in here
+    env_file: stack.env                                            # the secrets it names
+```
+
+- **The file is read once, when the container starts.** Mount the folder, not the file: an
+  editor saves a new file under the old name, and a mounted file would go on being the old
+  one.
+- **A whole stack's file will do.** With several hoppers in it, `HOPPER_NAME` says which of
+  them this is.
+- **A variable wins over the file**, any variable, and the hopper's history says so
+  (`HOPPER_QUIET_SECONDS is 60 in the environment, over the file's 300`). A blank one doesn't
+  count.
+- **Secrets stay out of it.** `"FILEBOT_LICENSE": "${FILEBOT_LICENSE}"` in the file's
+  `environment` is filled in from the container's own variables, which is what the `env_file` is
+  for. One that nobody fills in is left unset, and said so, there and by `hopper check`.
+- `PUID`, `PGID` and `TZ` can be in the file's `environment` too.
+
+**What it runs with now** is always in its data folder, `data/config.json`, in the same form,
+whether it was given a file or not. A secret is there only by its name. Without a file, so
+is nothing else that isn't one of hopper's settings, since a hopper can't tell which of its
+variables are secrets.
 
 ### Unknown settings
 
