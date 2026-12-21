@@ -199,6 +199,26 @@ class GreedyTests(Case):
         self.assertEqual((p.sha256, p.original_sha256), (sha(BIG), sha(BIG)))
         self.assertEqual(content.known(env.processed / "a.mkv"), sha(BIG))
 
+    def test_a_placed_file_retagged_as_it_s_hashed_doesn_t_carry_the_old_hash(self):
+        self.reflinks()
+        env = self.hopper("greedy", postprocess="delete")
+        env.drop("a.mkv", BIG)
+        with mock.patch.object(hasher, "SLICE", 1000), mock.patch.object(content, "CHUNK", 1000):
+            env.process()
+        placed, record = env.processed / "a.mkv", env.db.passes.hashed
+
+        def retag(*found):
+            with open(placed, "r+b") as fh:
+                fh.seek(MIB + 5)
+                fh.write(b"another tag")
+            record(*found)
+        with mock.patch.object(env.db.passes, "hashed", retag):
+            for _ in range(3):
+                env.advance(1)
+                env.tick()
+        self.assertIn(b"another tag", placed.read_bytes())
+        self.assertIsNone(content.known(placed))
+
     def test_a_restart_carries_on_with_what_greedy_placed(self):
         self.reflinks()
         env = self.hopper("lazy")

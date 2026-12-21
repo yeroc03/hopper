@@ -71,7 +71,10 @@ class Hasher:
         if work.arrival is not None:
             self.db.files.hashed(work.arrival.id, sha256)
         else:
-            self._placed(work.placed, work.reading.path, sha256)
+            path = work.reading.path
+            self._placed(work.placed, path, sha256)
+            if jobs.same_identity(jobs.identity(path), work.placed.copy):
+                content.mark(path, sha256, was=work.reading.was)
 
     def close(self) -> None:
         if self.work is not None:
@@ -115,7 +118,8 @@ class Hasher:
                 continue                        # somebody has moved it, or put another there
             known = content.known(path)
             if known is None and p.original_sha256 and content.unchanged(path, p.size, p.mtime_ns, p.fingerprint):
-                known = p.original_sha256
+                known = p.original_sha256       # the arrival was hashed in time, after all
+                content.mark(path, known, p.fingerprint, (p.size, p.mtime_ns))
             if known:
                 self._placed(p, path, known)
                 continue
@@ -127,11 +131,8 @@ class Hasher:
 
     def _placed(self, p: Pass, path: Path, sha256: str) -> None:
         self.db.passes.hashed(p.id, sha256)
-        if jobs.same_identity(jobs.identity(path), p.copy):
-            if p.original_sha256 is None and not p.made and content.unchanged(
-                    path, p.size, p.mtime_ns, p.fingerprint):
-                self.db.files.hashed(p.file_id, sha256)     # the processor left it as it was
-            content.mark(path, sha256)
+        if p.original_sha256 is None and not p.made and content.unchanged(path, p.size, p.mtime_ns, p.fingerprint):
+            self.db.files.hashed(p.file_id, sha256)         # the processor left it as it was
 
     def _where(self, p: Pass) -> Path:
         return self.cfg.as_of(self.db.jobs.get(p.job_id).hopper).output_dir / (p.current_path or "")

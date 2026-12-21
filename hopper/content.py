@@ -40,6 +40,7 @@ CHUNK = 1 << 20
 SHA256 = re.compile(r"[0-9a-f]{64}")
 
 Beat = Optional[Callable[[], None]]
+Tape = Tuple[int, int]          # a file's size and its modification time
 
 
 def is_small(size: int) -> bool:
@@ -79,14 +80,15 @@ def known(path: Path) -> Optional[str]:
         return None
 
 
-def mark(path: Path, sha256: str, ends: Optional[str] = None) -> bool:
+def mark(path: Path, sha256: str, ends: Optional[str] = None, was: Optional[Tape] = None) -> bool:
     """Have a file carry its hash. False if it can't (or needn't: it's small). ends: its
-    fingerprint, if it's known already."""
+    fingerprint, if it's known already. was: its size and time when it was read, which
+    is what the hash is of: a file that has changed since then carries one that doesn't fit it."""
     try:
-        st = os.stat(path)
-        if is_small(st.st_size):
+        size, mtime_ns = was or _tape(os.stat(path))
+        if is_small(size):
             return False
-        value = f"{sha256} {st.st_size} {st.st_mtime_ns} {ends or fingerprint(path)}"
+        value = f"{sha256} {size} {mtime_ns} {ends or fingerprint(path)}"
         os.setxattr(path, ATTRIBUTE, value.encode("ascii"))
         return True
     except OSError:
@@ -111,7 +113,7 @@ class Reading:
     def __init__(self, path: Path):
         self.path = path
         self.fh = open(path, "rb")
-        self.before = _tape(os.fstat(self.fh.fileno()))
+        self.was = _tape(os.fstat(self.fh.fileno()))        # as it is while it's read
         self.hash = hashlib.sha256()
         self.done = False
 
@@ -133,7 +135,7 @@ class Reading:
 
     def digest(self) -> Optional[str]:
         """The sha256, once it's done. None if the file changed while it was read. Closes it."""
-        unchanged = self.done and _tape(os.fstat(self.fh.fileno())) == self.before
+        unchanged = self.done and _tape(os.fstat(self.fh.fileno())) == self.was
         self.close()
         return self.hash.hexdigest() if unchanged else None
 
@@ -141,18 +143,22 @@ class Reading:
         self.fh.close()
 
 
-def _tape(st: os.stat_result) -> Tuple[int, int]:
+def _tape(st: os.stat_result) -> Tape:
     return st.st_size, st.st_mtime_ns
 
 
 def sha256(path: Path, beat: Beat = None) -> Optional[str]:
-    """A file's sha256, by reading all of it. None if it changed meanwhile."""
+    """A file's sha256, by reading all of it; the file carries it from then on. None if it
+    changed meanwhile."""
     reading = Reading(path)
     try:
         reading.step(beat=beat)
-        return reading.digest()
+        found = reading.digest()
     finally:
         reading.close()
+    if found:
+        mark(path, found, was=reading.was)
+    return found
 
 
 def copy(src: Path, dst: Path, beat: Beat = None) -> str:
@@ -178,20 +184,20 @@ def stage(src: Path, dst: Path, mode: str, keep: bool = True, beat: Beat = None)
     return copied, found[0] if found else None
 
 
-def compare(a: Path, b: Path, beat: Beat = None, keep: bool = True) -> Tuple[bool, Optional[str], Optional[str]]:
-    """Whether two files hold the same bytes, and the sha256 of each if it's known by now.
+def compare(a: Path, b: Path, beat: Beat = None, keep: bool = True) -> bool:
+    """Whether two files hold the same bytes.
 
     Sizes first, so most answers are instant. Then the hashes they carry; one that carries
-    none is read to its end, even once they're seen to differ, so its hash is there the
+    none is read to its end, even once they're seen to differ, and carries its hash the
     next time (keep=False: the bytes are compared instead, up to the first difference).
     beat is called as they're read: two big files take minutes."""
     try:
         if os.stat(a).st_size != os.stat(b).st_size:
-            return False, None, None
+            return False
         if not keep:
-            return fsops.same_content(a, b, beat=beat), None, None
+            return fsops.same_content(a, b, beat=beat)
         one = known(a) or sha256(a, beat)
         other = known(b) or sha256(b, beat)
-        return one is not None and one == other, one, other
+        return one is not None and one == other
     except OSError:
-        return False, None, None
+        return False

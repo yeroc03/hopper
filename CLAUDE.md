@@ -216,7 +216,7 @@ tests/          unittest; tests/bin has stand-ins for docker and apprise (logs t
 ## Working on it
 
 ```
-cd tests && python3 -m unittest              # ~435 tests, under a minute
+cd tests && python3 -m unittest              # ~440 tests, under a minute
 TEST_ROOT=/mnt/btr python3 -m unittest # on btrfs: real reflinks
 python3 -m pyflakes hopper tests tests/bin/apprise library/processors/move/process template/_each.py
 shellcheck -x library/postprocessors/notify/postprocess template/*.sh template/process tools/* tests/bin/docker tests/bin/hopper tests/container/run.sh

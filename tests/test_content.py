@@ -103,17 +103,19 @@ class CopyTests(Case):
 class CompareTests(Case):
     def test_neither_known_both_are_read_once_and_kept(self):
         a, b = self.file("a", BIG), self.file("b", BIG)
-        self.assertEqual(content.compare(a, b), (True, sha(BIG), sha(BIG)))
+        self.assertIs(content.compare(a, b), True)
+        self.assertEqual((content.known(a), content.known(b)), (sha(BIG), sha(BIG)))
         other = BIG[:MIB + 5] + b"!" + BIG[MIB + 6:]                # the same ends, not the same file
         c = self.file("c", other)
-        self.assertEqual(content.compare(a, c), (False, sha(BIG), sha(other)))
+        self.assertIs(content.compare(a, c), False)
+        self.assertEqual(content.known(c), sha(other))
 
     def test_both_known_nothing_is_read_but_the_ends(self):
         a, b = self.file("a", BIG), self.file("b", BIG)
         for path in (a, b):
             content.mark(path, sha(BIG))
         with mock.patch.object(content.Reading, "step", side_effect=AssertionError("read")):
-            self.assertEqual(content.compare(a, b), (True, sha(BIG), sha(BIG)))
+            self.assertIs(content.compare(a, b), True)
 
     def test_one_known_the_other_is_read(self):
         a, b = self.file("a", BIG), self.file("b", BIG)
@@ -122,21 +124,22 @@ class CompareTests(Case):
         step = content.Reading.step
         with mock.patch.object(content.Reading, "step", autospec=True,
                                side_effect=lambda r, *k, **w: (read.append(r.path), step(r, *k, **w))[1]):
-            self.assertTrue(content.compare(a, b)[0])
+            self.assertIs(content.compare(a, b), True)
         self.assertEqual(set(read), {a})
 
     def test_different_sizes_are_never_read(self):
         a, b = self.file("a", BIG), self.file("b", BIG + b"!")
         with mock.patch("builtins.open", side_effect=AssertionError("read")):
-            self.assertEqual(content.compare(a, b), (False, None, None))
+            self.assertIs(content.compare(a, b), False)
 
     def test_hashing_off_the_bytes_are_compared(self):
         a, b, c = self.file("a", BIG), self.file("b", BIG), self.file("c", b"!" + BIG[1:])
-        self.assertEqual(content.compare(a, b, keep=False), (True, None, None))
-        self.assertEqual(content.compare(a, c, keep=False), (False, None, None))
+        self.assertIs(content.compare(a, b, keep=False), True)
+        self.assertIs(content.compare(a, c, keep=False), False)
+        self.assertIsNone(content.known(a))
 
     def test_a_file_that_goes_is_nobody_s_duplicate(self):
-        self.assertEqual(content.compare(self.file("a", BIG), self.root / "gone"), (False, None, None))
+        self.assertIs(content.compare(self.file("a", BIG), self.root / "gone"), False)
 
 
 class ReadingTests(Case):
@@ -157,6 +160,18 @@ class ReadingTests(Case):
         while not reading.step(most=MIB):
             pass
         self.assertEqual(reading.digest(), sha(BIG))
+
+    def test_a_hash_is_the_file_s_as_it_was_read(self):
+        """Changed after the last byte was read, but before the hash was put on it."""
+        path = self.file("f", BIG)
+        reading = content.Reading(path)
+        reading.step()
+        found = reading.digest()
+        with open(path, "r+b") as fh:
+            fh.seek(MIB + 5)                    # not in its ends: only its time shows it
+            fh.write(b"changed")
+        content.mark(path, found, was=reading.was)
+        self.assertIsNone(content.known(path))
 
     def test_a_file_changed_meanwhile_has_no_hash(self):
         path = self.file("f", BIG)

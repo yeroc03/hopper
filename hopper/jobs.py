@@ -276,11 +276,7 @@ def compare_taken(output: Path, root: Path, rels: Iterable[str],
         stamp = _stamp(dst)
         if stamp is None or not os.path.isfile(dst) or os.path.islink(dst):
             continue
-        same, mine, theirs = content.compare(output / rel, dst, beat, keep)
-        for path, sha256 in ((output / rel, mine), (dst, theirs)):
-            if sha256 and content.known(path) is None:
-                content.mark(path, sha256)
-        found[rel] = (stamp, same)
+        found[rel] = (stamp, content.compare(output / rel, dst, beat, keep))
         if beat is not None:
             beat()                      # many small ones take a while too
     return found
