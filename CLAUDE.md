@@ -4,7 +4,8 @@ Notes for an AI agent picking up this repository. Read this first, then
 `docs/design.md` for the reasoning, `docs/scripts.md` for sources,
 processors and postprocessors, `docs/builtins.md` for hopper's own (move,
 all, none, delete, cleanup, notify ...), `docs/parameters.md` for every setting
-and mount, `docs/web.md` for the web UI, `docs/notifications.md` for where
+and mount, `docs/spec.md` for what a hopper and a stack are as data and
+`docs/stack.md` for its JSON, `docs/web.md` for the web UI, `docs/notifications.md` for where
 messages go (Apprise), `docs/edge-cases.md` for what's been decided and
 what's open, and `CHANGELOG.md` for what each version changed.
 
@@ -232,7 +233,9 @@ shellcheck -x library/postprocessors/notify/postprocess template/*.sh template/p
 - New settings: add to `SETTINGS` in `spec/settings.py` (a hopper's shape, its
   name, folders and code, is the contract's `SHAPE`), with a place and a key in the
   stack's JSON, a field in `Config`, and document them in
-  `docs/parameters.md` (`test_every_setting_is_documented` checks both).
+  `docs/parameters.md` (`test_every_setting_is_documented` checks both) and
+  `docs/stack.md`. `test_docs.py` holds `docs/stack.md` and `docs/spec.md` to the
+  code: every field, default, error and example in them.
   Variables hopper sets for scripts go in `SCRIPT_VARIABLES`.
 - New request actions: `inbox.ACTIONS`, a handler in `controls.py`, a CLI
   command, `docs/interface.md`.
@@ -391,8 +394,8 @@ shellcheck -x library/postprocessors/notify/postprocess template/*.sh template/p
   larger plan (the project's `claude/hopper/repositories.md`): next, the two
   template repositories, which replace `template/` and `tools/adapter`
   (`simulate.md`).
-- 0.12.0: `hopper/spec`, the stack's JSON, `.hopperstack`. hopper-yard moves onto it
-  in a change of its own. Next: the database's redesign, with the hashing (its
+- 0.12.0: `hopper/spec`, the stack's JSON, `.hopperstack`. hopper-yard uses it
+  since 0.10.0. Next: the database's redesign, with the hashing (its
   `configs` table holds a hopper's JSON, and a hopper reads it from a file); then hop
   in a repository of its own, and the web UI as `hopper-stack`.
 - Then: hints for

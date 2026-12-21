@@ -3,6 +3,20 @@
 What changed in each version, and what to do when upgrading. The docs
 describe the current version only; this is where the older names live.
 
+## 0.12.1: the spec, written down
+
+**[The spec](docs/spec.md)** explains what a hopper and a stack are as data, and the
+library's structures in Python. **[A stack as JSON](docs/stack.md)** has every field now,
+with its type, its default and the setting it is, and what's refused. Both are
+tested against the code.
+
+In a stack's JSON:
+- a folder is written without a slash after it, so `/volume2/movies/sorted/` and
+  `/volume2/movies/sorted` are the same text;
+- an empty `temp_patterns` is an error. It was taken as hopper's own list.
+
+Nothing to do when upgrading.
+
 ## 0.12.0: the spec, a stack as JSON, `.hopperstack`
 
 **`hopper/spec`** is a library: what a hopper and a stack are, in one place, for

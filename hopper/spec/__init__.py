@@ -14,6 +14,8 @@ in one place, so the three can't come to disagree:
 - ``graph``     how a stack's hoppers join, worked out from their folders
 - ``stack``     a stack as JSON, to hand from one program to another
 
+``docs/spec.md`` explains each, and ``docs/stack.md`` the JSON, field by field.
+
 Nothing here touches the disk or Docker, needs more than Python itself, or
 uses any other part of hopper (``tests/test_spec.py`` holds that).
 """

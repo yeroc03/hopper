@@ -115,7 +115,7 @@ only through `db.py`.
 
 | Module | Responsible for |
 |---|---|
-| `spec` | what a hopper and a stack are, shared with hopper-yard and hop; no disk, no Docker, nothing else of hopper's. `contract`: a hopper, read from its environment and written back. `settings`: what tunes it, and every default. `folders`: where its folders are. `move`: move's rules. `manifest`: `hopper.toml`. `graph`: how hoppers join. `stack`: a stack as JSON ([stack](stack.md)) |
+| `spec` | what a hopper and a stack are ([the spec](spec.md)), shared with hopper-yard and hop; no disk, no Docker, nothing else of hopper's. `contract`: a hopper, read from its environment and written back. `settings`: what tunes it, and every default. `folders`: where its folders are. `move`: move's rules. `manifest`: `hopper.toml`. `graph`: how hoppers join. `stack`: a stack as JSON ([stack](stack.md)) |
 | `config` | the environment into one `Config`, the spec's hopper as it runs; unknown `HOPPER_` variables are errors |
 | `user` | starting as root: the links, the data folder, then becoming PUID:PGID |
 | `fsops` | walking, reflinks, placing without overwriting, identity (inode + generation), links |
