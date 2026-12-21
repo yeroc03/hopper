@@ -22,7 +22,8 @@ from __future__ import annotations
 import difflib
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import astuple, dataclass
+from pathlib import PurePosixPath
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 from . import contract, folders, settings
@@ -64,12 +65,7 @@ def _item(hopper: Hopper) -> Dict[str, Any]:
     problem = contract.name_problem(hopper.name)
     if problem:
         raise ContractError(problem)
-    where = folders.resolve(hopper)
-    for path in (where.input, where.output, where.unprocessed, where.workspace):
-        if path.startswith("$"):
-            raise ContractError(f"{path} is written with a variable, and a stack's JSON has the values")
-        if not path.startswith("/"):
-            raise ContractError(f"{path} isn't an absolute path")
+    where = folders.Folders(*(_path(path) for path in astuple(folders.resolve(hopper))))
     environment = {}
     for name, value in hopper.settings.items():
         setting = settings.BY_VARIABLE.get(name)
@@ -94,6 +90,15 @@ def _item(hopper: Hopper) -> Dict[str, Any]:
     if hopper.docker:
         found["docker"] = {key: hopper.docker[key] for key in DOCKER_KEYS if key in hopper.docker}
     return found
+
+
+def _path(path: str) -> str:
+    """A folder as it's written: absolute, and one way only (no slash after it)."""
+    if path.startswith("$"):
+        raise ContractError(f"{path} is written with a variable, and a stack's JSON has the values")
+    if not path.startswith("/"):
+        raise ContractError(f"{path} isn't an absolute path")
+    return str(PurePosixPath(path))
 
 
 def _command(command: Command) -> Dict[str, Any]:
@@ -241,6 +246,8 @@ def _from_json(setting: settings.Setting, value: Any) -> str:
             raise ContractError(f"{key} is a list of text")
         if any(not one or re.search(r"\s", one) for one in value):
             raise ContractError(f"{key} can't have a space in one, nor an empty one")
+        if not value:
+            raise ContractError(f"{key} can't be empty: leave it out for hopper's own")
         text = " ".join(value)
     else:
         if not isinstance(value, str):

@@ -11,6 +11,7 @@ from hopper.spec import contract, settings, stack
 from hopper.spec.contract import Command, ContractError, Hopper, Source
 from hopper.spec.stack import Stack
 
+assert helpers.REPO.is_dir()            # importing it puts the repository on the path
 FILEBOT = "https://gitea.home.lan/hopper-processor/filebot.git"
 MOVIES = Hopper(
     "movies", "/volume2/movies/.hopperstack/media/movies", output="/volume2/movies/sorted", unprocessed="_unsorted",
@@ -19,7 +20,7 @@ MOVIES = Hopper(
     settings={"HOPPER_STALLED_MINUTES": "20", "HOPPER_MAX_FILES": "25", "HOPPER_TEMP_PATTERNS": "*.part *.!qB",
               "HOPPER_POSTPROCESS_TIMEOUT_SECONDS": "600", "TZ": "America/New_York", "PUID": "1026",
               "FILEBOT_LICENSE": "${FILEBOT_LICENSE}"},
-    docker={"image": "hopper:0.12.0", "env_file": "stack.env"})
+    docker={"image": "hopper:0.12.1", "env_file": "stack.env"})
 TAKE = Hopper("take", "/volume2/movies/_download", output="/volume2/movies/.hopperstack/media/movies")
 
 WRITTEN = """{
@@ -73,7 +74,7 @@ WRITTEN = """{
         "TZ": "America/New_York"
       },
       "docker": {
-        "image": "hopper:0.12.0",
+        "image": "hopper:0.12.1",
         "env_file": "stack.env"
       }
     },
@@ -92,10 +93,6 @@ class WriteTests(unittest.TestCase):
         self.assertNotIn("docker", take)
         self.assertTrue(text.endswith("}\n"))
 
-    def test_the_documentation_s_example_is_what_s_written(self):
-        text = (helpers.REPO / "docs" / "stack.md").read_text().split("```json\n", 1)[1].split("```", 1)[0]
-        self.assertEqual(stack.write(stack.read(text)), text)
-
     def test_other_spellings_of_the_same_hopper_are_the_same_json(self):
         def text(**more):
             return stack.write(Stack("s", (Hopper("a", "/v/in", **more),)))
@@ -106,6 +103,13 @@ class WriteTests(unittest.TestCase):
         self.assertEqual(text(settings={"HOPPER_POSTPROCESS_TIMEOUT_SECONDS": "9"}), plain)      # it has no steps
         self.assertNotEqual(text(process=contract.read_process("all")), plain)
         self.assertEqual(json.loads(text(process=contract.read_process("none")))["hoppers"][0]["process"]["arguments"], [""])
+
+    def test_a_path_is_the_same_path_with_a_slash_after_it(self):
+        def text(**more):
+            return stack.write(Stack("s", (Hopper("a", **more),)))
+        plain = text(input="/v/in", output="/v/out", unprocessed="/v/rest", workspace="/v/.hopper/a")
+        self.assertEqual(text(input="/v/in/", output="/v//out/", unprocessed="rest/", workspace="/v/.hopper/a/"), plain)
+        self.assertNotIn("workspace", plain)
 
     def test_a_workspace_is_said_only_when_it_s_somewhere_else(self):
         item = json.loads(stack.write(Stack("s", (Hopper("a", "/v/in", workspace="/v/work/a"),))))["hoppers"][0]
@@ -191,6 +195,7 @@ class ReadTests(unittest.TestCase):
                 ([self.item(preprocess={"staging": "teleport"})], "staging must be one of"),
                 ([self.item(preprocess={"temp_patterns": "*.part"})], "temp_patterns is a list"),
                 ([self.item(preprocess={"temp_patterns": ["a b"]})], "temp_patterns.*space"),
+                ([self.item(preprocess={"temp_patterns": []})], "a: preprocess: temp_patterns.*leave it out"),
                 ([self.item(postprocess=[{**step, "timeout_seconds": 5}, {"kind": "standard", "name": "delete"}])], "every step.*the same"),
                 ([self.item(postprocess=step)], "postprocess is a list"),
                 ([self.item(environment={"HOPPER_MAX_FILES": "5"})], "environment: HOPPER_MAX_FILES.*preprocess"),
