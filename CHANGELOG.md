@@ -22,6 +22,8 @@ relative and default folders beside `.hopperstack`, not inside it.
 - a splitter (`move` with rules) feeds only the hoppers its rules reach. Before,
   every hopper watching a folder inside its output counted;
 - a hopper that watches what another sets aside is in its lane.
+- a splitter whose output is `.hopperstack/<stack>` has its lines drawn straight to
+  the folders it fills.
 
 **Revert** leaves a splitter's branch folders standing when they empty: another
 hopper watches each one, and said its input folder was gone.
