@@ -18,6 +18,7 @@ from typing import Dict, List, Mapping, Optional, Set
 from . import docker, fsops, notify, repo, scripts
 from .spec import contract
 from .config import Config
+from .given import FILE, Given
 from .spec.contract import Command
 from .setup import clone_folder
 
@@ -34,9 +35,12 @@ class Finding:
         return {"level": self.level, "subject": self.subject, "message": self.message}
 
 
-def run(cfg: Config, use_docker: bool = True,
-        env: Optional[Mapping[str, str]] = None) -> List[Finding]:
-    out: List[Finding] = [Finding(OK, "config", f"{cfg.name}, watching {cfg.input_dir}")]
+def run(cfg: Config, use_docker: bool = True, env: Optional[Mapping[str, str]] = None,
+        told: Optional[Given] = None) -> List[Finding]:
+    """told: what the hopper was given, when there's a file among it (``given``)."""
+    where = f" (from {cfg.config_dir / FILE})" if told and told.said else ""
+    out: List[Finding] = [Finding(OK, "config", f"{cfg.name}, watching {cfg.input_dir}{where}")]
+    out += [Finding(WARN, "config", note) for note in (told.notes if told else ())]
     out += check_data_dir(cfg.data_dir)
     if os.getuid() == 0:
         out.append(Finding(WARN, "user", "running as root, so what it makes belongs to root: "

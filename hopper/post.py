@@ -32,24 +32,23 @@ and the CHANGES file are rewritten for the next step, and the folder is
 removed once nothing is left in it.
 
 The unprocessed folder is yours to sort by hand, too: move a leftover where
-it belongs (or delete it), and within a few minutes hopper notices it has
-gone (``Post.cleared``, from the manager's turn) and notes it ``cleared``.
+it belongs (or delete it, or have another hopper watch that folder), and
+within a few minutes hopper notices it has gone (``Post.cleared``, from the manager's turn) and notes it ``cleared``.
 Then it no longer counts as waiting for you, why.txt is rewritten, and a job
 folder you've emptied is removed.
 """
 from __future__ import annotations
 
 import os
-from collections import Counter
 from pathlib import Path
-from typing import List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
 from . import fsops
 from .config import Config
 from .db import Database
-from .model import Job, Outcome
+from .model import Job, Outcome, Pass
 from .jobs import escape
-from .publisher import count_outcomes, write_why
+from .publisher import write_why
 
 NOTHING = "-"          # an empty field, written so `read` doesn't merge it away
 EXTRA_STATUS = {Outcome.PROCESSED: "extra", Outcome.DUPLICATE: "extra-duplicate",
@@ -57,7 +56,7 @@ EXTRA_STATUS = {Outcome.PROCESSED: "extra", Outcome.DUPLICATE: "extra-duplicate"
                 Outcome.CLEARED: "extra-cleared"}
 
 
-CLEARED_REASON = "no longer in the unprocessed folder: taken out by hand (moved or deleted)"
+CLEARED_NOTE = "no longer in the unprocessed folder: moved, deleted, or taken by the next hopper"
 
 
 class Post:
@@ -68,36 +67,33 @@ class Post:
     def changes_path(self, job: Job) -> Path:
         return self.cfg.changes_dir / f"{job.name}.tsv"
 
+    def root(self, job: Job) -> Path:
+        """The unprocessed folder as it was when the job ran."""
+        return self.cfg.as_of(job.hopper).unprocessed_dir
+
     def unprocessed_folder(self, job: Job) -> Path:
-        return self.recorded_folder(job) or self.cfg.unprocessed_dir / job.name
+        return self.recorded_folder(job) or self.root(job) / job.name
 
     def recorded_folder(self, job: Job) -> Optional[Path]:
         """The job's folder in the unprocessed folder, as its records name it (None if no
         file of the job has ever been there)."""
         here = (Outcome.UNPROCESSED, Outcome.TRASHED, Outcome.CLEARED, Outcome.REVERTING)
-        rows = [r for r in self.db.job_files.for_job(job.id) if r.outcome in here] + \
-               [x for x in self.db.extras.for_job(job.id) if x.outcome in here]
-        for r in rows:
-            if r.final_path:
-                return self.cfg.unprocessed_dir / r.final_path.split("/", 1)[0]
+        for p in self.db.passes.for_job(job.id):
+            if p.outcome in here and p.current_path:
+                return self.root(job) / p.current_path.split("/", 1)[0]
         return None
 
     def lines(self, job: Job) -> List[Tuple[str, str, str]]:
+        """The job's files as CHANGES has them: status, from, to."""
         rows = []
-        for jf in self.db.job_files.for_job(job.id):
+        for p in self.db.passes.for_job(job.id):
             to = ""
-            if jf.outcome in (Outcome.PROCESSED, Outcome.DUPLICATE):
-                to = jf.final_path or ""
-            elif jf.outcome == Outcome.UNPROCESSED and jf.final_path:
-                to = jf.final_path.split("/", 1)[1]        # inside the job's own folder
-            rows.append((jf.outcome or "unknown", jf.path, to or NOTHING))
-        for x in self.db.extras.for_job(job.id):
-            to = x.path
-            if x.outcome == Outcome.UNPROCESSED and x.final_path:
-                to = x.final_path.split("/", 1)[1]          # _extras/... in the job's folder
-            elif x.outcome in (Outcome.TRASHED, Outcome.CLEARED):
-                to = NOTHING
-            rows.append((EXTRA_STATUS.get(x.outcome, x.outcome), NOTHING, to))
+            if p.outcome in (Outcome.PROCESSED, Outcome.DUPLICATE):
+                to = p.current_path or ""
+            elif p.outcome == Outcome.UNPROCESSED and p.current_path:
+                to = p.current_path.split("/", 1)[1]        # inside the job's own folder
+            status = EXTRA_STATUS.get(p.outcome, p.outcome) if p.made else p.outcome
+            rows.append((status or "unknown", NOTHING if p.made else p.path, to or NOTHING))
         return rows
 
     def write_changes(self, job: Job) -> Path:
@@ -111,67 +107,51 @@ class Post:
         return path
 
     def arguments(self, job: Job) -> List[str]:
-        return [str(self.unprocessed_folder(job)), str(self.cfg.output_dir),
+        return [str(self.unprocessed_folder(job)), str(self.cfg.as_of(job.hopper).output_dir),
                 str(self.write_changes(job))]
 
     def after(self, job: Job, script: str) -> int:
         """Note the leftovers a postprocess step deleted. Returns how many."""
-        folder = self.unprocessed_folder(job)
-        trashed = 0
-        with self.db.transaction():
-            for jf in self.db.job_files.for_job(job.id):
-                if jf.outcome != Outcome.UNPROCESSED or not jf.final_path:
-                    continue
-                if not os.path.lexists(self.cfg.unprocessed_dir / jf.final_path):
-                    self.db.job_files.decide(job.id, jf.path, Outcome.TRASHED, jf.final_path,
-                                             f"deleted by {script} ({jf.reason})")
-                    trashed += 1
-            for x in self.db.extras.for_job(job.id):
-                if x.outcome == Outcome.UNPROCESSED and x.final_path and \
-                        not os.path.lexists(self.cfg.unprocessed_dir / x.final_path):
-                    self.db.extras.add(job.id, x.path, Outcome.TRASHED,
-                                       f"deleted by {script} ({x.reason})", x.final_path)
-                    trashed += 1
-            if trashed:
-                self.db.history.add("trashed", job.name,
-                                    f"{script} deleted {trashed} leftovers")
-                self.db.jobs.update(job.id, counts=count_outcomes(self.db, job.id))
+        folder, root = self.unprocessed_folder(job), self.root(job)
+        gone = [p for p in self.db.passes.for_job(job.id) if p.outcome == Outcome.UNPROCESSED
+                and p.current_path and not os.path.lexists(root / p.current_path)]
+        if gone:
+            with self.db.transaction():
+                for p in gone:
+                    self.db.passes.moved(p.id, Outcome.TRASHED, p.current_path, f"deleted by {script}")
+                self.db.history.add("trashed", job.name, f"{script} deleted {len(gone)} leftovers")
         self._tidy(folder, job)
-        return trashed
+        return len(gone)
 
     def cleared(self) -> int:
         """Note the leftovers that have left the unprocessed folder since they were put
-        there: sorted by hand, moved or deleted. Returns how many.
+        there: sorted by hand, moved or deleted, or taken by the next hopper. Returns how many.
 
         Only finished jobs' leftovers are looked at (a running job is still deciding), and
         none while the unprocessed folder itself isn't there: a share that isn't mounted
         would look like every file gone."""
-        root = self.cfg.unprocessed_dir
-        if not root.is_dir():
+        waiting: Dict[int, List[Pass]] = {}
+        for p in self.db.passes.waiting():
+            waiting.setdefault(p.job_id, []).append(p)
+        gone: List[Tuple[Job, List[Pass]]] = []
+        for job_id, passes in waiting.items():
+            job = self.db.jobs.get(job_id)
+            root = self.root(job)
+            missing = [p for p in passes if not os.path.lexists(root / p.current_path)]
+            if missing and root.is_dir():
+                gone.append((job, missing))
+        if not gone:
             return 0
-        inputs = [jf for jf in self.db.job_files.waiting()
-                  if not os.path.lexists(root / jf.final_path)]
-        made = [x for x in self.db.extras.waiting() if not os.path.lexists(root / x.final_path)]
-        if not inputs and not made:
-            return 0
-        per_job = Counter(jf.job_id for jf in inputs) + Counter(x.job_id for x in made)
-        jobs = {job_id: self.db.jobs.get(job_id) for job_id in per_job}
         with self.db.transaction():
-            for jf in inputs:
-                self.db.job_files.decide(jf.job_id, jf.path, Outcome.CLEARED, jf.final_path,
-                                         CLEARED_REASON)
-            for x in made:
-                self.db.extras.add(x.job_id, x.path, Outcome.CLEARED, CLEARED_REASON,
-                                   x.final_path)
-            for job_id, n in per_job.items():
-                where = self.unprocessed_folder(jobs[job_id])
-                self.db.jobs.update(job_id, counts=count_outcomes(self.db, job_id))
-                self.db.history.add("cleared", jobs[job_id].name,
-                                    f"{n} {'file' if n == 1 else 'files'} no longer in {where}: "
-                                    "taken out by hand")
-        for job in jobs.values():
+            for job, passes in gone:
+                n, where = len(passes), self.unprocessed_folder(job)
+                for p in passes:
+                    self.db.passes.moved(p.id, Outcome.CLEARED, p.current_path, CLEARED_NOTE)
+                self.db.history.add("cleared", job.name,
+                                    f"{n} {'file' if n == 1 else 'files'} no longer in {where}")
+        for job, _passes in gone:
             self._tidy(self.unprocessed_folder(job), job)
-        return len(inputs) + len(made)
+        return sum(len(passes) for _job, passes in gone)
 
     def _tidy(self, folder: Path, job: Job) -> None:
         """Rewrite the job's why.txt for what's left in its folder (removing it when nothing
@@ -179,4 +159,3 @@ class Post:
         if folder.is_dir():
             write_why(folder, job, self.db)
             fsops.remove_empty_dirs(folder, keep_root=False)
-

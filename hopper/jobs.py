@@ -35,7 +35,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Dict, Iterable, List, Optional, Tuple
 
-from . import fsops, scripts
+from . import content, fsops, scripts
 
 INPUT = "input"
 OUTPUT = "output"
@@ -257,7 +257,7 @@ def _stamp(path: Path) -> Optional[Stamp]:
 
 
 def compare_taken(output: Path, root: Path, rels: Iterable[str],
-                  beat: Optional[Callable[[], None]] = None) -> Compared:
+                  beat: Optional[Callable[[], None]] = None, keep: bool = False) -> Compared:
     """Compare first, place after: for each name in rels already taken in root by a
     regular file, whether the job's file (output/rel) holds the same bytes.
 
@@ -266,7 +266,9 @@ def compare_taken(output: Path, root: Path, rels: Iterable[str],
     (another hopper) sees a job's files arrive close together. Each answer is
     kept with the taken file's stamp; place() uses it only if that file is still
     the same one, and compares again otherwise. beat is called as the bytes are
-    read (fsops.same_content), so the hopper's heartbeat goes on meanwhile.
+    read, so the hopper's heartbeat goes on meanwhile. keep: by their hashes, and
+    both files carry theirs from here on (``content.compare``), so the next time
+    there's nothing to read.
     """
     found: Compared = {}
     for rel in rels:
@@ -274,7 +276,9 @@ def compare_taken(output: Path, root: Path, rels: Iterable[str],
         stamp = _stamp(dst)
         if stamp is None or not os.path.isfile(dst) or os.path.islink(dst):
             continue
-        found[rel] = (stamp, fsops.same_content(output / rel, dst, beat=beat))
+        found[rel] = (stamp, content.compare(output / rel, dst, beat, keep))
+        if beat is not None:
+            beat()                      # many small ones take a while too
     return found
 
 

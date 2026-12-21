@@ -298,7 +298,9 @@ A stack as [JSON](stack.md), both ways.
 |---|---|
 | `stack.write(stack)` | the JSON, the same text every time for the same stack |
 | `stack.read(text)` | a `Stack` from JSON, checked field by field |
-| `stack.item(hopper)` | one hopper as it is in the JSON's list, as a dict |
+| `stack.item(hopper)`, `stack.hopper(item)` | one hopper as it is in the JSON's list, as a dict, and back |
+| `stack.digest(item)` | its sha256, all but the `docker` part: the same for two programs that mean the same hopper |
+| `stack.line(item)` | an item on one line, as a hopper's database keeps it |
 
 #### `Stack`
 
@@ -351,9 +353,11 @@ A program in another language needs only the JSON: [stack.md](stack.md) says all
 ## Changing it
 
 - **A new setting** is a row in `settings.SETTINGS`, and its place in the JSON comes with
-  it. Then it goes in [parameters](parameters.md) and [stack](stack.md).
-- **A change to the JSON's form** raises `stack.FORMAT`. A reader refuses a format it
-  wasn't written for, so an old program says so instead of guessing.
+  it (as `hash` did). Then it goes in [parameters](parameters.md) and [stack](stack.md).
+- **A change to the JSON's form** raises `stack.FORMAT`, when a file written before would be
+  read wrongly. A reader refuses a format it wasn't written for, so an old program says so
+  instead of guessing. A new optional field doesn't raise it: old files still mean what they
+  did, and an old reader names the field it doesn't know.
 - **These two pages are tested** (`tests/test_docs.py`): every field and default is
   checked against the code, and every example is run. A change to the spec that isn't
   written down here fails.

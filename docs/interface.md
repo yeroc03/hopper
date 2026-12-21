@@ -20,6 +20,8 @@ can do, the other can.
 ```
 data/
   hopper.db                    SQLite, rollback journal (no WAL), so it opens read-only
+  hopper.db.v3                 the database as it was before an upgrade changed it
+  config.json                  what the hopper runs with, as JSON (docs/stack.md); no secret's value is in it
   heartbeat                    {"at": 1795429563.0, "pid": 7, "version": "0.5.0", "name": "movies", "id": "3f9c0a1e"}
   logs/movies-0017.log         everything the job's processor and steps printed
   changes/movies-0017.tsv      the job's CHANGES file
@@ -89,13 +91,14 @@ Open with `view.Hopper(data_dir)` (a context manager). Then:
 
 | Function | Returns |
 |---|---|
-| `status(h)` | `{name, id, version, started_at, heartbeat: {up, at, age_seconds, pid, version}, status, detail, paused, waiting, reset, folders: {input, output, unprocessed, workspace, data}, process: {label, written, name, kind, source, consumes, commit}, postprocess: [{label, written, name, kind, source}], active_job, last_job, leftovers: {files, jobs}, schema}`. `process` is the processor: `label` as a person reads it (`filebot TheMovieDB`), `written` as the setting has it, `kind` its source's (`standard`: hopper's own, `git`, `path`), `consumes` what its `hopper.toml` says, `commit` what setup checked out. `leftovers` counts what real jobs left in the unprocessed folder and is still there: inputs and files the processor made |
+| `status(h)` | `{name, id, version, started_at, heartbeat: {up, at, age_seconds, pid, version}, status, detail, paused, waiting, reset, folders: {input, output, unprocessed, workspace, data}, process: {label, written, name, kind, source, consumes, commit}, postprocess: [{label, written, name, kind, source}], config: {digest, format, first_used}, active_job, last_job, leftovers: {files, jobs}, schema}`. `process` is the processor: `label` as a person reads it (`filebot TheMovieDB`), `written` as the setting has it, `kind` its source's (`standard`: hopper's own, `git`, `path`), `consumes` what its `hopper.toml` says, `commit` what setup checked out. `config` says which settings it runs with: their `digest` (`hopper.spec.stack.digest`, to compare with what was deployed) and since when. `leftovers` counts what real jobs left in the unprocessed folder and is still there: inputs and files the processor made |
 | `jobs(h, kind="job"\|"dry"\|None, limit=20, before=None)` | `{jobs: [summary...], next}`; newest first, pass `next` as `before` for the next page |
-| `job(h, "movies-0017")` | the summary plus `files: [{path, size, outcome, final_path, location, reason, removed, reverted, reverted_from, inode, staged_inode}]`, `extras: [{path, outcome, final_path, reason, location, reverted, reverted_from, inode}]`, `post_runs: [{script, position, started_at, finished_at, exit_code, reason}]`, `log`; None if there's no such job |
-| `unprocessed(h, limit=50)` | `{jobs: [summary + {folder, files: [{path, reason, final_path, location, reverted, reverted_from}], extras: [the same]}]}`: what's waiting for you in the unprocessed folder (the web UI's Unprocessed tab), newest job first; `location` is each file's absolute path |
+| `job(h, "movies-0017")` | the summary plus `folders: {input, output, unprocessed}` (as they were when it ran), `files: [{path, size, decision, outcome, final_path, location, reason, why, fate, said: [{by, at, text}], removed, reverted, reverted_from, inode, staged_inode, sha256, placed_sha256}]`, `extras: [{path, decision, outcome, final_path, reason, why, fate, location, reverted, reverted_from, inode, placed_sha256}]`, `post_runs: [{script, position, started_at, finished_at, exit_code, reason}]`, `log`; None if there's no such job |
+| `unprocessed(h, limit=50)` | `{jobs: [summary + {folder, files: [{path, decision, outcome, reason, why, fate, final_path, location, reverted, reverted_from}], extras: [the same]}]}`: what's waiting for you in the unprocessed folder (the web UI's Unprocessed tab), newest job first; `location` is each file's absolute path |
 | `leftovers(h)` | `{files, jobs}`, as in `status` |
-| `taken_by(h, path, inode)` | `[{job, kind, path, outcome, final_path, reverted, location}]`: this hopper's jobs that took that file from its input folder (following a file downstream) |
-| `placed_as(h, final_path, inode)` | `[{job, kind, path, outcome, final_path, reverted}]`: this hopper's jobs that placed that file in its output folder, an input (`kind` file) or one its script made (extra) (following a file upstream) |
+| `taken_by(h, path, inode)` | `[{job, kind, path, outcome, final_path, reverted, reason, location}]`: this hopper's jobs that took that file from its input folder (following a file downstream) |
+| `placed_as(h, final_path, inode)` | `[{job, kind, path, outcome, final_path, reverted, reason}]`: this hopper's jobs that placed that file in its output folder, an input (`kind` file) or one its script made (extra) (following a file upstream) |
+| `set_aside_as(h, final_path, inode)` | the same for a file it set aside, in its unprocessed folder: upstream from a hopper that takes what this one couldn't do |
 | `waiting(h)` | `{files: [{path, size, first_seen, last_change}]}` |
 | `history(h, job_name=None, limit=50, before=None)` | `{events: [{id, at, job, event, detail}], next}` |
 | `report(h, "movies-dry-0003")` | a dry run's summary plus `rows: [{status, from, to, note}]` |
@@ -112,9 +115,13 @@ like `{"processed": 3, "unprocessed": 1, "extra processed": 1}`. `ok` is
 None until the job finishes. `progress` is the last line the processor (or
 its `each_file`) wrote to `.progress`.
 
-`status` gives `process` and `postprocess` as set (`[".",
-"TheMovieDB", "{ny} {vf}"]`; `["none"]` for none), or None when they're left
-to the defaults; `hopper scripts --json` says what they resolve to.
+**Why a file is where it is** has two halves. `why` is why it was set aside, by its job or by
+whoever reverted it: once said it never changes. `fate` is what has happened to it since
+(`deleted by cleanup (*.nfo)`, `queued again by retry`). `reason` is both in one line.
+`decision` is what the job decided and `outcome` where things stand, so a leftover you've
+sorted is `unprocessed` and `cleared`. `said` is everything ever said about that file,
+by each job that has taken it. `sha256` is the original's and `placed_sha256` the file's as
+it was placed, each None unless it's known ([hashing](parameters.md#hashing)).
 
 `reverted` is when `revert` took a file back out of the output folder
 (None if it hasn't), and `reverted_from` where it was there; such a file is
@@ -133,8 +140,8 @@ quiet folder), `running`, `paused`, `no script` (no process script to run),
 `locked`, `unavailable`, `error`. Job states: `queued` (dry runs),
 `staging`, `running`, `publishing`, `reporting` (dry runs), `post`, `done`,
 `failed`. File outcomes: `processed`, `duplicate`, `unprocessed`,
-`trashed`, `cleared` (taken out of the unprocessed folder by hand: moved
-or deleted; the hopper notices within five minutes), `consumed`, `lost`,
+`trashed`, `cleared` (taken out of the unprocessed folder since: moved or
+deleted by you, or taken by the next hopper; noticed within five minutes), `consumed`, `lost`,
 `retried`, and `reverting` (only while a revert is moving it); extras:
 `processed`, `duplicate`, `unprocessed` (kept in the job's folder under
 `_extras/`), `trashed`, `cleared`, `reverting`.
@@ -178,5 +185,6 @@ again by the hopper if it's older than whatever wrote the file.
   rather than with SQL of your own.
 - `view`'s results only ever gain keys: the web UI depends on them, and it
   may be a version behind the hoppers.
-- A UI reads schemas up to its own `SCHEMA_VERSION`; `group.Member.newer`
-  says when a hopper's is newer, and `group` then reads only its settings.
+- A UI reads its own `SCHEMA_VERSION`. A hopper's that's newer (`group.Member.newer`), or from
+  before schema 4 (`old`), only says what the hopper is: `group` draws it and reads nothing
+  else.

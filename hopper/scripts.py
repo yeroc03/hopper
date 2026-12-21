@@ -32,7 +32,6 @@ runs. A script without one runs with bash.
 from __future__ import annotations
 
 import hashlib
-import json
 import shlex
 from dataclasses import dataclass
 from pathlib import Path
@@ -76,13 +75,6 @@ class Script:
     def folder(self) -> Path:
         """The folder it's in (a processor's: each job runs from its own copy of it)."""
         return self.path.parent
-
-    @property
-    def args_json(self) -> Optional[str]:
-        """Its arguments as the jobs table keeps them: as they're written (all and none
-        have none)."""
-        written = self.command.words[1:]
-        return json.dumps(written) if written else None
 
 
 @dataclass(frozen=True)

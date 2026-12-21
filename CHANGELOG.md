@@ -3,6 +3,47 @@
 What changed in each version, and what to do when upgrading. The docs
 describe the current version only; this is where the older names live.
 
+## 0.13.0: each fact in one place, a hopper's own JSON, and hashes
+
+**The database is laid out afresh** (schema 4), so that each fact is in one place
+([design](docs/design.md#what-the-database-keeps)):
+- every arrival in the input folder has a row of its own, and what a job took stays on record
+  whatever happens to the file later;
+- why a file was set aside is kept apart from what has happened to it since. Sort a leftover by
+  hand, clean it up or send it through again, and the reason is still there;
+- every configuration the hopper has run with is kept, and each job knows its own. A job from
+  before you changed the hopper's folders is reverted and retried where its files are;
+- a job's counts are counted, not stored. After a retry the stored ones were wrong.
+
+**A hopper can be given its settings as a file**, `/config/config.json`
+([a file instead of variables](docs/parameters.md#a-file-instead-of-variables)): a stack as JSON,
+with secrets as references. Variables still work, and win over it. Either way the hopper writes
+what it runs with to `data/config.json`, with no secret's value in it, and `hopper status --json`
+has its digest.
+
+**`HOPPER_HASH`** (`greedy`, `lazy`, `none`; [hashing](docs/parameters.md#hashing)). A file that
+hopper has read in full keeps its sha256 with it, so the next time it's compared with
+another, or another hopper takes it, it needn't be read again. `lazy`, the default,
+hashes only what is read anyway; `greedy` hashes every arrival while the hopper waits.
+
+**In the web UI:**
+- why a file was set aside, and under it what has happened to it since;
+- a file followed from the hopper that set it aside to the one that tried it next, with the
+  reason from each.
+
+`delete` checks more before it removes an original: the inode's generation, and the first and last
+MiB if anything has touched the file since.
+
+In `view`'s results a file has `why`, `fate`, `decision`, `said`, `sha256` and `placed_sha256` as well,
+and `reason` is why and fate in one line.
+
+When upgrading:
+- **update the web UI's image with the hoppers'**: an older one can't read the new database. A
+  hopper that hasn't restarted yet is only drawn by a newer one;
+- each hopper upgrades its database when it starts (a second or two for thousands of jobs), and
+  keeps the old one beside it, `data/hopper.db.v3`. Delete that once you're happy; to go back to
+  0.12, put it back as `hopper.db` (what happened in between is lost).
+
 ## 0.12.1: the spec, written down
 
 **[The spec](docs/spec.md)** explains what a hopper and a stack are as data, and the

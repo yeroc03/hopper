@@ -31,12 +31,12 @@ class CopyTests(unittest.TestCase):
         self.assertEqual(env.files(env.watch)["Some.Movie.2020/movie.mkv"], "movie")  # untouched
         self.assertFalse((env.scratch / job.name).exists())                         # tidied
         self.assertEqual(env.db.files.count(FileState.HANDLED), 2)
-        self.assertEqual(job.counts_dict, {"processed": 2})
+        self.assertEqual(env.db.passes.counts(job), {"processed": 2})
         self.assertFalse(env.unprocessed.exists() and any(env.unprocessed.iterdir()))
 
     def test_duplicates_are_compared_before_anything_is_placed(self):
         from unittest import mock
-        from hopper import fsops
+        from hopper import content
         env = Env(self, process="copy")
         (env.processed / "Rel").mkdir(parents=True)
         (env.processed / "Rel" / "b.mkv").write_text("b")       # what's coming, already there
@@ -45,12 +45,12 @@ class CopyTests(unittest.TestCase):
         env.drop("Rel/a.mkv", "a")
         env.drop("Rel/b.mkv", "b")
         placed_yet = []
-        real = fsops.same_content
+        real = content.compare
 
-        def spy(x, y, **kw):
+        def spy(x, y, *how):
             placed_yet.append((env.processed / "Rel" / "a.mkv").exists())
-            return real(x, y, **kw)
-        with mock.patch("hopper.fsops.same_content", spy):
+            return real(x, y, *how)
+        with mock.patch("hopper.content.compare", spy):
             job = env.process()
         self.assertEqual(placed_yet, [False])        # compared once, before a.mkv was placed
         out = env.outcomes(job)
@@ -61,22 +61,27 @@ class CopyTests(unittest.TestCase):
         # A rerun compares every taken name byte for byte: minutes, inside one turn of the
         # loop, which writes its heartbeat only after. The comparison beats meanwhile.
         from unittest import mock
-        from hopper import fsops
-        env = Env(self, process="copy")
+        from hopper import content
+        big = "b" * (3 << 20)
+        for hashing in ("lazy", "none"):
+            with self.subTest(hashing):
+                self.compare_slowly(Env(self, process="copy", hash=hashing), big, content, mock)
+
+    def compare_slowly(self, env, big, content, mock):
         (env.processed / "Rel").mkdir(parents=True)
-        (env.processed / "Rel" / "b.mkv").write_text("b")
+        (env.processed / "Rel" / "b.mkv").write_text(big)
         env.start()
         env.tick()
-        env.drop("Rel/b.mkv", "b")
+        env.drop("Rel/b.mkv", big)
         beats = []
-        real = fsops.same_content
+        real = content.compare
 
-        def slow(x, y, **kw):
+        def slow(x, y, *how):
             env.advance(300)                         # five minutes of reading
-            same = real(x, y, **kw)
+            found = real(x, y, *how)
             beats.append(json.loads(env.manager.cfg.heartbeat.read_text())["at"] == env.clock())
-            return same
-        with mock.patch("hopper.fsops.same_content", slow):
+            return found
+        with mock.patch("hopper.content.compare", slow):
             job = env.process()
         self.assertEqual(beats, [True])              # written during the comparison
         self.assertEqual(env.outcomes(job)["Rel/b.mkv"][0], Outcome.DUPLICATE)
@@ -95,7 +100,7 @@ class CopyTests(unittest.TestCase):
         env.drop("old/file.mkv", "old")
         env.start()
         job = env.process()
-        self.assertEqual(job.counts_dict, {"processed": 1})
+        self.assertEqual(env.db.passes.counts(job), {"processed": 1})
 
     def test_waits_for_a_quiet_folder(self):
         env = Env(self, process="copy")
@@ -141,7 +146,7 @@ class CopyTests(unittest.TestCase):
         self.assertEqual(job.number, 2)
         outcome, _ = env.outcomes(job)["a/1.mkv"]
         self.assertEqual(outcome, Outcome.UNPROCESSED)     # the library already has a/1.mkv
-        self.assertIn("already in the library", env.db.job_files.for_job(job.id)[0].reason)
+        self.assertIn("already in the library", env.db.passes.taken(job.id)[0].reason)
         self.assertEqual(env.files(env.unprocessed / "movies-0002")["a/1.mkv"], "second")
 
 
@@ -175,7 +180,7 @@ class ContractTests(unittest.TestCase):
         self.assertEqual(env.files(env.processed), {rel: rel for rel in (
             "top.txt", "Rel/a.mkv", "Rel/CD 1/it's #1.mp3", "Rel/no_extension", "Rel/two\nlines")})
         self.assertFalse(env.files(env.unprocessed))                  # nothing set aside
-        self.assertEqual((job.process_script, job.process_args), ("all", None))
+        self.assertEqual((job.script, job.args), ("all", []))
 
     def test_moved_left_and_consumed(self):
         env = Env(self)
@@ -197,10 +202,10 @@ echo poster > "$2/Movie (2020)/poster.jpg"
             "Rel/source.m2ts": (Outcome.CONSUMED, None)})
         self.assertEqual(env.files(env.processed), {"Movie (2020)/Movie (2020).mkv": "movie",
                                                     "Movie (2020)/poster.jpg": "poster\n"})
-        extras = env.db.extras.for_job(job.id)
+        extras = env.db.passes.made(job.id)
         self.assertEqual([(x.path, x.outcome) for x in extras],
                          [("Movie (2020)/poster.jpg", Outcome.PROCESSED)])
-        self.assertEqual(job.counts_dict, {"processed": 1, "unprocessed": 1, "consumed": 1,
+        self.assertEqual(env.db.passes.counts(job), {"processed": 1, "unprocessed": 1, "consumed": 1,
                                            "extra processed": 1})
         changes = (env.data / "changes" / "movies-0001.tsv").read_text().splitlines()
         self.assertEqual(sorted(changes), sorted([
@@ -260,7 +265,7 @@ exit 3
         job = env.process()
         outcome, _ = env.outcomes(job)["Rel/y.mkv"]
         self.assertEqual(outcome, Outcome.UNPROCESSED)
-        self.assertIn("only in case", env.db.job_files.for_job(job.id)[0].reason)
+        self.assertIn("only in case", env.db.passes.taken(job.id)[0].reason)
 
     def test_a_clashing_extra_is_kept_in_unprocessed(self):
         env = Env(self)
@@ -271,8 +276,8 @@ exit 3
         env.tick()
         env.drop("Rel/a.flac", "a")
         job = env.process()
-        extras = env.db.extras.for_job(job.id)
-        self.assertEqual([(x.path, x.outcome, x.final_path) for x in extras],
+        extras = env.db.passes.made(job.id)
+        self.assertEqual([(x.path, x.outcome, x.current_path) for x in extras],
                          [("Rel/cover.jpg", Outcome.UNPROCESSED, "movies-0001/_extras/Rel/cover.jpg")])
         self.assertEqual((env.processed / "Rel" / "cover.jpg").read_text(), "old")
         folder = env.unprocessed / "movies-0001"
@@ -291,7 +296,7 @@ exit 3
         env.settle()
         env.finish()
         jobs = sorted(env.db.jobs.recent(), key=lambda j: j.number)
-        sizes = [len(env.db.job_files.for_job(j.id)) for j in jobs]
+        sizes = [len(env.db.passes.taken(j.id)) for j in jobs]
         self.assertEqual(sizes[0], 2)          # a/ only: adding b/ would make 4
         env.run_until(lambda: env.db.files.count(FileState.WAITING) == 0 and env.idle())
         self.assertEqual(len(env.files(env.processed)), 5)
@@ -329,7 +334,7 @@ exit 3
         env.drop("Rel/a.mkv", "a")
         job = env.process()
         self.assertEqual(env.files(env.processed), {"Rel/a (new).mkv": "a"})
-        self.assertEqual(job.command, ["rename", "{parent}/{stem} (new){suffix}"])
+        self.assertEqual([job.script, *job.args], ["rename", "{parent}/{stem} (new){suffix}"])
         self.assertIn("move: 1 moved, 0 left", env.log(job))
         rid = inbox.submit(env.data / "requests", "dry_run", process="rename '{parent}/x {name}'",
                            source=str(env.processed))
@@ -337,7 +342,7 @@ exit 3
         self.assertTrue(inbox.wait(env.data / "requests", rid, seconds=0)["ok"])
         env.finish()
         dry = env.db.jobs.recent(kind="dry")[0]
-        self.assertEqual(dry.command, ["rename", "{parent}/x {name}"])
+        self.assertEqual([dry.script, *dry.args], ["rename", "{parent}/x {name}"])
         report = (env.data / "dry-runs" / f"{dry.name}.tsv").read_text().splitlines()
         self.assertEqual(report[1], "process\tRel/a (new).mkv\tRel/x a (new).mkv\t")
 
@@ -393,7 +398,7 @@ class WaitingForAScriptTests(unittest.TestCase):
         env.tick()
         env.drop("a.mkv")
         job = env.process()
-        self.assertEqual(job.process_script, "processor")     # its folder's name
+        self.assertEqual(job.script, "processor")     # its folder's name
         self.assertEqual(job.state, JobState.DONE)
 
 
@@ -448,7 +453,7 @@ class PostprocessTests(unittest.TestCase):
         folder = env.unprocessed / "movies-0001"
         self.assertEqual(sorted(env.files(folder)), ["Rel/keep.mkv", "why.txt"])
         self.assertNotIn("info.nfo", (folder / "why.txt").read_text())
-        self.assertEqual(env.db.jobs.get(job.id).counts_dict, {"trashed": 2, "unprocessed": 1})
+        self.assertEqual(env.db.passes.counts(job), {"trashed": 2, "unprocessed": 1})
 
     def test_cleanup_of_everything_removes_the_folder(self):
         env = Env(self, process="none", postprocess="cleanup")
@@ -547,8 +552,8 @@ class SortedByHandTests(unittest.TestCase):
         out = env.outcomes(job)
         self.assertEqual(out["Rel/a.mkv"][0], Outcome.CLEARED)
         self.assertEqual(out["Rel/b.mkv"][0], Outcome.UNPROCESSED)
-        self.assertEqual(env.db.job_files.leftovers(), (1, 1))
-        self.assertEqual(env.db.jobs.get(job.id).counts_dict, {"cleared": 1, "unprocessed": 1})
+        self.assertEqual(env.db.passes.leftovers(), (1, 1))
+        self.assertEqual(env.db.passes.counts(job), {"cleared": 1, "unprocessed": 1})
         why = (folder / "why.txt").read_text()
         self.assertNotIn("a.mkv", why)
         self.assertIn("b.mkv", why)
@@ -587,7 +592,7 @@ class SortedByHandTests(unittest.TestCase):
         self.check(env)
         steps = env.manager.lifecycle.reverter.plan(job, files=["Rel/a.mkv"])
         self.assertEqual((steps[0].action, steps[0].why),
-                         ("skip", "cleared: taken out of the unprocessed folder by hand"))
+                         ("skip", "cleared: taken out of the unprocessed folder since"))
         rid = inbox.submit(env.data / "requests", "retry", job=job.name)
         env.tick()
         self.assertTrue(inbox.wait(env.data / "requests", rid, seconds=0)["ok"])
@@ -737,7 +742,7 @@ class DryRunTests(unittest.TestCase):
         env.finish()
         dry = env.db.jobs.recent(kind="dry")[0]
         self.assertEqual(env.outcomes(dry)["Rel/a.mkv"][0], "unprocessed")   # would be
-        self.assertEqual(env.db.job_files.leftovers(), (0, 0))
+        self.assertEqual(env.db.passes.leftovers(), (0, 0))
         self.assertEqual(env.db.jobs.with_leftovers(), [])
 
     def test_dry_run_over_the_library_finds_it_unchanged(self):
@@ -846,7 +851,7 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(job.state, JobState.DONE)
         self.assertEqual(env.files(env.processed), {"Rel/1": "Rel/1", "Rel/2": "Rel/2",
                                                     "Rel/3": "Rel/3"})
-        self.assertEqual(job.counts_dict, {"processed": 3})
+        self.assertEqual(env.db.passes.counts(job), {"processed": 3})
 
 
 class LayoutTests(unittest.TestCase):
@@ -934,12 +939,13 @@ class CommitTests(unittest.TestCase):
                 inside[0] = True
             elif word in ("COMMIT", "ROLLBACK"):
                 inside[0] = False
-            elif word in ("INSERT", "UPDATE", "DELETE") and not inside[0]:
-                outside[0] += 1                       # a statement that's a commit of its own
+            elif word in ("INSERT", "UPDATE", "DELETE") and not inside[0] \
+                    and not sql.startswith("UPDATE state"):    # (the hopper's status, not the job's: once a
+                outside[0] += 1                       # turn.) A statement that's a commit of its own
         env.db.conn.set_trace_callback(trace)
         job = env.process()
         env.db.conn.set_trace_callback(None)
-        self.assertEqual((job.state, job.counts_dict), ("done", {"processed": files}))
+        self.assertEqual((job.state, env.db.passes.counts(job)), ("done", {"processed": files}))
         return outside[0]
 
     def test_a_job_s_commits_do_not_grow_with_its_files(self):

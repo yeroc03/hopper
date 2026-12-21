@@ -264,6 +264,7 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden) refr
 
 function statusOf(h) {
   if (h.newer) return ["down", "newer than this web UI"];
+  if (h.older) return ["down", "restart it to upgrade"];
   if (h.error) return ["down", "can't read it"];
   if (!h.heartbeat?.up) return ["down", h.heartbeat?.at ? "not running" : "never started"];
   return [h.status.replace(" ", "-"), h.status];
@@ -442,7 +443,7 @@ function unprocessedView(d, r) {
   const fileRow = (f, made) => `<tr>
       <td class="path">${esc(made ? "_extras/" + f.path : f.path)}
         ${f.reverted ? `<span class="was">reverted from ${esc(f.reverted_from || "the library")}</span>` : ""}</td>
-      <td>${esc(f.reason || "")}${made ? `<span class="was">made by the processor, not placed</span>` : ""}</td>
+      <td>${whyCell(f)}${made ? `<span class="was">made by the processor, not placed</span>` : ""}</td>
       <td class="num">${copyButton(f.location)}</td></tr>`;
   const sections = shown.map((h) => `<section class="panel unprocessed">
       <h2><a href="#/h/${enc(h.name)}">${esc(h.name)}</a>
@@ -547,7 +548,9 @@ function hopperView(d, r) {
           <dt>Process</dt><dd><code>${esc(proc)}</code>${from ? `<br><span class="muted">from ${esc(from)}${
             h.process.commit ? ` at ${esc(h.process.commit)}` : ""}</span>` : ""}</dd>
           <dt>Postprocess</dt><dd><code>${esc(steps)}</code></dd>
-          <dt>Version</dt><dd>${esc(h.version || "")}</dd></dl></section>
+          <dt>Version</dt><dd>${esc(h.version || "")}</dd>
+          ${h.config ? `<dt>Since</dt><dd title="The digest of these settings: ${esc(h.config.digest)}">${when(h.config.first_used)} <span class="muted">(${esc(h.config.digest.slice(0, 12))})</span></dd>` : ""}
+          </dl></section>
       </div>
       <div class="stack">
         <section class="panel"><h2>Jobs</h2>${jobsTable(d.jobs.jobs, h.name, false)}</section>
@@ -560,7 +563,7 @@ function hopperView(d, r) {
 
 const REVERTABLE = { file: ["processed", "consumed"], extra: ["processed"] };
 const NOWHERE = { consumed: "made into something else", trashed: "thrown away by cleanup",
-  cleared: "taken out by hand", retried: "sent through again", lost: "nowhere: no copy was left" };
+  cleared: "taken out of the folder", retried: "sent through again", lost: "nowhere: no copy was left" };
 
 function jobView(d, r) {
   const j = d.job;
@@ -640,6 +643,14 @@ function where(f, d) {
   return null;
 }
 
+// Why a file was set aside, and under it what has happened to it since. What was said about it
+// before (an earlier job that took it, then a retry) comes first: the last word is this job's.
+function whyCell(f) {
+  const before = (f.said || []).filter((s) => s.text !== f.why).slice(0, 5);
+  return `${before.map((s) => `<span class="was">${esc(s.by)}: ${esc(s.text)}</span>`).join("")}
+    ${esc(f.why || f.fate || "")}${f.why && f.fate ? `<span class="was">${esc(f.fate)}</span>` : ""}`;
+}
+
 function trailLinks(t) {
   if (!t) return "";
   const from = (t.from || []).map((s) => `<a href="#/h/${enc(s.hopper)}/j/${enc(s.job)}"
@@ -669,7 +680,7 @@ function changesTable(all, d, canRevert) {
           ${f.size != null ? `<span class="was">${size(f.size)}</span>` : ""}</td>
         <td class="path" ${w?.title ? `title="${esc(w.title)}"` : ""}>${w ? `${esc(w.text)}
           <span class="was">in ${esc(w.folder)}</span>` : `<span class="muted">${esc(NOWHERE[f.outcome] || (f.outcome ? "nowhere" : "in the job folder"))}</span>`}</td>
-        <td>${esc(f.reason || "")}${f.removed ? `<span class="was">original deleted ${when(f.removed)}</span>` : ""}</td>
+        <td>${whyCell(f)}${f.removed ? `<span class="was">original deleted ${when(f.removed)}</span>` : ""}</td>
         <td class="trail">${trailLinks(t)}<a href="#" data-follow="${esc(f.path)}" data-kind="${f.kind}">follow</a></td>
       </tr>`;
     }).join("")}</tbody></table></div>`;

@@ -23,7 +23,7 @@ and by the manager, and the processor and steps are put in place by
 from __future__ import annotations
 
 import difflib
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Dict, List, Mapping, Optional, Tuple
 
@@ -53,6 +53,7 @@ class Config:
     postprocess: Tuple[Command, ...] = ()
     data_dir: Path = Path(DEFAULTS["data_dir"])
     library_dir: Path = Path(DEFAULTS["library_dir"])
+    config_dir: Path = Path(DEFAULTS["config_dir"])                 # where its config.json is, if it has one
     git_token_file: Optional[Path] = DEFAULTS["git_token_file"]     # a token for repositories, from a file
     quiet_seconds: int = DEFAULTS["quiet_seconds"]
     max_files: int = DEFAULTS["max_files"]
@@ -64,6 +65,7 @@ class Config:
     max_attempts: int = DEFAULTS["max_attempts"]
     staging: str = DEFAULTS["staging"]
     temp_patterns: Tuple[str, ...] = DEFAULTS["temp_patterns"]
+    hash: str = DEFAULTS["hash"]                # when files are hashed: greedy, lazy or none
 
     @property
     def database(self) -> Path:
@@ -107,6 +109,15 @@ class Config:
         """The four folders a hopper works in, by the names they have in its container."""
         return {"input": self.input_dir, "output": self.output_dir,
                 "unprocessed": self.unprocessed_dir, "workspace": self.workspace_dir}
+
+    def as_of(self, hopper: Optional[contract.Hopper]) -> "Config":
+        """This hopper with the folders it had when a job ran (None: not known, so today's). A
+        job's files are where it put them, whatever the settings have become since."""
+        if hopper is None:
+            return self
+        where = folders.resolve(hopper)
+        return replace(self, input_dir=Path(where.input), output_dir=Path(where.output),
+                       unprocessed_dir=Path(where.unprocessed))
 
     def git_sources(self) -> List[contract.Source]:
         """Every repository this hopper's code comes from, once each."""
@@ -168,7 +179,7 @@ def configure(hopper: contract.Hopper, given: Mapping[str, str],
     if "git_token_file" in values and has_token:
         raise ConfigError("both HOPPER_GIT_TOKEN and HOPPER_GIT_TOKEN_FILE are set: keep one "
                           "(the token itself in the env file, or a file holding it)")
-    for key in ("data_dir", "library_dir", "git_token_file"):
+    for key in ("data_dir", "library_dir", "config_dir", "git_token_file"):
         if key in values:
             values[key] = Path(values[key])
     where = folders.resolve(hopper)

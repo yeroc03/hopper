@@ -49,8 +49,9 @@ import time
 from pathlib import Path
 from typing import Dict, List, Optional
 
-from . import __version__, checks, config, fsops, inbox, notify, scripts, user, view
+from . import __version__, checks, config, fsops, given, inbox, notify, scripts, user, view
 from .spec import contract
+from .db import DatabaseError
 from .model import KIND_DRY
 
 
@@ -61,6 +62,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         parser.print_help()
         return 2
     try:
+        args.told = given.read(os.environ)
+        given.apply(args.told)
         if args.command != "links":
             for note in user.start(args.command):
                 print(f"hopper: {note}", file=sys.stderr)
@@ -68,7 +71,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     except config.ConfigError as exc:
         print(f"hopper: config: {exc}", file=sys.stderr)
         return 2
-    except (inbox.RequestError, user.UserError, ValueError) as exc:
+    except (inbox.RequestError, user.UserError, DatabaseError, ValueError) as exc:
         print(f"hopper: {exc}", file=sys.stderr)
         return 2
     except BrokenPipeError:
@@ -168,7 +171,13 @@ def data_dir(args) -> Path:
 
 
 def open_hopper(args) -> view.Hopper:
-    return view.Hopper(data_dir(args))
+    h = view.Hopper(data_dir(args))
+    try:
+        h.check()
+    except DatabaseError:
+        h.close()
+        raise
+    return h
 
 
 def emit(args, data, text) -> int:
@@ -231,7 +240,7 @@ def cmd_run(args) -> int:
         print(f"hopper: can't write to {data} as uid {os.getuid()} ({exc.strerror}): mount a "
               f"folder there this user can write to", file=sys.stderr)
         return 2
-    Manager(cfg).run()
+    Manager(cfg, told=args.told).run()
     return 0
 
 
@@ -247,7 +256,7 @@ def cmd_links(args) -> int:
 
 def cmd_check(args) -> int:
     cfg = config.load()
-    findings = checks.run(cfg)
+    findings = checks.run(cfg, told=args.told)
     if args.json:
         print(json.dumps([f.as_dict() for f in findings], indent=2))
     else:
@@ -326,7 +335,7 @@ def cmd_job(args) -> int:
             yield f"  {d['reason']}"
         yield f"  created {d['created_at']}, finished {d['finished_at'] or '-'}"
         yield ""
-        rows = [["outcome", "from", "to", "why"]]
+        rows = [["outcome", "from", "to", "why"]]      # why it was set aside, and what has happened since
         for f in d["files"]:
             rows.append([f["outcome"] or "-", f["path"], f["final_path"] or "", f["reason"] or ""])
         for x in d["extras"]:

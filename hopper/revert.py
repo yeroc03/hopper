@@ -45,6 +45,9 @@ The rules it keeps:
 - Folders left empty in the output folder by a reverted file are removed, up to
   the output folder itself.
 
+A job is reverted where it worked: if the hopper's folders have been changed
+since, the ones it had then are the ones looked at.
+
 Postprocess steps don't run again: a revert changes the library, and the
 steps that delete (``delete``, ``cleanup``) aren't for that. Run them with
 ``hopper post`` if you want them (Jellyfin notices removals by itself).
@@ -56,13 +59,14 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import List, Optional, Sequence
 
-from . import fsops, jobs
+from . import content, fsops, jobs
 from .config import Config
 from .db import Database
-from .model import KIND_JOB, Extra, Job, JobFile, JobState, Outcome
+from .model import KIND_JOB, Job, JobState, Outcome, Pass
 from .post import Post
-from .publisher import EXTRAS, count_outcomes, write_why
+from .publisher import place_of, write_why
 from .spec import contract, move
+from .spec.settings import NO_HASH
 
 # What revert does with each file (a Step's action)
 REVERT = "revert"          # taken out of the output folder (or copied afresh), into unprocessed
@@ -110,14 +114,19 @@ class Reverter:
             raise RevertError("a dry run places nothing, so there's nothing to revert")
         if job.state not in JobState.FINISHED:
             raise RevertError(f"{job.name} hasn't finished yet ({job.state})")
-        if not self.cfg.unprocessed_dir.is_dir():
-            raise RevertError(f"the unprocessed folder {self.cfg.unprocessed_dir} isn't there")
+        folder = self.where(job).unprocessed_dir
+        if not folder.is_dir():
+            raise RevertError(f"the unprocessed folder {folder} isn't there")
+
+    def where(self, job: Job) -> Config:
+        """The hopper with the folders the job worked in."""
+        return self.cfg.as_of(job.hopper)
 
     def folder_for(self, job: Job) -> Path:
         """The job's folder in the unprocessed folder: the one its records name, else a new
         one under its name (with a suffix if that's taken by a folder nobody records)."""
         return self.post.recorded_folder(job) or fsops.unique_path(
-            self.cfg.unprocessed_dir / job.name)
+            self.where(job).unprocessed_dir / job.name)
 
     def plan(self, job: Job, files: Optional[Sequence[str]] = None,
              extras: Optional[Sequence[str]] = None) -> List[Step]:
@@ -132,98 +141,73 @@ class Reverter:
         everything = files is None and extras is None
         folder = self.folder_for(job)
         steps: List[Step] = []
-        rows = {jf.path: jf for jf in self.db.job_files.for_job(job.id)}
-        wanted = list(rows) if everything else list(files or [])
-        for path in wanted:
-            jf = rows.get(path)
-            if jf is None:
-                steps.append(Step(FILE, path, STUCK, why=f"{job.name} had no input {path}"))
-                continue
-            step = self._plan_file(job, jf, folder)
-            if step.action != SKIP or not everything:
-                steps.append(step)
-        made = {x.path: x for x in self.db.extras.for_job(job.id)}
-        wanted = list(made) if everything else list(extras or [])
-        for path in wanted:
-            x = made.get(path)
-            if x is None:
-                steps.append(Step(EXTRA, path, STUCK, why=f"{job.name}'s script made no {path}"))
-                continue
-            step = self._plan_extra(job, x, folder)
-            if step.action != SKIP or not everything:
-                steps.append(step)
+        passes = self.db.passes.for_job(job.id)
+        for kind, asked, missing in ((FILE, files, f"{job.name} had no input"),
+                                     (EXTRA, extras, f"{job.name}'s script made no")):
+            rows = {p.path: p for p in passes if p.made == (kind == EXTRA)}
+            for path in (list(rows) if everything else list(asked or [])):
+                p = rows.get(path)
+                if p is None:
+                    steps.append(Step(kind, path, STUCK, why=f"{missing} {path}"))
+                    continue
+                step = self._plan_one(job, p, folder)
+                if step.action != SKIP or not everything:
+                    steps.append(step)
         return steps
 
-    def _plan_file(self, job: Job, jf: JobFile, folder: Path) -> Step:
-        to = f"{folder.name}/{jf.path}"
-        if jf.outcome == Outcome.REVERTING:
-            return Step(FILE, jf.path, REVERT, jf.reverted_from, jf.final_path,
+    def _plan_one(self, job: Job, p: Pass, folder: Path) -> Step:
+        """What reverting one of the job's files would do."""
+        kind = EXTRA if p.made else FILE
+        cfg = self.where(job)
+        to = f"{folder.name}/{place_of(p)}"
+        if p.outcome == Outcome.REVERTING:
+            return Step(kind, p.path, REVERT, p.reverted_from, p.current_path,
                         why="being reverted already (interrupted): this finishes it")
-        if jf.outcome == Outcome.PROCESSED and jf.final_path:
-            placed = self.cfg.output_dir / jf.final_path
-            mine = self._ours(placed, (jf.staged_inode, jf.staged_gen))
-            if mine is not None:
-                return Step(FILE, jf.path, STUCK, jf.final_path, why=mine)
-            if os.path.lexists(self.cfg.unprocessed_dir / to):
-                return Step(FILE, jf.path, STUCK, jf.final_path,
-                            why=f"the unprocessed folder already has {to}")
-            return Step(FILE, jf.path, REVERT, jf.final_path, to, self._how(jf, placed))
-        if jf.outcome == Outcome.CONSUMED:
-            if not self._original_is_taken(jf):
-                return Step(FILE, jf.path, SKIP, why=f"{jf.reason or 'consumed'}, and the "
+        taken = f"the unprocessed folder already has {to}" if os.path.lexists(cfg.unprocessed_dir / to) else None
+        if p.outcome == Outcome.CONSUMED:
+            if not self._original_is_taken(cfg, p):
+                return Step(kind, p.path, SKIP, why=f"{p.why or 'consumed'}, and the "
                             "original has left the input folder")
-            if os.path.lexists(self.cfg.unprocessed_dir / to):
-                return Step(FILE, jf.path, STUCK, why=f"the unprocessed folder already has {to}")
-            return Step(FILE, jf.path, REVERT, None, to, FRESH)
-        return Step(FILE, jf.path, SKIP, why=_nothing_placed(jf.outcome, jf.reverted))
-
-    def _plan_extra(self, job: Job, x: Extra, folder: Path) -> Step:
-        to = f"{folder.name}/{EXTRAS}/{x.path}"
-        if x.outcome == Outcome.REVERTING:
-            return Step(EXTRA, x.path, REVERT, x.reverted_from, x.final_path,
-                        why="being reverted already (interrupted): this finishes it")
-        if x.outcome != Outcome.PROCESSED or not x.final_path:
-            return Step(EXTRA, x.path, SKIP, why=_nothing_placed(x.outcome, x.reverted))
-        if x.inode is None:
-            return Step(EXTRA, x.path, STUCK, x.final_path,
+            return Step(kind, p.path, STUCK, why=taken) if taken else Step(kind, p.path, REVERT, None, to, FRESH)
+        if p.outcome != Outcome.PROCESSED or not p.current_path:
+            return Step(kind, p.path, SKIP, why=_nothing_placed(p.outcome, p.reverted_at))
+        if p.made and p.inode is None:
+            return Step(kind, p.path, STUCK, p.current_path,
                         why="placed before hopper kept the identity of the files a script "
                             "makes, so it can't tell it's still this job's: move it by hand")
-        mine = self._ours(self.cfg.output_dir / x.final_path, (x.inode, x.gen))
-        if mine is not None:
-            return Step(EXTRA, x.path, STUCK, x.final_path, why=mine)
-        if os.path.lexists(self.cfg.unprocessed_dir / to):
-            return Step(EXTRA, x.path, STUCK, x.final_path,
-                        why=f"the unprocessed folder already has {to}")
-        return Step(EXTRA, x.path, REVERT, x.final_path, to)
+        placed = cfg.output_dir / p.current_path
+        stuck = self._ours(cfg, placed, p.copy) or taken
+        if stuck:
+            return Step(kind, p.path, STUCK, p.current_path, why=stuck)
+        return Step(kind, p.path, REVERT, p.current_path, to, None if p.made else self._how(cfg, p, placed))
 
-    def _ours(self, placed: Path, ident: jobs.Ident) -> Optional[str]:
+    @staticmethod
+    def _ours(cfg: Config, placed: Path, ident: jobs.Ident) -> Optional[str]:
         """None if placed is still the file the job put there, else why not."""
         found = jobs.identity(placed)
         if found[0] is None:
-            rel = placed.relative_to(self.cfg.output_dir)
+            rel = placed.relative_to(cfg.output_dir)
             return (f"no longer in the output folder as {rel}: moved, deleted or taken by "
                     "a later hopper since")
         if not jobs.same_identity(found, ident) or not placed.is_file():
-            rel = placed.relative_to(self.cfg.output_dir)
+            rel = placed.relative_to(cfg.output_dir)
             return f"{rel} in the output folder is a different file now"
         return None
 
-    def _how(self, jf: JobFile, placed: Path) -> str:
+    def _how(self, cfg: Config, p: Pass, placed: Path) -> str:
         """Where a placed input's raw self comes from (see the module's docstring)."""
-        st = placed.stat()
-        if (st.st_size, st.st_mtime_ns) == (jf.size, jf.mtime_ns):
+        if self._is_raw(p, placed):
             return MOVED
-        if self._original_is_taken(jf):
-            return FRESH
-        return CHANGED
+        return FRESH if self._original_is_taken(cfg, p) else CHANGED
 
-    def _original_is_taken(self, jf: JobFile) -> bool:
+    @staticmethod
+    def _original_is_taken(cfg: Config, p: Pass) -> bool:
         """The original is still in the input folder, the file the job took."""
         try:
-            st = (self.cfg.input_dir / jf.path).lstat()
+            st = (cfg.input_dir / p.path).lstat()
         except OSError:
             return False
-        return (st.st_ino, st.st_size, st.st_mtime_ns) == (jf.inode, jf.size, jf.mtime_ns)
+        return (st.st_ino, st.st_size, st.st_mtime_ns) == (p.original_inode, p.size, p.mtime_ns)
 
     # -- doing it -----------------------------------------------------------------------------
 
@@ -232,14 +216,11 @@ class Reverter:
         """Revert (all of, or the named files of) a finished job. Returns the plan as carried
         out: a step that turned out not to be possible when it came to it is stuck."""
         steps = self.plan(job, files, extras)
+        ids = {(EXTRA if p.made else FILE, p.path): p.id for p in self.db.passes.for_job(job.id)}
         with self.db.transaction():                 # record every move before making any
             for s in steps:
-                if s.action != REVERT or s.why:     # s.why: marked already, interrupted
-                    continue
-                if s.kind == FILE:
-                    self.db.job_files.set_reverting(job.id, s.path, s.to, s.library)
-                else:
-                    self.db.extras.set_reverting(job.id, s.path, s.to, s.library)
+                if s.action == REVERT and not s.why:    # s.why: marked already, interrupted
+                    self.db.passes.reverting(ids[s.kind, s.path], s.to, s.library)
         done = self.resume(job, by, quiet=True)
         by_key = {(d.kind, d.path): d for d in done}
         result = [by_key.pop((s.kind, s.path), s) for s in steps]
@@ -250,58 +231,51 @@ class Reverter:
     def resume(self, job: Job, by: str = "a revert interrupted by a restart",
                quiet: bool = False) -> List[Step]:
         """Carry out every move recorded for this job and not finished yet."""
-        done: List[Step] = []
-        for jf in self.db.job_files.for_job(job.id):
-            if jf.outcome == Outcome.REVERTING:
-                done.append(self._carry_file(job, jf, by))
-        for x in self.db.extras.for_job(job.id):
-            if x.outcome == Outcome.REVERTING:
-                done.append(self._carry_extra(job, x, by))
+        cfg = self.where(job)
+        done = [self._carry_made(cfg, job, p, by) if p.made else self._carry_file(cfg, job, p, by)
+                for p in self.db.passes.for_job(job.id) if p.outcome == Outcome.REVERTING]
         if not quiet and done:
             self._finish(job, [s for s in done if s.action == REVERT], by)
         return done
 
-    def _carry_file(self, job: Job, jf: JobFile, by: str) -> Step:
-        dest = self.cfg.unprocessed_dir / jf.final_path
-        staged = (jf.staged_inode, jf.staged_gen)
-        script = job.process_script or "the process script"
-        lib = jf.reverted_from
+    def _carry_file(self, cfg: Config, job: Job, p: Pass, by: str) -> Step:
+        dest = cfg.unprocessed_dir / p.current_path
+        lib = p.reverted_from
         if lib is None:                                         # a consumed input
             if not os.path.lexists(dest):
-                if not self._original_is_taken(jf):
-                    self.db.job_files.unrevert(job.id, jf.path, Outcome.CONSUMED, None)
-                    return Step(FILE, jf.path, STUCK, why="the original has left the input "
+                if not self._original_is_taken(cfg, p):
+                    self.db.passes.not_reverted(p.id, Outcome.CONSUMED, None)
+                    return Step(FILE, p.path, STUCK, why="the original has left the input "
                                 "folder since")
                 try:
-                    self._copy(self.cfg.input_dir / jf.path, dest)
+                    self._copy(p, cfg.input_dir / p.path, dest)
                 except (OSError, fsops.StagingError) as exc:
-                    self.db.job_files.unrevert(job.id, jf.path, Outcome.CONSUMED, None)
-                    return Step(FILE, jf.path, STUCK, why=f"can't copy the original: {exc}")
-            self.db.job_files.set_reverted(job.id, jf.path, (
-                f"reverted by {by}: a fresh copy of the original, which {script} had made "
-                "into something else"))
-            return Step(FILE, jf.path, REVERT, None, jf.final_path, FRESH)
+                    self.db.passes.not_reverted(p.id, Outcome.CONSUMED, None)
+                    return Step(FILE, p.path, STUCK, why=f"can't copy the original: {exc}")
+            self.db.passes.reverted(p.id, by, f"reverted: a fresh copy of the original, which {job.script} "
+                                    "had made into something else")
+            return Step(FILE, p.path, REVERT, None, p.current_path, FRESH)
 
-        placed = self.cfg.output_dir / lib
-        ours = jobs.same_identity(jobs.identity(placed), staged) and placed.is_file()
+        placed = cfg.output_dir / lib
+        ours = jobs.same_identity(jobs.identity(placed), p.copy) and placed.is_file()
         try:
             if os.path.lexists(dest):
                 # Moved or copied before an interruption. Copied: the job's changed copy
                 # may still be in the output folder; moved: cut off between publish's link
                 # and unlink, the same file has both names. Either way, it goes.
-                how = self._how_done(jf, dest)
-                if how == FRESH and not self._is_raw(jf, dest):
+                how = self._how_done(p, dest)
+                if how == FRESH and not self._is_raw(p, dest):
                     # Not our copy: someone else's file has that name. Leave both alone.
-                    self.db.job_files.unrevert(job.id, jf.path, Outcome.PROCESSED, lib)
-                    return Step(FILE, jf.path, STUCK, lib, why="the unprocessed folder already "
-                                f"has a different {jf.final_path}")
+                    self.db.passes.not_reverted(p.id, Outcome.PROCESSED, lib)
+                    return Step(FILE, p.path, STUCK, lib, why="the unprocessed folder already "
+                                f"has a different {p.current_path}")
                 if ours:
                     placed.unlink()
             elif ours:
-                how = self._how(jf, placed)
+                how = self._how(cfg, p, placed)
                 if how == FRESH:
                     try:
-                        self._copy(self.cfg.input_dir / jf.path, dest)
+                        self._copy(p, cfg.input_dir / p.path, dest)
                     except fsops.StagingError:
                         how = CHANGED                 # no reflinks allowed: keep its own copy
                 if how == FRESH:
@@ -309,37 +283,34 @@ class Reverter:
                 else:
                     fsops.publish(placed, dest)       # keeps its inode, never replaces
             else:
-                self.db.job_files.unrevert(job.id, jf.path, Outcome.PROCESSED, lib)
-                why = self._ours(placed, staged) or "changed since"
-                return Step(FILE, jf.path, STUCK, lib, why=why)
+                self.db.passes.not_reverted(p.id, Outcome.PROCESSED, lib)
+                why = self._ours(cfg, placed, p.copy) or "changed since"
+                return Step(FILE, p.path, STUCK, lib, why=why)
         except OSError as exc:
-            return self._failed_file(job, jf, lib, placed, dest, staged, exc)
-        self._prune(placed)
-        note = {MOVED: "", FRESH: f" (a fresh copy of the original: {script} had changed the "
-                "job's copy)", CHANGED: f" (the job's copy, changed by {script}: the original "
+            return self._failed_file(p, by, lib, placed, dest, exc)
+        self._prune(cfg, placed)
+        note = {MOVED: "", FRESH: f" (a fresh copy of the original: {job.script} had changed the "
+                "job's copy)", CHANGED: f" (the job's copy, changed by {job.script}: the original "
                 "has left the input folder)"}[how]
-        self.db.job_files.set_reverted(job.id, jf.path,
-                                       f"reverted by {by}: was {lib} in the output folder{note}")
-        return Step(FILE, jf.path, REVERT, lib, jf.final_path, how)
+        self.db.passes.reverted(p.id, by, f"reverted: was {lib} in the output folder{note}")
+        return Step(FILE, p.path, REVERT, lib, p.current_path, how)
 
     @staticmethod
-    def _is_raw(jf: JobFile, path: Path) -> bool:
+    def _is_raw(p: Pass, path: Path) -> bool:
         """path holds the input as it arrived (a copy keeps size and modification time)."""
         try:
             st = path.stat()
         except OSError:
             return False
-        return (st.st_size, st.st_mtime_ns) == (jf.size, jf.mtime_ns)
+        return (st.st_size, st.st_mtime_ns) == (p.size, p.mtime_ns)
 
-    def _how_done(self, jf: JobFile, dest: Path) -> str:
+    def _how_done(self, p: Pass, dest: Path) -> str:
         """How an input already in its revert destination got there."""
-        if not jobs.same_identity(jobs.identity(dest), (jf.staged_inode, jf.staged_gen)):
+        if not jobs.same_identity(jobs.identity(dest), p.copy):
             return FRESH
-        st = dest.stat()
-        return MOVED if (st.st_size, st.st_mtime_ns) == (jf.size, jf.mtime_ns) else CHANGED
+        return MOVED if self._is_raw(p, dest) else CHANGED
 
-    def _failed_file(self, job: Job, jf: JobFile, lib: str, placed: Path, dest: Path,
-                     staged: jobs.Ident, exc: OSError) -> Step:
+    def _failed_file(self, p: Pass, by: str, lib: str, placed: Path, dest: Path, exc: OSError) -> Step:
         """Something refused part way (permissions, a full disk): put things back as they were,
         so the file is in exactly one place and the record says which."""
         if os.path.lexists(placed) and os.path.lexists(dest):
@@ -348,32 +319,30 @@ class Reverter:
             except OSError:
                 pass
         if os.path.lexists(placed) or not os.path.lexists(dest):
-            self.db.job_files.unrevert(job.id, jf.path, Outcome.PROCESSED, lib)
+            self.db.passes.not_reverted(p.id, Outcome.PROCESSED, lib)
         else:                                       # it moved after all
-            self.db.job_files.set_reverted(job.id, jf.path, f"reverted: was {lib} in the "
-                                           "output folder")
-            return Step(FILE, jf.path, REVERT, lib, jf.final_path, MOVED)
-        return Step(FILE, jf.path, STUCK, lib, why=f"{exc.strerror or exc}: {exc.filename or ''}")
+            self.db.passes.reverted(p.id, by, f"reverted: was {lib} in the output folder")
+            return Step(FILE, p.path, REVERT, lib, p.current_path, MOVED)
+        return Step(FILE, p.path, STUCK, lib, why=f"{exc.strerror or exc}: {exc.filename or ''}")
 
-    def _carry_extra(self, job: Job, x: Extra, by: str) -> Step:
-        dest = self.cfg.unprocessed_dir / x.final_path
-        lib = x.reverted_from or x.path
-        placed = self.cfg.output_dir / lib
-        script = job.process_script or "the process script"
-        ours = jobs.same_identity(jobs.identity(placed), (x.inode, x.gen)) and placed.is_file()
+    def _carry_made(self, cfg: Config, job: Job, p: Pass, by: str) -> Step:
+        dest = cfg.unprocessed_dir / p.current_path
+        lib = p.reverted_from or p.path
+        placed = cfg.output_dir / lib
+        ours = jobs.same_identity(jobs.identity(placed), p.copy) and placed.is_file()
         try:
             if os.path.lexists(dest):
-                if not jobs.same_identity(jobs.identity(dest), (x.inode, x.gen)):
-                    self.db.extras.unrevert(job.id, x.path, lib)     # someone else's file
-                    return Step(EXTRA, x.path, STUCK, lib, why="the unprocessed folder already "
-                                f"has a different {x.final_path}")
+                if not jobs.same_identity(jobs.identity(dest), p.copy):
+                    self.db.passes.not_reverted(p.id, Outcome.PROCESSED, lib)     # someone else's file
+                    return Step(EXTRA, p.path, STUCK, lib, why="the unprocessed folder already "
+                                f"has a different {p.current_path}")
                 if ours:                            # cut off between link and unlink
                     placed.unlink()
             else:
                 if not ours:
-                    self.db.extras.unrevert(job.id, x.path, lib)
-                    return Step(EXTRA, x.path, STUCK, lib,
-                                why=self._ours(placed, (x.inode, x.gen)) or "changed since")
+                    self.db.passes.not_reverted(p.id, Outcome.PROCESSED, lib)
+                    return Step(EXTRA, p.path, STUCK, lib,
+                                why=self._ours(cfg, placed, p.copy) or "changed since")
                 fsops.publish(placed, dest)
         except OSError as exc:
             if not os.path.lexists(placed) and os.path.lexists(dest):
@@ -384,32 +353,33 @@ class Reverter:
                         dest.unlink()               # a second link to placed: one place only
                     except OSError:
                         pass
-                self.db.extras.unrevert(job.id, x.path, lib)
-                return Step(EXTRA, x.path, STUCK, lib, why=f"{exc.strerror or exc}")
-        self._prune(placed)
-        self.db.extras.set_reverted(job.id, x.path,
-                                    f"reverted by {by}: made by {script}, was {lib} in the "
-                                    "output folder")
-        return Step(EXTRA, x.path, REVERT, lib, x.final_path)
+                self.db.passes.not_reverted(p.id, Outcome.PROCESSED, lib)
+                return Step(EXTRA, p.path, STUCK, lib, why=f"{exc.strerror or exc}")
+        self._prune(cfg, placed)
+        self.db.passes.reverted(p.id, by, f"reverted: made by {job.script}, was {lib} in the output folder")
+        return Step(EXTRA, p.path, REVERT, lib, p.current_path)
 
-    def _copy(self, src: Path, dest: Path) -> None:
-        """A fresh copy of src at dest (a reflink when it can be), under a hidden name first so
-        dest only ever holds a whole file. Never over anything."""
+    def _copy(self, p: Pass, src: Path, dest: Path) -> None:
+        """A fresh copy of an original at dest (a reflink when it can be), under a hidden name
+        first so dest only ever holds a whole file. Never over anything."""
         dest.parent.mkdir(parents=True, exist_ok=True)
         tmp = dest.with_name(f".hopper-{dest.name}.tmp")
         tmp.unlink(missing_ok=True)
-        fsops.stage(src, tmp, self.cfg.staging)
+        _copied, sha256 = content.stage(src, tmp, self.cfg.staging, keep=self.cfg.hash != NO_HASH)
         try:
             fsops.publish(tmp, dest)
         except BaseException:
             tmp.unlink(missing_ok=True)
             raise
+        if sha256:
+            content.mark(dest, sha256, p.fingerprint)
+            self.db.files.hashed(p.file_id, sha256)
 
-    def _prune(self, placed: Path) -> None:
+    def _prune(self, cfg: Config, placed: Path) -> None:
         """Remove the folders a reverted file leaves empty, up to the output folder. A
         splitter's branches stay (the folders move's rules name): other hoppers watch them,
         and a watched folder that goes is an alarm."""
-        root = self.cfg.output_dir
+        root = cfg.output_dir
         runs = self.cfg.process
         kept = {root / name for name in move.branches(runs.arguments)} \
             if runs.source.kind == contract.STANDARD else set()
@@ -422,17 +392,16 @@ class Reverter:
             parent = parent.parent
 
     def _finish(self, job: Job, reverted: List[Step], by: str) -> None:
-        """After moving: the job's note, its CHANGES file, its counts, the history."""
+        """After moving: the job's note, its CHANGES file, the history."""
         if not reverted:
             return
         folder = self.post.recorded_folder(job)
         if folder is not None and folder.is_dir():
             write_why(folder, job, self.db)
         self.post.write_changes(job)
-        self.db.jobs.update(job.id, counts=count_outcomes(self.db, job.id))
         n = len(reverted)
         self.db.history.add("reverted", job.name,
-                            f"{n} file{'s' if n != 1 else ''} taken out of {self.cfg.output_dir}"
+                            f"{n} file{'s' if n != 1 else ''} taken out of {self.where(job).output_dir}"
                             f" into {folder} (by {by})")
 
 
@@ -444,7 +413,7 @@ def _nothing_placed(outcome: Optional[str], reverted: Optional[str]) -> str:
                            "already there)",
         Outcome.UNPROCESSED: "unprocessed: already in the unprocessed folder",
         Outcome.TRASHED: "trashed: thrown away by cleanup, nothing to bring back",
-        Outcome.CLEARED: "cleared: taken out of the unprocessed folder by hand",
+        Outcome.CLEARED: "cleared: taken out of the unprocessed folder since",
         Outcome.LOST: "lost: there's no copy of it anywhere",
         Outcome.RETRIED: "retried: sent through again",
     }.get(outcome or "", f"{outcome or 'undecided'}: nothing placed")

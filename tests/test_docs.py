@@ -65,7 +65,8 @@ class StackPageTests(unittest.TestCase):
 
     def test_every_choice_is_named(self):
         table = rows("stack.md", "`preprocess`")
-        for key, choices in (("staging", settings.STAGING_MODES), ("first_scan", settings.FIRST_SCANS)):
+        for key, choices in (("staging", settings.STAGING_MODES), ("first_scan", settings.FIRST_SCANS),
+                             ("hash", settings.HASHES)):
             for choice in choices:
                 self.assertIn(f'`"{choice}"`', " | ".join(table[key]))
         kinds = rows("stack.md", "The three kinds")
@@ -131,6 +132,13 @@ class SpecPageTests(unittest.TestCase):
         for module, name in named:
             if name not in ("py", "md"):
                 self.assertTrue(hasattr(importlib.import_module(f"hopper.spec.{module}"), name), f"{module}.{name}")
+
+
+class DesignTests(unittest.TestCase):
+    def test_every_table_is_in_the_design(self):
+        schema = (helpers.REPO / "hopper" / "schema.sql").read_text()
+        self.assertEqual(sorted(rows("design.md", "What the database keeps")),
+                         sorted(re.findall(r"^CREATE TABLE (\w+)", schema, re.MULTILINE)))
 
 
 class LinkTests(unittest.TestCase):

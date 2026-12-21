@@ -116,10 +116,13 @@ only through `db.py`.
 | Module | Responsible for |
 |---|---|
 | `spec` | what a hopper and a stack are ([the spec](spec.md)), shared with hopper-yard and hop; no disk, no Docker, nothing else of hopper's. `contract`: a hopper, read from its environment and written back. `settings`: what tunes it, and every default. `folders`: where its folders are. `move`: move's rules. `manifest`: `hopper.toml`. `graph`: how hoppers join. `stack`: a stack as JSON ([stack](stack.md)) |
+| `given` | what a hopper is told: its `config.json`, if it has one, under the container's variables; and what's kept of that, with no secret in it |
 | `config` | the environment into one `Config`, the spec's hopper as it runs; unknown `HOPPER_` variables are errors |
 | `user` | starting as root: the links, the data folder, then becoming PUID:PGID |
 | `fsops` | walking, reflinks, placing without overwriting, identity (inode + generation), links |
+| `content` | telling files apart by what's in them: fingerprints, the hash a file carries, comparing without reading twice |
 | `model`, `db`, `schema.sql` | the records, and every SQL statement |
+| `old` | reading what a database from before schema 4 says |
 | `setup` | putting the processor and steps in place before anything runs: `data/process`, `data/postprocess`, from hopper's own, repositories or folders |
 | `repo` | hopper's clones of repositories, and a token for them |
 | `scripts` | what a job runs, from what setup put in place; the `#!` line, checksums |
@@ -132,6 +135,7 @@ only through `db.py`.
 | `publisher` | deciding each file's outcome and carrying it out; dry-run reports |
 | `builtins` | the `delete` and `cleanup` steps |
 | `post` | the CHANGES file, and noting leftovers a step deleted |
+| `hasher` | hashing files in the hopper's spare time (`HOPPER_HASH=greedy`) |
 | `lifecycle` | taking a job from start to finish, one step per call; recovery after a restart |
 | `revert` | taking what a finished job placed back out, raw, into its unprocessed folder |
 | `controls`, `inbox` | requests from the CLI and the web UI |
@@ -291,6 +295,7 @@ carry the hopper's name, so hoppers can share an unprocessed folder.
 
 **Sorting by hand is noticed.** The unprocessed folder is yours: you sort
 what's there by hand, by moving a file where it belongs or deleting it.
+Or another hopper watches it, and tries what this one couldn't do.
 Every five minutes the hopper looks for the files its finished jobs left
 there, and records each one that's gone as **cleared** (a file the processor
 made, `extra-cleared`), rewrites the job's `why.txt` and removes the job's
@@ -406,6 +411,27 @@ or five hundred (`tests/test_manager.py`, `CommitTests`).
 logged, alerted once, shown as its status, and it rests for a scan
 interval. A crash would become a restart loop under Docker.
 
+**A file is known by its content, when that's cheap.** Two hashes, each for its own job. The
+**fingerprint**, of a file's first and last MiB, is taken whenever a job takes a file: a few
+milliseconds, and it shows whether a file has changed since, but never that two are the same.
+The **sha256** proves that, and costs reading all of it, so when it's taken is a setting
+([hashing](parameters.md#hashing)). It saves work and is never needed: a comparison
+without one reads the bytes, as before. The file carries it (an extended attribute), so it
+goes from hopper to hopper and outlives any database, and it's believed only while the file's
+size, time and fingerprint still fit. Greedy's reading is done in the loop, a slice a turn, in turns
+with nothing better to do, not by a second process: there's still one writer, and nothing
+to keep in step.
+
+**A duplicate is always proven**, by two hashes or by every byte, because `delete` may take the
+original away next. And `delete` checks the original again: its inode and generation, size and
+time, and if anything else has touched it (a tag rewritten in place with the time put back), its
+fingerprint.
+
+**A hopper keeps no secret.** It's told them in its environment, and what it writes down about
+itself (its database, `config.json`) has only their names. It can't tell which of its
+variables are secrets, so without a file that says which are references, nothing that isn't
+one of its own settings is written down at all.
+
 **One writer.** Only the manager changes files, the database or Docker. The
 CLI and the web UI read through `view` and ask through request files. The
 database uses SQLite's rollback journal, not WAL, so a reader on a
@@ -496,25 +522,48 @@ a static folder of unsorted files processes it. A new hopper starts as
 
 ## What the database keeps
 
+**Each fact is in one place.** What can be worked out isn't stored: how many files a job
+placed is counted, and where it placed them is its configuration's output folder.
+
 | Table | One row per | Holds |
 |---|---|---|
-| `state` | (one row) | paused, status in a word, reset time and mode |
-| `files` | file ever seen in the input folder | path, inode, size, mtime, state (`waiting`, `in_job`, `handled`, `gone`) |
-| `jobs` | job or dry run | name, kind and number, state, attempt, the processor by name, its arguments, and the checksum of its folder, exit code, reason, progress, counts |
-| `job_files` | input of a job | original inode, the copy's inode and generation, outcome, where it ended up, why, when `delete` removed its original, when revert took it back and from where |
-| `job_extras` | file a processor made | outcome, where it ended up, why, its identity as placed, when revert took it back and from where |
+| `kv` | small fact | schema version, the hopper's id, when it last started |
+| `state` | (one row) | paused, status in a word, reset time and mode, the configuration it runs with now |
+| `configs` | configuration it has run with | the hopper as JSON ([stack](stack.md)), hopper's version, the checksum of the processor's folder, what setup found (its commits, `consumes`), first used |
+| `files` | arrival in the input folder | path, inode and generation, size, times, fingerprint, sha256 once it's known, state (`waiting`, `in_job`, `handled`, `gone`; `dry` for one a dry run read), when `delete` removed it |
+| `jobs` | job or dry run | name, kind and number, its configuration, state, attempt, exit code, reason, progress; what it ran, when that isn't its configuration's processor |
+| `job_files` | file a job took, or its processor made | the file, the copy's inode and generation, where it was to go, what was decided. Then where it is now: outcome, path, how it came to that, when revert took it back and from where |
+| `reasons` | thing said about why a file was set aside | who said it (a job, or whoever reverted it), when, the words. Only ever added to |
+| `outcomes` | word for what can become of a file | what it means |
 | `post_runs` | postprocess step run | exit code, reason |
 | `history` | event | the timeline `hopper history` shows |
-| `kv` | small fact | schema version, the hopper's id, the config snapshot for the web UI |
+
+`manifest` is a view, not a table: `job_files` with the file each one was. `SELECT * FROM
+manifest WHERE job_id = 17` is everything a job did, and CHANGES and `why.txt` are printouts
+of it.
+
+**A row per arrival.** A new file under a known path has a row of its own, and the one before
+is gone. Once a job takes a file its row doesn't change any more, so what the job worked on stays
+on record, however the file is edited or replaced afterwards.
+
+**What was decided, and what has happened since, are apart.** A leftover you've sorted by hand
+is still `unprocessed` by decision and `cleared` by now, and the reason it was set aside is still
+there. The processor says why, hopper says what happened.
+
+**A job knows what it ran with.** Its configuration's row has its folders, so a job from
+before you changed them is reverted, retried and looked for where its files are.
 
 Schema changes: bump `SCHEMA_VERSION`, add a function to `MIGRATIONS` in
 `db.py`, update `schema.sql`, and test the upgrade (`tests/test_db.py`
 shows how). A live database must upgrade in place, never be recreated:
-every schema so far upgrades to the current one (3), and old jobs keep their
-names so they match the folders already in the unprocessed folder. An extra
+every schema so far upgrades to the current one (4), and old jobs keep their
+names so they match the folders already in the unprocessed folder. The database is kept as it
+was first (`hopper.db.v3`): an older hopper can still read that one. What
+was never written down isn't made up: a job from before schema 4 has a configuration only if
+it ran what the hopper's last one says, and an extra
 placed before schema 3 has no identity on record, so revert leaves it and
-says so. The web UI reads databases one schema older (shown, with a note)
-or the same; a newer one it only draws.
+says so. The web UI reads databases of its own schema; a newer one, or one from before
+schema 4, it only draws.
 
 ## Open questions
 

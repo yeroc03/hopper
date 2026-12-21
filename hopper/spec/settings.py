@@ -23,6 +23,8 @@ from .contract import ContractError
 
 STAGING_MODES = ("reflink", "reflink-or-copy", "copy")
 FIRST_SCANS = ("now", "all")    # what's already there the first time: seen, or new
+GREEDY, LAZY, NO_HASH = "greedy", "lazy", "none"
+HASHES = (GREEDY, LAZY, NO_HASH)        # when files are hashed: each arrival, when read anyway, never
 
 # Files that are still being written. A folder holding one of these that is
 # still growing isn't quiet yet. Syncthing, browsers and torrent clients.
@@ -66,10 +68,12 @@ def _first_scan(raw: str, variable: str) -> str:
     return raw
 
 
-def _staging(raw: str, variable: str) -> str:
-    if raw not in STAGING_MODES:
-        raise ContractError(f"{variable} must be one of {', '.join(STAGING_MODES)}, not {raw!r}")
-    return raw
+def _one_of(choices: Tuple[str, ...]) -> Callable[[str, str], str]:
+    def read(raw: str, variable: str) -> str:
+        if raw not in choices:
+            raise ContractError(f"{variable} must be one of {', '.join(choices)}, not {raw!r}")
+        return raw
+    return read
 
 
 # -- the table ---------------------------------------------------------------------------------
@@ -92,10 +96,12 @@ SETTINGS = (
             "--stalled"),
     Setting("HOPPER_SCAN_SECONDS", "scan_seconds", 30, _number(1), PREPROCESS, "scan_seconds", 1, "--scan"),
     Setting("HOPPER_MAX_FILES", "max_files", 500, _number(1), PREPROCESS, "max_files", None, "--max-files"),
-    Setting("HOPPER_STAGING", "staging", "reflink-or-copy", _staging, PREPROCESS, "staging", None, "--staging"),
+    Setting("HOPPER_STAGING", "staging", "reflink-or-copy", _one_of(STAGING_MODES), PREPROCESS, "staging", None,
+            "--staging"),
     Setting("HOPPER_FIRST_SCAN", "first_scan", "now", _first_scan, PREPROCESS, "first_scan", None, "--first-scan"),
     Setting("HOPPER_TEMP_PATTERNS", "temp_patterns", TEMP_PATTERNS, _words, PREPROCESS, "temp_patterns", None,
             "--temp-patterns"),
+    Setting("HOPPER_HASH", "hash", LAZY, _one_of(HASHES), PREPROCESS, "hash", None, "--hash"),
     Setting("HOPPER_PROCESS_TIMEOUT_MINUTES", "process_timeout_minutes", 120, _number(0), PROCESS,
             "timeout_seconds", 60),                                                     # 0: no limit
     Setting("HOPPER_MAX_ATTEMPTS", "max_attempts", 2, _number(1), PROCESS, "max_attempts"),
@@ -104,6 +110,7 @@ SETTINGS = (
     Setting("HOPPER_GIT_TOKEN_FILE", "git_token_file", None, _text, CONTAINER),
     Setting("HOPPER_DATA_DIR", "data_dir", "/data", _text, CONTAINER),
     Setting("HOPPER_LIBRARY_DIR", "library_dir", "/usr/share/hopper", _text, CONTAINER),
+    Setting("HOPPER_CONFIG_DIR", "config_dir", "/config", _text, CONTAINER),
 )
 # Not settings: what a hopper reads from its environment and never keeps. The token
 # for repositories, itself, so it can sit in the stack's env file with the other secrets.

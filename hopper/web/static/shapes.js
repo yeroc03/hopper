@@ -261,8 +261,9 @@ const Board = (() => {
   }
 
   function stateLine(h) {
+    if (h?.newer) return ["newer than this web UI", "bad"];
+    if (h?.older) return ["restart it to upgrade", "bad"];
     if (!h || h.error) return ["can't read it", "bad"];
-    if (h.newer) return ["newer than this web UI", "bad"];
     if (!h.heartbeat?.up) return [h.heartbeat?.at ? "not running" : "never started", "bad"];
     const job = h.active_job;
     if (job) return [`${job.name}: ${job.state}${job.progress ? `, ${job.progress}` : ""}`, "busy"];

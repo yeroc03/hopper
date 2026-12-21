@@ -15,17 +15,18 @@ how they connect, and nothing needs to: their folders do, read by the spec's gra
   file with the inode of its copy (``staged_inode``); the next hopper takes that
   file and records the inode it found (``inode``). So the upstream job is the one
   that placed the file at that path with that inode, and the downstream job the
-  one that took it, matched across the two databases.
+  one that took it, matched across the two databases. The same goes for a hopper
+  that takes what another sets aside: a file neither could place has a reason from
+  each, in the order they tried.
 - **problems**: two hoppers with one name (the second is left out: names are how
   jobs are named), hoppers in a circle (a file would go round for ever), and
   hoppers whose database is older or newer than this code.
 
 The web UI runs from an image of its own, so it can be older or newer than
-the hoppers it reads. A hopper with an older database (not restarted since an
-upgrade) is read as it is: its jobs can't be reverted or followed until it
-restarts. A hopper with a newer database is drawn in its lane, from its config
-snapshot (the ``kv`` table, which every version has), and nothing else of it
-is read: this code doesn't know that schema. Update the web UI.
+the hoppers it reads. Either way the hopper is drawn in its lane, from what it says
+it is, and nothing else of it is read, if this code doesn't know its database: a
+newer one (update the web UI), or one from before schema 4 (it's upgraded when
+the hopper restarts).
 
 Everything here only reads, through ``hopper.view``. Paths are the hoppers' own
 (NAS paths): the UI never needs the shares, so they're compared as text,
@@ -44,7 +45,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 from . import view
 from .db import SCHEMA_VERSION, DatabaseError
 from .spec import contract
-from .spec.graph import OUTPUT, Graph, Node, folder_id, hopper_id
+from .spec.graph import OUTPUT, UNPROCESSED, Graph, Node, folder_id, hopper_id
 
 Data = Dict[str, Any]
 
@@ -60,6 +61,7 @@ class Member:
     unprocessed: Optional[str] = None
     schema: int = 0
     process: Optional[contract.Command] = None      # what it runs; None when this code can't read it
+    old: bool = False                               # its database is from before this code can read
 
     @property
     def newer(self) -> bool:
@@ -67,18 +69,29 @@ class Member:
         return self.schema > SCHEMA_VERSION
 
     def check(self) -> None:
-        """Raise NewerError if this code can't read the hopper's database."""
+        """Raise UnreadError if this code can't read the hopper's database."""
         if self.newer:
             raise NewerError(f"{self.name} runs a newer hopper (schema {self.schema}) than "
                              f"this web UI ({SCHEMA_VERSION}): update the web UI's image")
+        if self.old:
+            raise OlderError(f"{self.name} hasn't started with this version of hopper yet (its database is "
+                             f"schema {self.schema}, this is {SCHEMA_VERSION}): restart it")
 
     def open(self) -> view.Hopper:
         self.check()
         return view.Hopper(self.data_dir)
 
 
-class NewerError(DatabaseError):
-    """A hopper's database is newer than this code: it isn't read."""
+class UnreadError(DatabaseError):
+    """A hopper's database isn't one this code knows: it isn't read."""
+
+
+class NewerError(UnreadError):
+    """It's newer than this code."""
+
+
+class OlderError(UnreadError):
+    """It's from before this code can read, and is upgraded when the hopper restarts."""
 
 
 @dataclass
@@ -106,10 +119,8 @@ def load(root: Path) -> Group:
     for data_dir in view.discover(group.root):
         try:
             with view.Hopper(data_dir) as h:
-                folders = h.config
-                m = Member(h.name, data_dir, h.id, folders.get("input_dir"),
-                           folders.get("output_dir"), folders.get("unprocessed_dir"),
-                           h.db.version(), view.command(h))
+                m = Member(h.name, data_dir, h.id, h.folders["input"], h.folders["output"], h.folders["unprocessed"],
+                           h.schema, h.hopper.process if h.hopper else None, h.is_old)
         except (DatabaseError, sqlite3.Error, OSError, ValueError) as exc:
             group.problems.append({"kind": "unreadable", "hoppers": [],
                                    "message": f"can't read {data_dir}: {exc}"})
@@ -127,7 +138,7 @@ def load(root: Path) -> Group:
                 "kind": "old", "hoppers": [m.name],
                 "message": f"{m.name} hasn't started with this version yet (its database is "
                            f"schema {m.schema}, this is {SCHEMA_VERSION}): restart it to "
-                           "revert its jobs and follow its files"})
+                           "see its jobs"})
         elif m.newer:
             group.problems.append({
                 "kind": "new", "hoppers": [m.name],
@@ -157,6 +168,12 @@ def upstream(group: Group, m: Member) -> List[Tuple[Member, str]]:
     """The hoppers that place what this one takes, each with m's input inside its output."""
     return [(group.members[e.feeder], e.within) for e in group.graph.feeding(m.name)
             if e.kind == OUTPUT and e.feeder != m.name]
+
+
+def fallbacks(group: Group, m: Member) -> List[Member]:
+    """The hoppers that take what this one sets aside."""
+    return [group.members[e.taker] for e in group.graph.fed_by(m.name)
+            if e.kind == UNPROCESSED and e.taker != m.name]
 
 
 def _label(path: str) -> str:
@@ -204,7 +221,7 @@ def board(group: Group, now: Optional[float] = None, recent: int = 8) -> Data:
                            for e in view.history(h, limit=recent)["events"]]
         except (DatabaseError, sqlite3.Error, OSError) as exc:
             hoppers[m.name] = {"name": m.name, "error": str(exc),
-                               "newer": isinstance(exc, NewerError)}
+                               "newer": isinstance(exc, NewerError), "older": isinstance(exc, OlderError)}
     return {"group": group.name, "root": str(group.root), "hoppers": hoppers,
             "lanes": lanes(group), "problems": group.problems,
             "recent": _newest(events, recent)}
@@ -221,21 +238,33 @@ def _came_from(group: Group, m: Member, path: str, inode: Optional[int]) -> List
         rel = f"{q}/{path}" if q else path
         for hit in _safely(u, lambda h: view.placed_as(h, rel, inode)):
             found.append({"hopper": u.name, **hit})
+    for u in group.members.values():
+        if m in fallbacks(group, u):
+            for hit in _safely(u, lambda h: view.set_aside_as(h, path, inode)):
+                found.append({"hopper": u.name, **hit})
     return found
 
 
-def _went_to(group: Group, m: Member, final_path: Optional[str],
-             inode: Optional[int]) -> List[Data]:
-    """The downstream jobs that took this placed file (path in m's output folder)."""
-    if final_path is None or inode is None:
+def _went_to(group: Group, m: Member, row: Data, kind: str = "file") -> List[Data]:
+    """The downstream jobs that took one of a job's files (a row of view.job's): from where it was
+    placed, in m's output folder, or from where it was set aside."""
+    inode = row.get("inode" if kind == "extra" else "staged_inode")
+    path = row.get("final_path")
+    placed = row.get("reverted_from") if row.get("reverted") else (
+        path if row.get("outcome") == "processed" else None)
+    if inode is None:
         return []
     found = []
-    for d, q in downstream(group, m):
-        if q and not final_path.startswith(q + "/"):
+    for d, q in downstream(group, m) if placed else []:
+        if q and not placed.startswith(q + "/"):
             continue
-        rel = final_path[len(q) + 1:] if q else final_path
+        rel = placed[len(q) + 1:] if q else placed
         for hit in _safely(d, lambda h: view.taken_by(h, rel, inode)):
             found.append({"hopper": d.name, **hit})
+    if path and row.get("outcome") in ("unprocessed", "cleared", "trashed"):
+        for d in fallbacks(group, m):
+            for hit in _safely(d, lambda h: view.taken_by(h, path, inode)):
+                found.append({"hopper": d.name, **hit})
     return found
 
 
@@ -251,17 +280,10 @@ def _safely(m: Member, read) -> List[Data]:
 def trail(group: Group, m: Member, job: Data) -> Data:
     """One step up and down for each of a job's files (view.job's result): {path: {...}} for
     inputs, and for the extras its script made."""
-    files, extras = {}, {}
-    for f in job.get("files") or []:
-        placed = f.get("reverted_from") if f.get("reverted") else (
-            f.get("final_path") if f.get("outcome") == "processed" else None)
-        files[f["path"]] = {"from": _came_from(group, m, f["path"], f.get("inode")),
-                            "to": _went_to(group, m, placed, f.get("staged_inode"))}
-    for x in job.get("extras") or []:
-        placed = x.get("reverted_from") if x.get("reverted") else (
-            x.get("final_path") if x.get("outcome") == "processed" else None)
-        extras[x["path"]] = {"from": [], "to": _went_to(group, m, placed, x.get("inode"))}
-    return {"files": files, "extras": extras}
+    return {"files": {f["path"]: {"from": _came_from(group, m, f["path"], f.get("inode")),
+                                  "to": _went_to(group, m, f)} for f in job.get("files") or []},
+            "extras": {x["path"]: {"from": [], "to": _went_to(group, m, x, "extra")}
+                       for x in job.get("extras") or []}}
 
 
 def follow(group: Group, name: str, job_name: str, path: str, kind: str = "file") -> List[Data]:
@@ -280,7 +302,7 @@ def follow(group: Group, name: str, job_name: str, path: str, kind: str = "file"
             row = next((r for r in rows if r["path"] == p), None)
             return None if row is None else {"hopper": m.name, "job": j["name"], "kind": k,
                                              "state": j["state"], "finished_at": j["finished_at"],
-                                             "folders": {"input": m.input, "output": m.output},
+                                             "folders": j["folders"],
                                              **row}
         try:
             with m.open() as h:
@@ -311,10 +333,7 @@ def follow(group: Group, name: str, job_name: str, path: str, kind: str = "file"
     # Down: who took what this job placed.
     m, cur = first, here
     while True:
-        placed = cur.get("reverted_from") if cur.get("reverted") else (
-            cur.get("final_path") if cur.get("outcome") == "processed" else None)
-        ident = cur.get("staged_inode") if cur["kind"] == "file" else cur.get("inode")
-        downs = _went_to(group, m, placed, ident)
+        downs = _went_to(group, m, cur, cur["kind"])
         if not downs:
             break
         d = downs[0]

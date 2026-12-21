@@ -11,7 +11,8 @@ every scan until all three are done. Once a second it:
    has been quiet for ``quiet_seconds``, starts the next job;
 3. every few minutes, notes the leftovers you've taken out of the
    unprocessed folder by hand (``Post.cleared``);
-4. writes a heartbeat, so ``hopper health`` and the web UI can tell it's alive.
+4. with ``HOPPER_HASH=greedy``, spends a moment hashing files (``hasher``);
+5. writes a heartbeat, so ``hopper health`` and the web UI can tell it's alive.
 
 The rules it keeps:
 
@@ -39,19 +40,19 @@ import os
 import secrets
 import signal
 import time
-from dataclasses import asdict
-from pathlib import Path
 from typing import Callable, Dict, Optional
 
-from . import __version__, fsops, inbox, scripts
+from . import __version__, fsops, given, inbox, scripts
 from .setup import SetupError, setup
 from .alerts import Alerts
 from .config import Config
 from .controls import Controls
 from .db import Database
+from .hasher import Hasher
 from .inventory import Inventory
 from .lifecycle import Lifecycle
 from .model import FileState, JobState
+from .spec import stack
 
 log = logging.getLogger("hopper")
 
@@ -85,8 +86,12 @@ def hopper_id(db: Database) -> str:
 
 class Manager:
     def __init__(self, cfg: Config, clock: Callable[[], float] = time.time,
-                 env: Optional[Dict[str, str]] = None, alerts: Optional[Alerts] = None):
+                 env: Optional[Dict[str, str]] = None, alerts: Optional[Alerts] = None,
+                 told: Optional[given.Given] = None):
+        """told: what the hopper was given (``given.read``), when that was more than env."""
         self.cfg = cfg
+        self.told = told or given.Given(dict(os.environ if env is None else env))
+        env = self.told.env
         self.clock = clock
         cfg.data_dir.mkdir(parents=True, exist_ok=True)
         self.db = Database(cfg.database, clock=clock)
@@ -95,6 +100,7 @@ class Manager:
         self.inventory = Inventory(self.db, cfg, clock)
         self.lifecycle = Lifecycle(cfg, self.db, self.alerts, clock, env, hopper_id=self.id,
                                    beat=self.beat)
+        self.hasher = Hasher(self.db, cfg, clock, beat=self.beat)
         self.controls = Controls(cfg, self.db, self.inventory, self.lifecycle,
                                  ready=lambda: self.ready)
         self.lock_fd: Optional[int] = None
@@ -105,7 +111,7 @@ class Manager:
         self.last_heartbeat = 0.0
         self.last_tidy = 0.0
         self.stopping = False
-        self.env = dict(os.environ if env is None else env)
+        self.env = env
 
     def _alert_history(self, title: str, message: str) -> None:
         self.db.history.add("alert", None, f"{title}: {message}")
@@ -113,13 +119,21 @@ class Manager:
     # -- the loop -----------------------------------------------------------------------------
 
     def start(self) -> None:
-        """Record who we are, for status and the web UI."""
-        snapshot = {"version": __version__, "id": self.id, "config": snapshot_of(self.cfg)}
-        self.db.kv.set("config", json.dumps(snapshot, sort_keys=True))
+        """Record who we are: for status and the web UI, and for the jobs that run from here on."""
+        hopper = given.record(self.told)
+        item = {key: value for key, value in stack.item(hopper).items() if key != "docker"}
+        self.db.configs.started_with(stack.line(item), __version__, self.cfg.process.written)
         self.db.kv.set("started_at", self.db.now())
-        self.db.kv.set("version", __version__)
         self.db.history.add("started", None, f"hopper {__version__}, {self.cfg.name} watching "
                             f"{self.cfg.input_dir}")
+        for note in self.told.notes:
+            self.db.history.add("configured", None, note)
+            log.info("%s: %s", self.cfg.name, note)
+        # The same, for people and for whoever wants to compare it with what they deployed.
+        path = self.cfg.data_dir / given.FILE
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text(stack.write(stack.Stack(self.told.stack or self.cfg.name, (hopper,))))
+        os.replace(tmp, path)
         log.info("hopper %s (%s) started, watching %s", __version__, self.cfg.name,
                  self.cfg.input_dir)
 
@@ -159,6 +173,7 @@ class Manager:
 
     def shutdown(self) -> None:
         self.lifecycle.shutdown()
+        self.hasher.close()
         if self.lock_fd is not None:
             os.close(self.lock_fd)
             self.lock_fd = None
@@ -195,6 +210,7 @@ class Manager:
         if job is None or job.state in JobState.FINISHED:
             job = self.next_job()
         self.update_status(job)
+        self.hasher.step()                        # nothing better to do: greedy's turn
 
     def setup(self) -> Optional[str]:
         """Put the processor and steps in place (see ``setup``). None if it's done, else
@@ -203,9 +219,9 @@ class Manager:
             done = setup(self.cfg, self.env)
         except SetupError as exc:
             return str(exc)
-        self.db.kv.set("processor", json.dumps({"consumes": done.says["consumes"],
-                                                "needs_docker": done.says["needs"]["docker"],
-                                                "commits": done.commits}, sort_keys=True))
+        self.db.configs.in_place(scripts.checksum(scripts.processor(self.cfg).folder),
+                                 {"consumes": done.says["consumes"],
+                                  "needs_docker": done.says["needs"]["docker"], "commits": done.commits})
         for note in done.notes:
             self.db.history.add("set up", None, note)
             log.info("%s: %s", self.cfg.name, note)
@@ -354,23 +370,3 @@ class Manager:
         if now - self.last_tidy > 3600:
             self.last_tidy = now
             inbox.tidy(self.cfg.requests_dir)      # by the files' own times
-
-
-def snapshot_of(cfg: Config) -> dict:
-    """The config as the database keeps it for the web UI and hopper check: folders as
-    paths, the processor and steps as they're written (contract.read_process and
-    read_postprocess read them back)."""
-    data = _jsonable(asdict(cfg))
-    data["process"] = cfg.process.label
-    data["postprocess"] = [step.label for step in cfg.postprocess]
-    return data
-
-
-def _jsonable(data):
-    if isinstance(data, dict):
-        return {k: _jsonable(v) for k, v in data.items()}
-    if isinstance(data, (list, tuple)):
-        return [_jsonable(v) for v in data]
-    if isinstance(data, Path):
-        return str(data)
-    return data

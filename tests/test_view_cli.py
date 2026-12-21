@@ -3,12 +3,12 @@ import contextlib
 import os
 import io
 import json
-import sqlite3
 import unittest
 
 from helpers import MOVE, Env
 
 from hopper import cli, inbox, view
+from hopper.spec import contract, stack
 
 
 def run_cli(*argv):
@@ -46,19 +46,17 @@ class ViewTests(unittest.TestCase):
         json.dumps(data)                        # all plain data
 
     def test_a_processor_by_its_name_where_it_s_from_and_what_it_says(self):
-        cfg = json.loads(self.env.db.kv.get("config"))
-        cfg["config"]["process"] = "https://gitea.lan/hopper-processor/ffmpeg.git@v1 -crf 30"
-        cfg["config"]["postprocess"] = ["cleanup", "https://gitea.lan/hopper-postprocessor/print.git x"]
-        about = {"consumes": True, "needs_docker": True,
-                 "commits": {"https://gitea.lan/hopper-processor/ffmpeg.git@v1": "3f9c2a1"}}
-        with sqlite3.connect(self.env.data / "hopper.db") as db:
-            db.execute("UPDATE kv SET value = ? WHERE key = 'config'", (json.dumps(cfg),))
-            db.execute("INSERT OR REPLACE INTO kv (key, value) VALUES ('processor', ?)",
-                       (json.dumps(about),))
+        written = "https://gitea.lan/hopper-processor/ffmpeg.git@v1 -crf 30"
+        hopper = contract.read({**{k: v for k, v in self.env.env.items() if k in contract.SHAPE},
+                                "HOPPER_PROCESS": written,
+                                "HOPPER_POSTPROCESS": "cleanup; https://gitea.lan/hopper-postprocessor/print.git x"})
+        self.env.db.configs.started_with(stack.line(stack.item(hopper)), "9.9.9", "")
+        self.env.db.configs.in_place("c0de", {"consumes": True, "needs_docker": True, "commits": {
+            "https://gitea.lan/hopper-processor/ffmpeg.git@v1": "3f9c2a1"}})
         with view.Hopper(self.env.data) as h:
             data = view.status(h, now=self.env.clock())
         self.assertEqual(data["process"], {
-            "label": "ffmpeg -crf 30", "written": cfg["config"]["process"], "name": "ffmpeg",
+            "label": "ffmpeg -crf 30", "written": written, "name": "ffmpeg",
             "kind": "git", "source": "https://gitea.lan/hopper-processor/ffmpeg.git@v1",
             "consumes": True, "commit": "3f9c2a1"})
         self.assertEqual([(s["label"], s["kind"]) for s in data["postprocess"]],

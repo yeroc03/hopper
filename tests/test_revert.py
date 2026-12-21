@@ -44,13 +44,13 @@ class RevertTests(unittest.TestCase):
         self.assertEqual((left["Rel/a.mkv"], left["Rel/b.srt"]), ("a", "b"))
         self.assertIn("was a.mkv in the output folder", left["why.txt"])
         self.assertEqual(env.files(env.watch), {"Rel/a.mkv": "a", "Rel/b.srt": "b"})  # untouched
-        rows = {f.path: f for f in env.db.job_files.for_job(job.id)}
-        self.assertEqual((rows["Rel/a.mkv"].outcome, rows["Rel/a.mkv"].final_path,
+        rows = {f.path: f for f in env.db.passes.taken(job.id)}
+        self.assertEqual((rows["Rel/a.mkv"].outcome, rows["Rel/a.mkv"].current_path,
                           rows["Rel/a.mkv"].reverted_from),
                          (Outcome.UNPROCESSED, "movies-0001/Rel/a.mkv", "a.mkv"))
-        self.assertIsNotNone(rows["Rel/a.mkv"].reverted)
+        self.assertIsNotNone(rows["Rel/a.mkv"].reverted_at)
         self.assertIn("reverted by test", rows["Rel/a.mkv"].reason)
-        self.assertEqual(env.db.jobs.get(job.id).counts_dict, {"unprocessed": 2})
+        self.assertEqual(env.db.passes.counts(job), {"unprocessed": 2})
         changes = (env.data / "changes" / f"{job.name}.tsv").read_text()
         self.assertIn("unprocessed\tRel/a.mkv\tRel/a.mkv", changes)
         self.assertEqual([e.event for e in env.db.history.recent(limit=2)],
@@ -179,7 +179,7 @@ mv "$1/poster.jpg" "$2/Movie/poster.jpg"
         env.drop("poster.jpg", "poster")
         job = env.process()
         self.assertEqual(env.outcomes(job)["movie.mov"][0], Outcome.CONSUMED)
-        self.assertIsNotNone(env.db.extras.for_job(job.id)[0].inode)      # kept as placed
+        self.assertIsNotNone(env.db.passes.made(job.id)[0].inode)      # kept as placed
         answer = ask(env, "revert", job=job.name)
         self.assertTrue(answer["ok"], answer)
         self.assertEqual(plan(answer), {
@@ -193,9 +193,9 @@ mv "$1/poster.jpg" "$2/Movie/poster.jpg"
         left = env.files(env.unprocessed / job.name)
         self.assertEqual((left["movie.mov"], left["poster.jpg"],
                           left["_extras/Movie/movie.av1.mkv"]), ("source", "poster", "encoded\n"))
-        x = env.db.extras.for_job(job.id)[0]
+        x = env.db.passes.made(job.id)[0]
         self.assertEqual((x.outcome, x.reverted_from), (Outcome.UNPROCESSED, "Movie/movie.av1.mkv"))
-        self.assertEqual(env.db.jobs.get(job.id).counts_dict,
+        self.assertEqual(env.db.passes.counts(job),
                          {"unprocessed": 2, "extra unprocessed": 1})
 
     def test_a_branch_of_the_output_stays_when_it_empties(self):
@@ -339,6 +339,11 @@ class InterruptedRevertTests(unittest.TestCase):
         env.drop("b.mkv", "b")
         self.job = env.process()
 
+    def mark(self):
+        """a.mkv is about to be reverted: on record, before it moves."""
+        [a] = [p for p in self.env.db.passes.taken(self.job.id) if p.path == "a.mkv"]
+        self.env.db.passes.reverting(a.id, "movies-0001/a.mkv", "a.mkv")
+
     def restart(self):
         self.env.manager.shutdown()
         self.env.start()
@@ -346,7 +351,7 @@ class InterruptedRevertTests(unittest.TestCase):
 
     def test_recorded_but_not_moved(self):
         env, job = self.env, self.job
-        env.db.job_files.set_reverting(job.id, "a.mkv", "movies-0001/a.mkv", "a.mkv")
+        self.mark()
         self.restart()
         self.assertEqual(env.files(env.processed), {"b.mkv": "b"})
         self.assertEqual(env.files(env.unprocessed / job.name)["a.mkv"], "a")
@@ -354,7 +359,7 @@ class InterruptedRevertTests(unittest.TestCase):
 
     def test_cut_off_between_link_and_unlink(self):
         env, job = self.env, self.job
-        env.db.job_files.set_reverting(job.id, "a.mkv", "movies-0001/a.mkv", "a.mkv")
+        self.mark()
         (env.unprocessed / job.name).mkdir(parents=True)
         os.link(env.processed / "a.mkv", env.unprocessed / job.name / "a.mkv")
         self.restart()
@@ -364,7 +369,7 @@ class InterruptedRevertTests(unittest.TestCase):
 
     def test_someone_else_s_file_at_the_destination_is_never_taken_for_ours(self):
         env, job = self.env, self.job
-        env.db.job_files.set_reverting(job.id, "a.mkv", "movies-0001/a.mkv", "a.mkv")
+        self.mark()
         (env.unprocessed / job.name).mkdir(parents=True)
         (env.unprocessed / job.name / "a.mkv").write_text("not ours")
         self.restart()
@@ -374,11 +379,11 @@ class InterruptedRevertTests(unittest.TestCase):
 
     def test_the_file_left_the_library_in_between(self):
         env, job = self.env, self.job
-        env.db.job_files.set_reverting(job.id, "a.mkv", "movies-0001/a.mkv", "a.mkv")
+        self.mark()
         os.rename(env.processed / "a.mkv", env.processed / "elsewhere.mkv")
         self.restart()
         self.assertEqual(env.outcomes(job)["a.mkv"], (Outcome.PROCESSED, "a.mkv"))   # as it was
-        self.assertIsNone(env.db.job_files.for_job(job.id)[0].reverted_from)
+        self.assertIsNone(env.db.passes.taken(job.id)[0].reverted_from)
 
 
 class StartTests(unittest.TestCase):
@@ -445,12 +450,11 @@ class FromVersionTwoTests(unittest.TestCase):
         db = Database(path)
         self.addCleanup(db.close)
         self.assertEqual(db.version(), dbmod.SCHEMA_VERSION)
-        x = db.extras.for_job(4)[0]
-        self.assertEqual((x.path, x.inode, x.reverted), ("poster.jpg", None, None))
-        db.extras.add(4, "poster.jpg", Outcome.PROCESSED, None, "poster.jpg")   # upsert keeps
-        db.extras.identify(4, "poster.jpg", 12, 1)
-        db.extras.add(4, "poster.jpg", Outcome.DUPLICATE, "same", "poster.jpg")
-        self.assertEqual(db.extras.for_job(4)[0].inode, 12)
+        x = db.passes.made(4)[0]
+        self.assertEqual((x.path, x.inode, x.reverted_at), ("poster.jpg", None, None))
+        self.assertEqual(db.passes.make(4, "poster.jpg", 12, 1), x.id)          # once, however often
+        self.assertEqual(db.passes.make(4, "poster.jpg"), x.id)
+        self.assertEqual(db.passes.made(4)[0].inode, 12)
 
     def test_an_extra_placed_before_identities_were_kept_is_left(self):
         env = Env(self)
@@ -459,7 +463,8 @@ class FromVersionTwoTests(unittest.TestCase):
         env.tick()
         env.drop("a.mkv", "a")
         job = env.process()
-        env.db.extras.identify(job.id, "poster.jpg", None, None)     # as 0.2 left it
+        env.db.execute("UPDATE job_files SET inode = NULL, generation = NULL "
+                       "WHERE wanted_path = 'poster.jpg'")            # as 0.2 left it
         answer = ask(env, "revert", job=job.name)
         self.assertTrue(answer["ok"])
         self.assertEqual(plan(answer)[("extra", "poster.jpg")][0], "stuck")

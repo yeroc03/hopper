@@ -20,6 +20,7 @@ aren't either, only references to them (${TOKEN}).
 from __future__ import annotations
 
 import difflib
+import hashlib
 import json
 import re
 from dataclasses import astuple, dataclass
@@ -92,6 +93,19 @@ def _item(hopper: Hopper) -> Dict[str, Any]:
     return found
 
 
+def line(item: Mapping[str, Any]) -> str:
+    """One hopper's item on one line: how a hopper keeps the ones it has run as."""
+    return json.dumps(item, ensure_ascii=False)
+
+
+def digest(item: Mapping[str, Any]) -> str:
+    """The sha256 of one hopper's item, all but its docker part: two programs that mean the
+    same hopper have the same digest. How a stack that has drifted from its file is noticed."""
+    said = {key: value for key, value in item.items() if key != "docker"}
+    return hashlib.sha256(json.dumps(said, sort_keys=True, ensure_ascii=False,
+                                     separators=(",", ":")).encode()).hexdigest()
+
+
 def _path(path: str) -> str:
     """A folder as it's written: absolute, and one way only (no slash after it)."""
     if path.startswith("$"):
@@ -151,7 +165,7 @@ def read(text: str) -> Stack:
     for number, one in enumerate(content["hoppers"], 1):
         called = one.get("name") if isinstance(one, dict) and isinstance(one.get("name"), str) else None
         try:
-            found.append(_hopper(one))
+            found.append(hopper(one))
         except ContractError as error:
             raise ContractError(f"{called or f'hopper {number}'}: {error}") from None
     _check_names(content["stack"], [hopper.name for hopper in found])
@@ -167,7 +181,8 @@ def _once(pairs: Sequence[Tuple[str, Any]]) -> Dict[str, Any]:
     return found
 
 
-def _hopper(one: Any) -> Hopper:
+def hopper(one: Any) -> Hopper:
+    """A hopper from its item: what item() made, or one written by hand."""
     if not isinstance(one, dict):
         raise ContractError("a hopper is an object: {\"name\": ..., \"input\": ...}")
     _check_keys(one, HOPPER_KEYS)

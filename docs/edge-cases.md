@@ -58,6 +58,15 @@ that can be revisited.
 
 **Staging and identity**
 
+- *A file edited in place after its job took it*: the job's record is of the file it took, so
+  `delete` leaves the edited one alone, and it isn't new, so it isn't processed (3 above).
+  `retry` sends it through as it is now, as another arrival.
+- *A file replaced in the input folder while its job runs*: the job carries on with the one it
+  took; the new one waits its turn.
+- *A tag rewritten in place, with the size and the time as they were*: `delete` notices
+  something has touched the file, and that its first and last MiB aren't the same: it stays.
+- *A hash that no longer fits its file*: ignored, and the file is read. So is one that can't be
+  read, on a filesystem without attributes, or on a file hopper may not write to.
 - *Inode numbers get reused.* ext4 gives a deleted file's inode number to
   the next new one at once, so an encode replacing its source looked like
   the source, renamed. hopper checks the inode's generation number too
@@ -187,6 +196,9 @@ that can be revisited.
   revert, said so.
 - *Duplicates, leftovers, trashed, cleared and retried files*: nothing was
   placed, so nothing to revert; named explicitly, the plan says why.
+- *A job from before the hopper's folders were changed*: it's reverted where it placed its
+  files, into the unprocessed folder it had then. If those folders aren't mounted any more,
+  it says so.
 - *Extras placed before schema 3* (no identity recorded): left, "move it by hand".
 - *Cut off part way* (a restart, a full disk, a permission): each file is
   recorded as `reverting` before it moves; on restart the manager (or the

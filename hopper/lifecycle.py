@@ -62,7 +62,7 @@ class Lifecycle:
         self.clock = clock
         self.hopper_id = hopper_id
         self.base_env = dict(os.environ if env is None else env)
-        self.stager = Stager(db, cfg, alert=alerts.raise_)
+        self.stager = Stager(db, cfg, alert=alerts.raise_, beat=beat)
         self.publisher = Publisher(db, cfg, beat=beat)
         self.post = Post(db, cfg)
         self.reverter = Reverter(db, cfg, self.post)
@@ -123,14 +123,13 @@ class Lifecycle:
         if not chosen:
             return None
         with self.db.transaction():
-            job = self.db.jobs.create(KIND_JOB, self.cfg.name, process_script=script.name,
-                                      process_args=script.args_json,
-                                      script_sha256=scripts.checksum(script.folder))
+            self.db.configs.in_place(scripts.checksum(script.folder))   # a folder of yours may have changed
+            job = self.db.jobs.create(KIND_JOB, self.cfg.name)
             folder = self.stager.folder_for(job)
             self.db.jobs.update(job.id, folder=str(folder.root))
             for f in chosen:
-                self.db.job_files.add(job.id, f.path, f.inode, f.size, f.mtime_ns)
-            self.db.files.set_state([f.id for f in chosen], FileState.IN_JOB, job.id)
+                self.db.passes.take(job.id, f.id)
+            self.db.files.set_state([f.id for f in chosen], FileState.IN_JOB)
             files = "1 file" if len(chosen) == 1 else f"{len(chosen)} files"
             self.db.history.add("job started", job.name, f"{files}, {_label(script)}")
         job = self.reload(job)
@@ -141,7 +140,7 @@ class Lifecycle:
         """Start a queued dry run."""
         source = Path(job.source) if job.source else self.cfg.input_dir
         try:
-            script = self.resolve(job.command)
+            script = self.resolve(self.asked(job))
             entries = gather(source, self.cfg.temp_patterns, job.file_limit)
         except (scripts.ScriptError, fsops.StagingError, OSError) as exc:
             self.fail_early(job, str(exc))
@@ -151,12 +150,9 @@ class Lifecycle:
             return
         with self.db.transaction():
             folder = self.stager.folder_for(job)
-            self.db.jobs.update(job.id, state=JobState.STAGING, process_script=script.name,
-                                process_args=script.args_json,
-                                script_sha256=scripts.checksum(script.folder),
-                                folder=str(folder.root), source=str(source))
+            self.db.jobs.update(job.id, state=JobState.STAGING, folder=str(folder.root), source=str(source))
             for e in entries:
-                self.db.job_files.add(job.id, e.path, e.inode, e.size, e.mtime_ns)
+                self.db.passes.take(job.id, self.db.files.dry(e.path, e.inode, e.size, e.mtime_ns))
             self.db.history.add("dry run started", job.name,
                                 f"{len(entries)} files from {source}, {_label(script)}")
         self.launch(self.reload(job), script, source)
@@ -181,7 +177,7 @@ class Lifecycle:
                                 state=JobState.PUBLISHING if real else JobState.REPORTING)
             self.db.history.add("staging failed", job.name, str(exc))
             return
-        if not self.db.job_files.for_job(job.id):
+        if not self.db.passes.taken(job.id):
             folder.remove()
             self.db.jobs.update(job.id, state=JobState.DONE, folder=None, finished_at=self.db.now(),
                                 reason="nothing left to do: every file changed or left first")
@@ -237,7 +233,7 @@ class Lifecycle:
             return
         del self.children[job.id]
         docker.remove_labelled(self.label(job))
-        script = job.process_script
+        script = job.script
         if child.timed_out:
             reason = f"{script} timed out after {self.cfg.process_timeout_minutes} minutes"
         elif child.stopped:
@@ -267,7 +263,7 @@ class Lifecycle:
         self.db.jobs.update(job.id, state=JobState.DONE if job.ok else JobState.FAILED,
                             finished_at=self.db.now())
         self.db.history.add("dry run reported", job.name,
-                            f"{_counts_text(job.counts_dict)}; report: {path}")
+                            f"{_counts_text(self.db.passes.counts(job))}; report: {path}")
 
     def post_entries(self) -> List[scripts.Step]:
         return scripts.steps(self.cfg)
@@ -348,7 +344,7 @@ class Lifecycle:
         state = JobState.DONE if job.ok else JobState.FAILED
         self.db.jobs.update(job.id, state=state, finished_at=self.db.now())
         self.db.history.add("job done" if job.ok else "job failed", job.name,
-                            job.reason or _counts_text(job.counts_dict))
+                            job.reason or _counts_text(self.db.passes.counts(job)))
 
     # -- stopping and recovering ---------------------------------------------------------------
 
@@ -393,7 +389,7 @@ class Lifecycle:
             job = self.reload(job)
         self.db.history.add("running again", job.name,
                             f"attempt {attempt} of {self.cfg.max_attempts}")
-        source = Path(job.source) if job.source else self.cfg.input_dir
+        source = Path(job.source) if job.source else self.cfg.as_of(job.hopper).input_dir
         self.launch(job, script, source, restage=True)
 
     def again(self, job: Job, folder: Optional[jobs.Folder]) -> scripts.Script:
@@ -401,13 +397,14 @@ class Lifecycle:
         (the processor may have moved on since), else what it named."""
         copy = folder.processor / contract.ENTRY_POINT if folder else None
         if copy is None or not copy.is_file():
-            return self.resolve(job.command)
-        try:
-            command = scripts.named(self.cfg, job.command) if job.command else self.cfg.process
-        except scripts.ScriptError:                 # the setting changed: the copy is what ran
-            command = contract.Command(contract.Source(contract.PATH, str(copy.parent)),
-                                       tuple(job.args), job.process_script or "")
-        return scripts.Script(command, copy)
+            return self.resolve(self.asked(job))
+        return scripts.Script(job.ran or self.cfg.process, copy)
+
+    @staticmethod
+    def asked(job: Job) -> Optional[List[str]]:
+        """What the job was asked to run, in words: a dry run's choice, or what the hopper's
+        processor was then."""
+        return job.ran.words if job.ran else None
 
     def recover(self) -> None:
         """After a restart: pick up the unfinished jobs."""
