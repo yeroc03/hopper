@@ -29,9 +29,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Mapping
 
-from . import contract, fsops, repo, scripts
+from . import fsops, repo, scripts
+from .spec import contract
 from .config import Config
-from .contract import ENTRY_POINT, Command, ContractError, Processor, Source
+from .spec.contract import ENTRY_POINT, Command, ContractError, Processor, Source
 
 
 class SetupError(Exception):

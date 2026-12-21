@@ -4,7 +4,7 @@ from pathlib import Path
 
 from helpers import REPO  # first: it puts the repo on the path
 from hopper.config import ConfigError, SETTINGS, load
-from hopper.contract import SHAPE
+from hopper.spec.contract import SHAPE
 
 BASE = {"HOPPER_NAME": "movies", "HOPPER_INPUT": "/volume2/movies/_download"}
 

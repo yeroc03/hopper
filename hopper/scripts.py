@@ -38,9 +38,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import List, Optional, Sequence, Union
 
-from . import contract
+from .spec import contract
 from .config import Config
-from .contract import ENTRY_POINT, STEP_ENTRY_POINT, Command, ContractError
+from .spec.contract import ENTRY_POINT, STEP_ENTRY_POINT, Command, ContractError
 
 
 # In a processor's folder, but not part of it: git's history, and what running it by hand

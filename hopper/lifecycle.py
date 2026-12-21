@@ -34,7 +34,8 @@ import os
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
-from . import builtins, contract, docker, fsops, jobs, repo, scripts
+from . import builtins, docker, fsops, jobs, repo, scripts
+from .spec import contract
 from .alerts import Alerts
 from .config import Config
 from .db import Database

@@ -49,7 +49,8 @@ import time
 from pathlib import Path
 from typing import Dict, List, Optional
 
-from . import __version__, checks, config, contract, fsops, inbox, notify, scripts, user, view
+from . import __version__, checks, config, fsops, inbox, notify, scripts, user, view
+from .spec import contract
 from .model import KIND_DRY
 
 

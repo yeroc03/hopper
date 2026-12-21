@@ -3,8 +3,8 @@ import unittest
 
 from helpers import REPO  # noqa: F401  (puts the repository on the path)
 
-from hopper import contract
-from hopper.contract import (FOLDER, GIT, HOPPER, MOVE, Command, ContractError, Hopper, Processor,
+from hopper.spec import contract
+from hopper.spec.contract import (FOLDER, GIT, HOPPER, MOVE, Command, ContractError, Hopper, Processor,
                              Source, environment, read, source)
 
 FILEBOT = "https://gitea.home.lan/hopper-processor/filebot.git"

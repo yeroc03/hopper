@@ -15,9 +15,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Mapping, Optional, Set
 
-from . import contract, docker, fsops, notify, repo, scripts
+from . import docker, fsops, notify, repo, scripts
+from .spec import contract
 from .config import Config
-from .contract import Command
+from .spec.contract import Command
 from .setup import clone_folder
 
 OK, WARN, ERROR = "ok", "warn", "error"

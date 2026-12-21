@@ -26,7 +26,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from . import contract
+from .spec import contract
 from .db import Database
 from .jobs import unescape
 from .model import KIND_DRY, Event, FileState, Job, JobState, Outcome, job_ref
