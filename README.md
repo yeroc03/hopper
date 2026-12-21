@@ -41,7 +41,7 @@ the next one's input, and a compose file of hoppers is a pipeline.
 
 - [Examples](docs/examples.md): hoppers to copy, from the smallest to pipelines of several
 - [Parameters](docs/parameters.md): every setting and mount, and where it's set
-- [What ships with hopper](docs/builtins.md): `move` (`copy`, `rename`), `none`, `delete`, `cleanup`, `notify` ...
+- [What ships with hopper](docs/builtins.md): `move` (`copy`, `rename`), `all`, `none`, `delete`, `cleanup`, `notify` ...
 - [Notifications](docs/notifications.md): every message a hopper sends, to Gotify, ntfy, Discord, email ... through Apprise: one line in `APPRISE_URLS`
 - [Processors and postprocessors](docs/scripts.md): where code comes from (a source: hopper's own, a repository, a folder), `process INPUT OUTPUT [arguments]`, the template, steps, tool containers, testing by hand
 - [Design](docs/design.md): how it works and why

@@ -70,7 +70,7 @@ Docker reads them on the NAS.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `HOPPER_PROCESS` | `move` | The processor, by its source, then its arguments: `${PROCESSORS}/filebot.git@v1.0 TheMovieDB "{ny} {vf}"`, `copy *.mkv`, `/volume1/docker/hopper/dev/tv TheTVDB`. The first word is hopper's own `move` (also `copy`, `cp`, `mv`, `rename`; `none` is `move ""`, which places nothing, so every file is kept raw in the unprocessed folder), a repository's address and `@` a tag, branch or commit, which hopper clones, or the path of a folder mounted at its own path ([scripts.md](scripts.md#where-code-comes-from-sources)). Unset, every file is placed as it arrived. One command: new lines in it are only spaces, so a long one can be laid out on lines. |
+| `HOPPER_PROCESS` | `move` | The processor, by its source, then its arguments: `${PROCESSORS}/filebot.git@v1.0 TheMovieDB "{ny} {vf}"`, `copy *.mkv`, `/volume1/docker/hopper/dev/tv TheTVDB`. The first word is hopper's own `move` (also `copy`, `cp`, `mv`, `rename`; `all` is `move *`, which places every file as it arrived; `none` is `move ""`, which places nothing, so every file is kept raw in the unprocessed folder), a repository's address and `@` a tag, branch or commit, which hopper clones, or the path of a folder mounted at its own path ([scripts.md](scripts.md#where-code-comes-from-sources)). Unset, every file is placed as it arrived. One command: new lines in it are only spaces, so a long one can be laid out on lines. |
 | `HOPPER_POSTPROCESS` | no steps | The steps after each job, in order, separated by `;` or new lines, each by its source with its arguments: `cleanup *.nfo; ${POSTPROCESSORS}/print.git@v1; delete`. A bare word is one of hopper's own steps (`delete`, `cleanup`, `notify`), an address a repository (its executable named like it runs), a path a file. `none`, alone, is no steps. |
 | `HOPPER_GIT_TOKEN` | (none) | A read-only token for private repositories, the token itself: put it in the stack's env file with the group's other secrets. Every hopper of the group gets it; only one with a repository uses it, so it's never an error elsewhere. A secret, not a setting: it's not in the hopper's config snapshot, `hopper check` or the web UI, and scripts don't get it. Sent as an HTTP header, never in the address. |
 | `HOPPER_GIT_TOKEN_FILE` | (none) | Or a file holding the token (a compose secret: `/run/secrets/gitea_ro`). Not with `HOPPER_GIT_TOKEN`. |
@@ -102,6 +102,7 @@ What each of hopper's own does, with its arguments and settings, is in
 | Name | In | Does |
 |---|---|---|
 | `move`, `copy`, `cp`, `mv`, `rename` | process | each file where a template says, chosen by globs: `copy *.mkv`, `move *.jpg "{mtime:%Y/%m}/{name}"` |
+| `all` | process | `move *`: every file placed, as it arrived |
 | `none` | either | process: `move ""`, every file kept raw; postprocess: no steps |
 | `delete [globs]` | postprocess | removes this job's originals from the input folder (default: all) |
 | `cleanup [globs]` | postprocess | throws away this job's matching leftovers (default: the junk list) |
@@ -352,6 +353,7 @@ And their arguments:
 | Name | Kind | Arguments |
 |---|---|---|
 | `move`, `copy`, `cp`, `mv`, `rename` | processor | `[GLOB...] [TEMPLATE] [GLOB... TEMPLATE]...`: rules, the files then where they go; each file goes to the first whose globs name it ([builtins.md](builtins.md#move-copy-rename)) |
+| `all` | processor | none |
 | `none` | either | none, and alone |
 | `delete` | step, built in | `[GLOB...]`, default `*` |
 | `cleanup` | step, built in | `[GLOB...]`, default `CLEANUP_PATTERNS`, else the junk list |

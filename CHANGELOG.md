@@ -3,6 +3,14 @@
 What changed in each version, and what to do when upgrading. The docs
 describe the current version only; this is where the older names live.
 
+## 0.10.1: all
+
+**`all`** is `move *`: every file placed, as it arrived. It's the other end
+of `none` (`move ""`), one word for a whole command, so it takes no
+arguments. An unset `HOPPER_PROCESS` already did this; now it can be said.
+
+Nothing to do when upgrading.
+
 ## 0.10.0: failures somewhere louder, and notify's own places
 
 **`APPRISE_URGENT_URLS`.** When it's set, every failure goes there instead

@@ -3,7 +3,7 @@
 Notes for an AI agent picking up this repository. Read this first, then
 `docs/design.md` for the reasoning, `docs/scripts.md` for sources,
 processors and postprocessors, `docs/builtins.md` for hopper's own (move,
-none, delete, cleanup, notify ...), `docs/parameters.md` for every setting
+all, none, delete, cleanup, notify ...), `docs/parameters.md` for every setting
 and mount, `docs/web.md` for the web UI, `docs/notifications.md` for where
 messages go (Apprise), `docs/edge-cases.md` for what's been decided and
 what's open, and `CHANGELOG.md` for what each version changed.
@@ -25,8 +25,8 @@ What a hopper is lives in `hopper/contract.py` (`Hopper`, `Source`,
 `Command`, `Processor`), shared with hopper-yard and hop: `read(env)` and
 `environment(hopper)` undo each other. The first word of `HOPPER_PROCESS`,
 and of each step of `HOPPER_POSTPROCESS`, is a **source**: a bare word is
-hopper's own (`move`, also `copy`/`cp`/`mv`/`rename`, and `none` = `move
-""`; steps `delete`, `cleanup` built in, `notify` in the library;
+hopper's own (`move`, also `copy`/`cp`/`mv`/`rename`, `all` = `move *` and
+`none` = `move ""`; steps `delete`, `cleanup` built in, `notify` in the library;
 `jellyfin` and `webhook` are repositories of their own since 0.9.0), an
 address (`https://`, `ssh://`, `file://`, `git@`) a repository `@ref`, a path a folder (processor) or file (step). Nothing is
 searched for. A processor's entry point is the executable `process`
@@ -166,7 +166,7 @@ hopper/
                 process or a step's file; move --check; interpreters)
   cli.py        the hopper command
 library/        hopper's own, in the image at /usr/share/hopper (HOPPER_LIBRARY_DIR):
-                processors/move/process (move, copy, cp, mv, rename, none; its own copy
+                processors/move/process (move, copy, cp, mv, rename, all, none; its own copy
                 of globs.match, tested equal), postprocessors/ (notify)
 template/       a processor that works as it is (places everything): process,
                 test.sh, README.md, and the adapter _hopper.sh (hopper's variables, or
@@ -255,6 +255,8 @@ shellcheck -x library/postprocessors/notify template/*.sh template/process tools
 - One glob rule: pathlib's `PurePath.full_match` (Python 3.13), case ignored,
   an unanchored pattern allowed to start in any folder. `hopper/globs.py` and
   move's copy (it runs without hopper) must agree (`tests/test_globs.py`).
+- `all` and `none` are whole commands in a word (`contract.WHOLE`): `move *`
+  and `move ""`. Like `none`, `all` is recorded as itself, with no arguments.
 - `none` is `move ""` (`Command(Source(hopper, move), ("",), "none")`): move
   runs, places nothing, every file set aside, and says nothing about an
   empty glob that stands alone. A job records it as `none` with no arguments.

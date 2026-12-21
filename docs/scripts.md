@@ -29,7 +29,7 @@ code comes from:
 
 | First word | Is | Example |
 |---|---|---|
-| a bare word | hopper's own: `move` (also `copy`, `cp`, `mv`, `rename`; `none` is `move ""`), the steps `delete`, `cleanup`, `notify` | `copy *.mkv {parent}/{name}` |
+| a bare word | hopper's own: `move` (also `copy`, `cp`, `mv`, `rename`; `all` is `move *`, `none` is `move ""`), the steps `delete`, `cleanup`, `notify` | `copy *.mkv {parent}/{name}` |
 | an address | a repository, at `@` a tag, branch or commit (without `@`, its default branch): hopper clones it | `https://gitea.home.lan/hopper-processor/filebot.git@v1.0 TheMovieDB` |
 | a path | a folder (a processor) or a file (a step), mounted into the hopper at its own path: run as it is | `/volume1/docker/hopper/dev/filebot TheMovieDB` |
 
@@ -501,7 +501,7 @@ setup is noted and skipped, with an alert.
 ## What ships in the image
 
 [builtins.md](builtins.md): the processor `move` (also `copy`, `cp`, `mv`,
-`rename`, and `none`), and the steps `delete`, `cleanup` and `notify`.
+`rename`, `all` and `none`), and the steps `delete`, `cleanup` and `notify`.
 
 **The owner's processors** are repositories of their own, in
 `hopper-processor` (and on GitHub as `hopper-NAME`), each with a README, a
