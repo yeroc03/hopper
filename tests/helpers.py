@@ -236,7 +236,7 @@ class Env:
                 for p in sorted(folder.rglob("*")) if p.is_file()}
 
     def outcomes(self, job) -> Dict[str, tuple]:
-        return {f.path: (f.outcome, f.final_path) for f in self.db.job_files.for_job(job.id)}
+        return {f.path: (f.outcome, f.current_path) for f in self.db.passes.taken(job.id)}
 
     def history_text(self) -> str:
         if not self.manager:

@@ -32,7 +32,7 @@ class DeleteTests(unittest.TestCase):
         self.assertEqual(env.files(env.watch), {})
         self.assertFalse((env.watch / "Rel").exists())               # its folder went too
         self.assertEqual((env.unprocessed / job.name / "Rel" / "clash.mkv").read_text(), "mine")
-        removed = {f.path: bool(f.removed) for f in env.db.job_files.for_job(job.id)}
+        removed = {f.path: bool(f.removed_at) for f in env.db.passes.taken(job.id)}
         self.assertEqual(removed, {"Rel/a.mkv": True, "dup.txt": True, "Rel/clash.mkv": True})
         self.assertIn("removed 3 originals", env.log(job))
         # Gone from the input folder isn't news: no new job, nothing waiting.
@@ -117,7 +117,7 @@ class CleanupTests(unittest.TestCase):
         out = env.outcomes(job)
         self.assertEqual(out["Rel/a.NFO"][0], Outcome.TRASHED)       # case is ignored
         self.assertEqual(out["Rel/Sample/s.mkv"][0], Outcome.TRASHED)
-        self.assertEqual(env.db.jobs.get(job.id).counts_dict, {"unprocessed": 2, "trashed": 2})
+        self.assertEqual(env.db.passes.counts(job), {"unprocessed": 2, "trashed": 2})
 
     def test_arguments_then_the_environment(self):
         _env, _job, left = self.leftovers('cleanup "*.txt"', CLEANUP_PATTERNS="*.mkv")
@@ -161,7 +161,7 @@ tr a-z A-Z < "$1" > "$2/$(basename "$1").up"
         why = (env.unprocessed / job.name / "why.txt").read_text()
         self.assertIn("processor: upper.sh exited with 3: can't read b.bad", why)
         self.assertIn("upper.sh made nothing from it: not mine", why)
-        self.assertEqual(env.db.jobs.get(job.id).process_script, "processor")   # its folder's name
+        self.assertEqual(env.db.jobs.get(job.id).script, "processor")   # its folder's name
         self.assertIn("each_file: 1 of 3 files done with upper.sh", env.log(job))
 
     def test_an_entry_that_renames_its_file_places_it(self):
@@ -256,7 +256,7 @@ done
         env.drop("keep.txt")
         env.drop("other.txt")
         job = env.process()
-        out = {f.path: (f.outcome, f.reason) for f in env.db.job_files.for_job(job.id)}
+        out = {f.path: (f.outcome, f.reason) for f in env.db.passes.taken(job.id)}
         self.assertEqual(out["keep.txt"][0], Outcome.PROCESSED)
         self.assertEqual(out["other.txt"], (Outcome.UNPROCESSED, "processor: not a keeper"))
 

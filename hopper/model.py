@@ -7,8 +7,11 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from dataclasses import dataclass, fields
-from typing import Dict, List, Optional
+from dataclasses import dataclass, field, fields, replace
+from functools import cached_property
+from typing import Any, Dict, List, Optional, Tuple
+
+from .spec import contract, stack
 
 
 class FileState:
@@ -16,7 +19,10 @@ class FileState:
     WAITING = "waiting"      # new: will go into the next job
     IN_JOB = "in_job"        # a job has it
     HANDLED = "handled"      # done with, or counted as seen by `reset now`
-    GONE = "gone"            # no longer in the input folder
+    GONE = "gone"            # no longer in the input folder (or `reset all` forgot it)
+    DRY = "dry"              # a dry run read it, wherever it was: nothing to do with the input folder
+
+    HERE = (WAITING, IN_JOB, HANDLED)       # at its path in the input folder now
 
 
 class JobState:
@@ -34,7 +40,7 @@ class JobState:
 
 
 class Outcome:
-    """What a job did with one input file."""
+    """What became of a file: what its job decided, and then where things stand."""
     PROCESSED = "processed"        # placed in the output folder
     DUPLICATE = "duplicate"        # identical to a file already there: nothing placed
     UNPROCESSED = "unprocessed"    # raw, in the unprocessed folder: <unprocessed>/movies-0017
@@ -44,7 +50,7 @@ class Outcome:
     LOST = "lost"                  # had to be restored, but the original had left the input folder
     RETRIED = "retried"            # sent back to the queue by `hopper retry`; its leftover removed
     REVERTING = "reverting"        # being taken back out of the output folder by `hopper revert`:
-    #                                final_path is where it's going (in the unprocessed folder),
+    #                                current_path is where it's going (in the unprocessed folder),
     #                                reverted_from where it was. Once there, it's unprocessed.
 
 
@@ -93,6 +99,7 @@ class Row:
 
 @dataclass
 class FileRow(Row):
+    """A file as it arrived in the input folder (or as a dry run found it)."""
     id: int
     path: str
     inode: int
@@ -101,7 +108,43 @@ class FileRow(Row):
     state: str
     first_seen: str
     last_change: str
-    job_id: Optional[int] = None
+    generation: Optional[int] = None
+    ctime_ns: Optional[int] = None
+    fingerprint: Optional[str] = None
+    sha256: Optional[str] = None
+    removed_at: Optional[str] = None      # when the built-in delete removed it
+
+
+@dataclass
+class Ran(Row):
+    """A configuration a hopper has run with."""
+    id: int
+    format: int
+    item: str                             # the hopper, as JSON
+    first_used: str
+    version: Optional[str] = None         # hopper's
+    code: Optional[str] = None            # the checksum of the processor's folder
+    about: Optional[str] = None           # JSON: what setup found
+
+    @cached_property
+    def said(self) -> Dict[str, Any]:
+        """What setup found: consumes, needs_docker, commits; and written, the processor's word
+        when it isn't the one in the item (copy, all)."""
+        return json.loads(self.about) if self.about else {}
+
+    @cached_property
+    def hopper(self) -> contract.Hopper:
+        return hopper_of(self.item, self.said.get("written") or "")
+
+
+def hopper_of(item: str, written: str = "") -> contract.Hopper:
+    """A hopper from its JSON; written: the word its processor was asked for by. The JSON says
+    move whichever of its names was used, and people like to read back what they wrote."""
+    found = stack.hopper(json.loads(item))
+    if written and found.process is not None:
+        runs = contract.Command(found.process.source, found.process.arguments, written)
+        found = replace(found, process=runs)
+    return found
 
 
 @dataclass
@@ -113,9 +156,8 @@ class Job(Row):
     state: str
     attempt: int
     created_at: str
-    process_script: Optional[str] = None
-    process_args: Optional[str] = None    # JSON list
-    script_sha256: Optional[str] = None   # the checksum of the process folder that ran
+    config_id: Optional[int] = None
+    process: Optional[str] = None         # what it ran, when that isn't its configuration's processor
     started_at: Optional[str] = None
     finished_at: Optional[str] = None
     exit_code: Optional[int] = None
@@ -123,28 +165,44 @@ class Job(Row):
     progress: Optional[str] = None
     folder: Optional[str] = None          # the job folder, while it exists
     post_index: int = 0
-    counts: Optional[str] = None
     source: Optional[str] = None          # dry runs: the folder read
     file_limit: Optional[int] = None      # dry runs: at most this many files
     report: Optional[str] = None          # dry runs: path of the report
+    item: Optional[str] = None            # its configuration's: the hopper it ran as
+    about: Optional[str] = None
+
+    @cached_property
+    def hopper(self) -> Optional[contract.Hopper]:
+        """The hopper as it was when this job ran: its folders, its processor. None for a job
+        from before schema 4 whose configuration isn't known."""
+        if self.item is None:
+            return None
+        return hopper_of(self.item, (json.loads(self.about) if self.about else {}).get("written") or "")
+
+    @cached_property
+    def ran(self) -> Optional[contract.Command]:
+        """What it ran: the processor and its arguments."""
+        if self.process is None:
+            return self.hopper.process if self.hopper else None
+        try:
+            return contract.read_process(self.process)
+        except contract.ContractError:        # from before schema 4: only what it was called
+            name, *arguments = contract.split_commands(self.process)[0]
+            return contract.Command(contract.Source(contract.PATH, name), tuple(arguments))
 
     @property
-    def counts_dict(self) -> Dict[str, int]:
-        return json.loads(self.counts) if self.counts else {}
+    def script(self) -> str:
+        """What ran, by name: filebot, move, copy, none."""
+        return (self.ran.written or self.ran.name) if self.ran else "the process script"
 
     @property
     def args(self) -> List[str]:
-        """The process script's own arguments."""
-        return json.loads(self.process_args) if self.process_args else []
-
-    @property
-    def command(self) -> Optional[List[str]]:
-        """The process script and its arguments, as named: ["copy", "*.mkv"]."""
-        return [self.process_script, *self.args] if self.process_script else None
+        """Its processor's own arguments, as they're written (all and none have none)."""
+        return self.ran.words[1:] if self.ran else []
 
     @property
     def script_label(self) -> str:
-        return " ".join(self.command or ["the process script"])
+        return self.ran.shown if self.ran else "the process script"
 
     @property
     def ok(self) -> bool:
@@ -153,33 +211,68 @@ class Job(Row):
 
 
 @dataclass
-class JobFile(Row):
-    job_id: int
-    path: str
-    inode: int
-    size: int
-    mtime_ns: int
-    staged_inode: Optional[int] = None
-    staged_gen: Optional[int] = None
-    outcome: Optional[str] = None
-    final_path: Optional[str] = None
-    reason: Optional[str] = None
-    removed: Optional[str] = None         # when the built-in delete removed its original
-    reverted: Optional[str] = None        # when revert took it out of the output folder
-    reverted_from: Optional[str] = None   # where it was there (relative to the output folder)
+class Reason(Row):
+    """Something said about why a file was set aside."""
+    job_file_id: int
+    author: str                           # movies-0017, or a person
+    at: str
+    text: str
+
+    @property
+    def shown(self) -> str:
+        """As a person reads it: a job's own reasons are about the job, but who reverted a file is
+        worth saying."""
+        return self.text.replace("reverted", f"reverted by {self.author}", 1) \
+            if self.text.startswith("reverted") else self.text
 
 
 @dataclass
-class Extra(Row):
+class Pass(Row):
+    """A job's file: one it took (with the original as it was then), or one its processor made."""
+    id: int
     job_id: int
-    path: str
-    outcome: str
-    final_path: Optional[str] = None
-    reason: Optional[str] = None
-    inode: Optional[int] = None           # its identity as placed: how revert knows it's still ours
-    gen: Optional[int] = None
-    reverted: Optional[str] = None
+    path: str                             # where it arrived; for one it made, where it was in output/
+    file_id: Optional[int] = None         # None: the processor made it
+    # the original, as the job took it
+    original_inode: Optional[int] = None
+    original_generation: Optional[int] = None
+    size: Optional[int] = None
+    mtime_ns: Optional[int] = None
+    fingerprint: Optional[str] = None
+    original_sha256: Optional[str] = None
+    removed_at: Optional[str] = None      # when the built-in delete removed it
+    # the job's copy, and what was decided
+    inode: Optional[int] = None
+    generation: Optional[int] = None
+    wanted_path: Optional[str] = None     # where it was in output/: where it was to go
+    decision: Optional[str] = None
+    sha256: Optional[str] = None          # as placed
+    # where it is now
+    outcome: Optional[str] = None
+    current_path: Optional[str] = None    # relative to the folder its outcome names
+    fate_note: Optional[str] = None
+    reverted_at: Optional[str] = None
     reverted_from: Optional[str] = None
+    reasons: List[Reason] = field(default_factory=list)
+
+    @property
+    def made(self) -> bool:
+        return self.file_id is None
+
+    @property
+    def copy(self) -> Tuple[Optional[int], Optional[int]]:
+        """The job's copy (or the file it made), as it's followed: inode and generation."""
+        return self.inode, self.generation
+
+    @property
+    def reason(self) -> Optional[str]:
+        """Why it was set aside: the last thing said about it."""
+        return self.reasons[-1].shown if self.reasons else None
+
+    @property
+    def why(self) -> str:
+        """Why it's where it is, in a line: what was said, and what has happened since."""
+        return "; ".join(text for text in (self.reason, self.fate_note) if text)
 
 
 @dataclass
@@ -212,3 +305,4 @@ class StateRow(Row):
     seeded: int = 0
     reset_at: Optional[str] = None
     reset_mode: Optional[str] = None
+    config_id: Optional[int] = None

@@ -141,7 +141,7 @@ class StageAndPlaceTests(FolderTests):
         self.assertEqual(len(beats), 3)            # stops at the chunk that differs
         self.assertEqual(jobs.compare_taken(self.root, self.root, ["b"], beat=lambda: beats.append(1))
                          ["b"][1], True)
-        self.assertEqual(len(beats), 5)            # passed through to the comparison
+        self.assertEqual(len(beats), 6)            # passed through to the comparison, and once a file
 
     def test_unique_path(self):
         self.make("movies-0001/x")

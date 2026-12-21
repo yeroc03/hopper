@@ -13,8 +13,9 @@ in a Sample folder, a leading ``/`` anchors at the top; case is ignored.
 
 ``delete [glob ...]`` removes the **originals** of this job's inputs from the
 input folder: by default (``*``) all of them. Each is removed only if it is
-still the file the job took (inode, size and modification time), so a new
-download that has since taken its name stays: it hasn't been processed.
+still the file the job took (inode, generation, size and modification time, and
+its first and last MiB if anything else has touched it), so a new download that
+has since taken its name stays: it hasn't been processed.
 Every original then still has its counterpart: placed in the output folder,
 a duplicate of something there, left raw in the unprocessed folder, or
 consumed by the processor on purpose.
@@ -35,12 +36,11 @@ import os
 from pathlib import Path
 from typing import Callable, List, Mapping, Optional, Sequence, Tuple
 
-from . import fsops
+from . import content, fsops
 from .globs import matching
 from .config import Config
 from .db import Database
-from .model import Extra, Job, JobFile, Outcome
-from .publisher import count_outcomes
+from .model import Job, Outcome, Pass
 
 DEFAULT_PATTERNS = ("*.nfo", "*.sfv", "*.srr", "*.url", "*.lnk", "*.exe", "*.md5", "*.par2",
                     "Thumbs.db", ".DS_Store", "*sample.*", "*sample/**")
@@ -75,31 +75,26 @@ class Builtins:
 
     def delete(self, job: Job, args: Sequence[str]) -> str:
         globs = tuple(args) or ("*",)
-        source = self.cfg.input_dir
-        removed: List[JobFile] = []
+        source = self.cfg.as_of(job.hopper).input_dir
+        removed: List[Pass] = []
         kept = []
         try:
-            for jf in self.db.job_files.for_job(job.id):
-                if jf.outcome in NOT_DELETED or jf.removed or not matching(jf.path, globs):
+            for p in self.db.passes.taken(job.id):
+                if p.outcome in NOT_DELETED or p.removed_at or not matching(p.path, globs):
                     continue
-                original = source / jf.path
-                try:
-                    st = original.lstat()
-                except FileNotFoundError:
+                original = source / p.path
+                if not os.path.lexists(original):
                     continue                              # already gone: nothing to do
-                if (st.st_ino, st.st_size, st.st_mtime_ns) != (jf.inode, jf.size, jf.mtime_ns):
-                    kept.append(jf.path)                  # a new file under the same name
+                if not self._is_what_it_took(p, original):
+                    kept.append(p.path)                   # a new file under the same name
                     continue
                 original.unlink()
-                removed.append(jf)
+                removed.append(p)
         finally:
             with self.db.transaction():                   # what was removed, in one commit
-                for jf in removed:
-                    self.db.job_files.mark_removed(job.id, jf.path)
-                    row = self.db.files.get(jf.path)
-                    if row is not None and row.inode == jf.inode:
-                        self.db.files.gone(row.id)
-        for top in {fsops.top_name(jf.path) for jf in removed}:   # release folders left empty
+                for p in removed:
+                    self.db.files.gone(p.file_id, removed=True)
+        for top in {fsops.top_name(p.path) for p in removed}:   # release folders left empty
             folder = source / top
             if folder.is_dir():
                 fsops.remove_empty_dirs(folder, keep_root=False)
@@ -108,6 +103,23 @@ class Builtins:
             message += f"; kept {len(kept)} that changed since the job took them"
         self.db.history.add("deleted originals", job.name, message)
         return message
+
+    def _is_what_it_took(self, p: Pass, original: Path) -> bool:
+        """The original is still the very file the job worked on: the same inode (and not a
+        recycled number), size and time. If anything else about it has been touched since, its
+        first and last MiB have to be the same too: a tag can be rewritten in place, and the
+        time put back. (The hopper before this one touches it when it marks what it placed.)"""
+        try:
+            st = original.lstat()
+            if (st.st_ino, st.st_size, st.st_mtime_ns) != (p.original_inode, p.size, p.mtime_ns):
+                return False
+            if p.original_generation is not None and fsops.generation(original) not in (None, p.original_generation):
+                return False
+            row = self.db.files.by_id(p.file_id)
+            return st.st_ctime_ns == row.ctime_ns or p.fingerprint is None \
+                or content.fingerprint(original) == p.fingerprint
+        except OSError:
+            return False
 
     # -- cleanup ---------------------------------------------------------------------------------
 
@@ -118,36 +130,22 @@ class Builtins:
             patterns = tuple(self.env["CLEANUP_PATTERNS"].split())
         else:
             patterns = DEFAULT_PATTERNS
-        root = self.cfg.unprocessed_dir
-        inputs: List[Tuple[JobFile, str]] = []           # what was deleted, and the glob
-        made: List[Tuple[Extra, str]] = []
+        root = self.cfg.as_of(job.hopper).unprocessed_dir
+        trashed: List[Tuple[Pass, str]] = []             # what was deleted, and the glob
         try:
-            for jf in self.db.job_files.for_job(job.id):
-                if jf.outcome != Outcome.UNPROCESSED or not jf.final_path:
+            for p in self.db.passes.for_job(job.id):
+                if p.outcome != Outcome.UNPROCESSED or not p.current_path:
                     continue
-                pattern = matching(jf.path, patterns)
-                if pattern and _unlink(root / jf.final_path):
-                    inputs.append((jf, pattern))
-            for x in self.db.extras.for_job(job.id):
-                if x.outcome != Outcome.UNPROCESSED or not x.final_path:
-                    continue
-                pattern = matching(x.path, patterns)
-                if pattern and _unlink(root / x.final_path):
-                    made.append((x, pattern))
+                pattern = matching(p.path, patterns)
+                if pattern and _unlink(root / p.current_path):
+                    trashed.append((p, pattern))
         finally:
             with self.db.transaction():
-                for jf, pattern in inputs:
-                    self.db.job_files.decide(job.id, jf.path, Outcome.TRASHED, jf.final_path,
-                                             f"deleted by cleanup ({pattern})")
-                for x, pattern in made:
-                    self.db.extras.add(job.id, x.path, Outcome.TRASHED,
-                                       f"deleted by cleanup ({pattern})", x.final_path)
-                trashed = len(inputs) + len(made)
+                for p, pattern in trashed:
+                    self.db.passes.moved(p.id, Outcome.TRASHED, p.current_path, f"deleted by cleanup ({pattern})")
                 if trashed:
-                    self.db.jobs.update(job.id, counts=count_outcomes(self.db, job.id))
-                    self.db.history.add("trashed", job.name,
-                                        f"cleanup deleted {trashed} leftovers")
-        return f"deleted {trashed} leftovers"
+                    self.db.history.add("trashed", job.name, f"cleanup deleted {len(trashed)} leftovers")
+        return f"deleted {len(trashed)} leftovers"
 
 
 def _unlink(path: Path) -> bool:

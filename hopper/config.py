@@ -23,7 +23,7 @@ and by the manager, and the processor and steps are put in place by
 from __future__ import annotations
 
 import difflib
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Dict, List, Mapping, Optional, Tuple
 
@@ -109,6 +109,15 @@ class Config:
         """The four folders a hopper works in, by the names they have in its container."""
         return {"input": self.input_dir, "output": self.output_dir,
                 "unprocessed": self.unprocessed_dir, "workspace": self.workspace_dir}
+
+    def as_of(self, hopper: Optional[contract.Hopper]) -> "Config":
+        """This hopper with the folders it had when a job ran (None: not known, so today's). A
+        job's files are where it put them, whatever the settings have become since."""
+        if hopper is None:
+            return self
+        where = folders.resolve(hopper)
+        return replace(self, input_dir=Path(where.input), output_dir=Path(where.output),
+                       unprocessed_dir=Path(where.unprocessed))
 
     def git_sources(self) -> List[contract.Source]:
         """Every repository this hopper's code comes from, once each."""

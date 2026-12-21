@@ -6,7 +6,8 @@ Each scan walks the input folder and settles every difference:
   (a re-download or a repack gets a new inode, because Syncthing and most
   copy tools write to a temporary name and rename it into place);
 - a known file whose size or modification time changed: the same file,
-  still being written; the folder isn't quiet yet;
+  still being written; the folder isn't quiet yet. (Once a job has taken it,
+  what's on record is the file as the job knew it, and stays so.)
 - a remembered file that's no longer there: gone.
 
 It also keeps an eye on temp files (``.syncthing.*.tmp``, ``*.part``...):
@@ -37,6 +38,8 @@ class Watch:
     """What the inventory remembers about the input folder between scans (in memory)."""
     last_change: float = 0.0                       # the clock, when anything last changed
     temps: Dict[str, Tuple[int, int, float]] = field(default_factory=dict)  # path -> size, mtime, since
+    edited: Dict[int, Tuple[int, int]] = field(default_factory=dict)        # a file no longer waiting that
+    #                                                    has changed since: its id -> size, mtime last seen
     errors: List[str] = field(default_factory=list)
 
 
@@ -81,17 +84,21 @@ class Inventory:
             for rel, e in files.items():
                 k = known.get(rel)
                 if k is None or k.inode != e.inode:
-                    self.db.files.arrived(rel, e.inode, e.size, e.mtime_ns, new_state)
+                    self.db.files.arrived(rel, e.inode, e.size, e.mtime_ns, e.ctime_ns, new_state)
                     changed = True
                     result.arrived += 1
                     if new_state == FileState.WAITING:
                         arrivals.setdefault(fsops.top_name(rel), []).append(
                             rel + (" (again)" if k else ""))
+                elif k.state != FileState.WAITING:
+                    if (e.size, e.mtime_ns) != w.edited.get(k.id, (k.size, k.mtime_ns)):
+                        w.edited[k.id] = (e.size, e.mtime_ns)
+                        changed = True
                 elif (k.size, k.mtime_ns) != (e.size, e.mtime_ns):
-                    self.db.files.changed(k.id, e.size, e.mtime_ns)
-                    changed = True
-                    if k.state == FileState.WAITING:
-                        result.growing = True
+                    self.db.files.changed(k, e.size, e.mtime_ns, e.ctime_ns)
+                    changed = result.growing = True
+                elif k.ctime_ns != e.ctime_ns:
+                    self.db.files.touched(k.id, e.ctime_ns)
             if not errors:
                 for rel, k in known.items():
                     if rel not in files:

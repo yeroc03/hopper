@@ -263,7 +263,7 @@ class ManagerSetupTests(unittest.TestCase):
         self.assertEqual(env.files(env.processed), {"Rel/a.mkv": "a"})
         started = [e for e in env.db.history.recent(limit=30) if e.event == "job started"]
         self.assertIn(f"filebot at {v1[:7]}", started[0].detail)
-        self.assertEqual(json.loads(env.db.kv.get("processor"))["commits"],
+        self.assertEqual(env.db.configs.current().said["commits"],
                          {f"{origin.url}@v1": v1[:7]})
 
     def test_until_setup_works_nothing_runs_and_it_s_tried_again(self):

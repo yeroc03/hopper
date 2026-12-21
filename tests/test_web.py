@@ -133,7 +133,10 @@ class GroupTests(unittest.TestCase):
         for env, folder in ((a, "a"), (b, "b"), (twin, "z-a")):
             env.env["HOPPER_DATA_DIR"] = str(root / folder / "data")
             env.start()
-        a.db.kv.set("schema_version", "2")
+        a.db.kv.set("schema_version", "3")                             # a's says what it did in 0.12
+        a.db.kv.set("config", json.dumps({"version": "0.12.1", "config": {
+            "name": "a", "input_dir": str(a.watch), "output_dir": str(a.processed),
+            "unprocessed_dir": str(a.unprocessed), "process": "copy", "postprocess": []}}))
         g = group.load(root)
         kinds = sorted(p["kind"] for p in g.problems)
         self.assertEqual(kinds, ["circle", "duplicate", "old"])
@@ -142,6 +145,11 @@ class GroupTests(unittest.TestCase):
         self.assertEqual(sorted(g.members), ["a", "b"])                # the twin is left out
         lanes = group.lanes(g)                                         # still drawn
         self.assertEqual(len(lanes), 1)
+        old = group.board(g)["hoppers"]["a"]                           # but nothing else of it is read
+        self.assertTrue(old["older"])
+        self.assertIn("restart it", old["error"])
+        with self.assertRaises(group.OlderError):
+            g.get("a").open()
 
 
     def test_a_hopper_newer_than_the_ui_is_drawn_and_not_read(self):

@@ -129,41 +129,39 @@ class Controls:
         if job.state not in JobState.FINISHED:
             raise Refused(f"{job.name} hasn't finished yet ({job.state})")
         cfg = self.cfg
+        left_in = self.lifecycle.post.root(job)     # where it worked; they go through where the hopper works now
         queued, put_back, stuck = [], [], []
-        for jf in self.db.job_files.for_job(job.id):
-            if jf.outcome != Outcome.UNPROCESSED:
+        for p in self.db.passes.taken(job.id):
+            if p.outcome != Outcome.UNPROCESSED:
                 continue
-            original = cfg.input_dir / jf.path
-            leftover = cfg.unprocessed_dir / jf.final_path if jf.final_path else None
-            row = self.db.files.get(jf.path)
+            original = cfg.input_dir / p.path
+            leftover = left_in / p.current_path if p.current_path else None
+            row = self.db.files.get(p.path)
             try:
                 st: Optional[os.stat_result] = original.lstat()
             except FileNotFoundError:
                 st = None
-            if st is not None and st.st_ino == jf.inode and row is not None \
-                    and row.inode == jf.inode and row.state != FileState.IN_JOB:
+            if st is not None and st.st_ino == p.original_inode and row is not None \
+                    and row.inode == p.original_inode and row.state != FileState.IN_JOB:
                 with self.db.transaction():
-                    self.db.files.set_state([row.id], FileState.WAITING)
-                    self.db.job_files.decide(job.id, jf.path, Outcome.RETRIED, None,
-                                             f"queued again by retry ({jf.reason})")
+                    self.db.files.again(row, st)
+                    self.db.passes.moved(p.id, Outcome.RETRIED, None, "queued again by retry")
                 if leftover is not None:
                     leftover.unlink(missing_ok=True)
-                queued.append(jf.path)
+                queued.append(p.path)
             elif st is None and leftover is not None and leftover.is_file():
                 # Record first: if we're cut off mid-move, the job doesn't claim a copy
                 # it no longer has, and the file is in the input folder or still here.
-                self.db.job_files.decide(job.id, jf.path, Outcome.RETRIED, None,
-                                         f"put back in the input folder by retry ({jf.reason})")
+                self.db.passes.moved(p.id, Outcome.RETRIED, None, "put back in the input folder by retry")
                 try:
                     fsops.move(leftover, original)
                 except OSError as exc:
-                    self.db.job_files.decide(job.id, jf.path, Outcome.UNPROCESSED,
-                                             jf.final_path, jf.reason)
-                    stuck.append(f"{jf.path} ({exc.strerror})")
+                    self.db.passes.moved(p.id, Outcome.UNPROCESSED, p.current_path, p.fate_note)
+                    stuck.append(f"{p.path} ({exc.strerror})")
                     continue
-                put_back.append(jf.path)
+                put_back.append(p.path)
             else:
-                stuck.append(jf.path)
+                stuck.append(p.path)
         folder = self.lifecycle.post.unprocessed_folder(job)
         if folder.is_dir():
             write_why(folder, job, self.db)
@@ -204,7 +202,7 @@ class Controls:
         if job is None:
             raise Refused("nothing to start")
         self.lifecycle.advance(job)
-        n = len(self.db.job_files.for_job(job.id))
+        n = len(self.db.passes.taken(job.id))
         note = " (the hopper stays paused)" if self.db.state.get().paused else ""
         return True, f"{job.name} started: {n} file{'s' if n != 1 else ''}, " \
                      f"{script.label}{note}", {"job": job.name}
@@ -224,7 +222,7 @@ class Controls:
         except revert.RevertError as exc:
             raise Refused(str(exc)) from None
         if not steps:
-            raise Refused(f"{job.name} has nothing in {self.cfg.output_dir} to revert")
+            raise Refused(f"{job.name} has nothing in {reverter.where(job).output_dir} to revert")
         done = [s for s in steps if s.action == revert.REVERT]
         stuck = [s for s in steps if s.action == revert.STUCK]
         folder = reverter.folder_for(job)
@@ -292,7 +290,7 @@ class Controls:
         if not os.access(source, os.R_OK | os.X_OK):
             raise Refused(f"can't read {source}")
         job = self.db.jobs.create(KIND_DRY, cfg.name, state=JobState.QUEUED,
-                                  process_script=script.name, process_args=script.args_json,
+                                  process=None if script.command == cfg.process else script.command.label,
                                   source=str(source), file_limit=req.get("limit"))
         busy = self.db.jobs.active()
         when = f"after {busy.name}" if busy else "now"

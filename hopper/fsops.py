@@ -45,6 +45,7 @@ class Entry:
     inode: int
     size: int
     mtime_ns: int
+    ctime_ns: Optional[int] = None
 
 
 # -- walking -------------------------------------------------------------------------------
@@ -92,7 +93,7 @@ def walk(root: Path, temp_patterns: Iterable[str] = (),
             if not _is_regular(st.st_mode):
                 continue
             rel = full.relative_to(root).as_posix()
-            entry = Entry(rel, st.st_ino, st.st_size, st.st_mtime_ns)
+            entry = Entry(rel, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
             (temps if temp else files)[rel] = entry
     return files, temps
 
@@ -150,14 +151,15 @@ def reflink(src: Path, dst: Path) -> None:
     shutil.copystat(src, dst)
 
 
-def stage(src: Path, dst: Path, mode: str) -> Tuple[int, bool]:
+def stage(src: Path, dst: Path, mode: str,
+          copy: Callable[[Path, Path], object] = shutil.copy2) -> Tuple[int, bool]:
     """Copy src to dst. Returns the copy's inode, and whether it had to be a real copy.
 
-    mode is "reflink" (refuse a real copy), "reflink-or-copy" or "copy".
+    mode is "reflink" (refuse a real copy), "reflink-or-copy" or "copy"; copy makes a real one.
     """
     dst.parent.mkdir(parents=True, exist_ok=True)
     if mode == "copy":
-        shutil.copy2(src, dst)
+        copy(src, dst)
         return dst.stat().st_ino, True
     try:
         reflink(src, dst)
@@ -168,7 +170,7 @@ def stage(src: Path, dst: Path, mode: str) -> Tuple[int, bool]:
             raise StagingError(f"can't copy {src} into the job folder: {exc.strerror}"
                                + (" (HOPPER_STAGING=reflink-or-copy allows real copies)"
                                   if mode == "reflink" else "")) from exc
-        shutil.copy2(src, dst)
+        copy(src, dst)
         return dst.stat().st_ino, True
 
 

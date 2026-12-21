@@ -79,15 +79,25 @@ def known(path: Path) -> Optional[str]:
         return None
 
 
-def mark(path: Path, sha256: str) -> bool:
-    """Have a file carry its hash. False if it can't (or needn't: it's small)."""
+def mark(path: Path, sha256: str, ends: Optional[str] = None) -> bool:
+    """Have a file carry its hash. False if it can't (or needn't: it's small). ends: its
+    fingerprint, if it's known already."""
     try:
         st = os.stat(path)
         if is_small(st.st_size):
             return False
-        value = f"{sha256} {st.st_size} {st.st_mtime_ns} {fingerprint(path)}"
+        value = f"{sha256} {st.st_size} {st.st_mtime_ns} {ends or fingerprint(path)}"
         os.setxattr(path, ATTRIBUTE, value.encode("ascii"))
         return True
+    except OSError:
+        return False
+
+
+def unchanged(path: Path, size: int, mtime_ns: int, ends: Optional[str]) -> bool:
+    """Whether a file is still what it was: its size and time, and its first and last MiB."""
+    try:
+        st = os.stat(path)
+        return (st.st_size, st.st_mtime_ns) == (size, mtime_ns) and ends is not None and fingerprint(path) == ends
     except OSError:
         return False
 
@@ -157,6 +167,15 @@ def copy(src: Path, dst: Path, beat: Beat = None) -> str:
                 beat()
     shutil.copystat(src, dst)
     return found.hexdigest()
+
+
+def stage(src: Path, dst: Path, mode: str, keep: bool = True, beat: Beat = None) -> Tuple[bool, Optional[str]]:
+    """fsops.stage, hashing a copy that has to be a real one (it's read in full anyway).
+    Returns whether it was, and its sha256 if so."""
+    found = []
+    _inode, copied = fsops.stage(src, dst, mode, copy=(lambda a, b: found.append(copy(a, b, beat)))
+                                 if keep else shutil.copy2)
+    return copied, found[0] if found else None
 
 
 def compare(a: Path, b: Path, beat: Beat = None, keep: bool = True) -> Tuple[bool, Optional[str], Optional[str]]:
