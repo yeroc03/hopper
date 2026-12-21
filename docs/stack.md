@@ -140,7 +140,7 @@ name that folder, so there's one rule for it, in `hopper.spec.folders`:
 /volume2/movies/.hopperstack/<stack>/<the hopper it feeds>
 ```
 
-beside the other folders of the hopper that starts the chain. A hopper watches
+in the share the chain works in. A hopper watches
 one folder and has a name of its own in its stack, so there's exactly one of these
 for each hopper fed, however many fill it.
 

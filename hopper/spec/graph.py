@@ -26,7 +26,7 @@ from pathlib import PurePosixPath
 from typing import Dict, Iterable, List, Optional, Set, Tuple
 
 from . import contract, move
-from .folders import resolve
+from .folders import chain, resolve
 
 # How one hopper feeds another.
 OUTPUT = "output"
@@ -154,18 +154,26 @@ class Graph:
 
     def lines(self) -> List[Line]:
         """The graph as lines between hoppers and folders. A folder files are set aside into
-        is on it only when a hopper watches it."""
+        is on it only when a hopper watches it. A splitter's output isn't when it's the
+        stack's own folder, which nobody named and other splitters share: its lines go
+        straight to the folders it fills."""
         found: List[Line] = []
+        unseen = {path for path, folder in self.folders.items()
+                  if folder.holds and (chain(path) or ("", ""))[1] is None}
         for n in self.nodes:
             me = hopper_id(n.name)
             if n.input:
                 found.append((folder_id(n.input), me, "in"))
-            if n.output:
+            if n.output and tidy(n.output) in unseen:
+                found += [(me, folder_id(inner), "out") for inner in self.folders[tidy(n.output)].holds
+                          if reach(n, inner)]
+            elif n.output:
                 found.append((me, folder_id(n.output), "out"))
             if n.unprocessed and self.folders[tidy(n.unprocessed)].watched_by:
                 found.append((me, folder_id(n.unprocessed), "aside"))
         for folder in self.folders.values():
-            found += [(folder_id(folder.path), folder_id(inner), "inside") for inner in folder.holds]
+            if folder.path not in unseen:
+                found += [(folder_id(folder.path), folder_id(inner), "inside") for inner in folder.holds]
         return found
 
     def lanes(self) -> List[Lane]:

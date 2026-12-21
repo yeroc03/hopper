@@ -167,6 +167,33 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual((found, len(problems)), (manifest.empty(), 1))
         self.assertIn("isn't TOML", problems[0])
 
+    def test_a_list_keeps_what_s_right_in_it(self):
+        found, problems = manifest.read("""
+colour = "green"
+[[arguments]]
+name = "has space"
+[[arguments]]
+name = "ok"
+required = "yes"
+[[arguments]]
+name = "ok"
+[[options]]
+flag = "nodash"
+[[options]]
+flag = "-non-strict"
+[[needs.variables]]
+name = "HOPPER_INPUT"
+""")
+        self.assertEqual(found["arguments"], [{"name": "ok"}])
+        self.assertEqual((found["options"], found["needs"]["variables"]), ([{"flag": "-non-strict"}], []))
+        self.assertEqual(problems, [
+            "hopper.toml has 'colour', which means nothing here",
+            "arguments 1 has no good name ('has space')",
+            "arguments ok's required should be bool",
+            "arguments has ok twice",
+            "options 1 has no good flag ('nodash')",
+            "HOPPER_INPUT is a hopper setting, not a variable the processor needs"])
+
 
 class ReadTests(unittest.TestCase):
     def test_kinds_are_named_as_the_json_names_them(self):

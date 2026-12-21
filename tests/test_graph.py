@@ -105,10 +105,25 @@ class LaneTests(unittest.TestCase):
         lanes = Graph([SPLITTER, PDFS, EPUBS, node("films", "/v/in", "/v/films")]).lanes()
         self.assertEqual([lane.hoppers for lane in lanes], [["split", "epubs", "pdfs"], ["films"]])
         depth = lanes[0].depth
-        self.assertEqual([depth[graph.hopper_id(n)] for n in ("split", "pdfs", "epubs")], [1, 4, 4])
-        self.assertEqual([depth[graph.folder_id(p)] for p in (f"{SHARE}/_download", SPLIT, pipe("pdfs"), f"{SHARE}/pdf")],
-                         [0, 2, 3, 5])
-        self.assertIn((graph.folder_id(SPLIT), graph.folder_id(pipe("pdfs")), "inside"), lanes[0].lines)
+        self.assertEqual([depth[graph.hopper_id(n)] for n in ("split", "pdfs", "epubs")], [1, 3, 3])
+        self.assertEqual([depth[graph.folder_id(p)] for p in (f"{SHARE}/_download", pipe("pdfs"), f"{SHARE}/pdf")],
+                         [0, 2, 4])
+
+    def test_the_stack_s_own_folder_isn_t_drawn_only_its_branches(self):
+        """Every splitter of a stack has it as its output, so it would join them all."""
+        other = node("sort", f"{SHARE}/_new", SPLIT, "move *.mkv films/{parent}/{name}")
+        films = node("films", pipe("films"), f"{SHARE}/films")
+        lanes = Graph([SPLITTER, PDFS, EPUBS, other, films]).lanes()
+        self.assertEqual([lane.hoppers for lane in lanes], [["split", "epubs", "pdfs"], ["sort", "films"]])
+        self.assertNotIn(graph.folder_id(SPLIT), lanes[0].depth)
+        self.assertIn((graph.hopper_id("split"), graph.folder_id(pipe("pdfs")), "out"), lanes[0].lines)
+        alone, = Graph([SPLITTER]).lanes()                      # with no taker yet, it's all there is to draw
+        self.assertIn((graph.hopper_id("split"), graph.folder_id(SPLIT), "out"), alone.lines)
+
+    def test_a_folder_someone_named_is_drawn_with_its_branches_inside(self):
+        a, b = node("a", "/v/in", "/v/split", "move * shots/{name}"), node("b", "/v/split/shots", "/v/out")
+        lane, = Graph([a, b]).lanes()
+        self.assertIn((graph.folder_id("/v/split"), graph.folder_id("/v/split/shots"), "inside"), lane.lines)
 
     def test_sharing_an_unprocessed_folder_doesn_t_join_two_hoppers_unless_one_watches_it(self):
         a, b = node("a", "/v/1", "/v/2", unprocessed="/v/left"), node("b", "/v/3", "/v/4", unprocessed="/v/left")

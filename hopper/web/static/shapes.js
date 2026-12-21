@@ -209,7 +209,7 @@ const Board = (() => {
     const act = {};
     const edges = lane.edges;
     const inputOf = (hid) => edges.find((e) => e.kind === "in" && e.to === hid)?.from;
-    const outputOf = (hid) => edges.find((e) => e.kind === "out" && e.from === hid)?.to;
+    const outputsOf = (hid) => edges.filter((e) => e.kind === "out" && e.from === hid).map((e) => e.to);   // a splitter's: several
     for (const n of lane.nodes.filter((n) => n.type === "hopper")) {
       const h = hoppers[n.name];
       if (!h || h.error || !h.heartbeat?.up) continue;
@@ -223,7 +223,7 @@ const Board = (() => {
     for (const n of lane.nodes.filter((n) => n.type === "hopper")) {
       const h = hoppers[n.name];
       if (!h || h.error || !h.heartbeat?.up) continue;
-      if (outputOf(n.id) && placing(h)) act[outputOf(n.id)] = "place";
+      if (placing(h)) for (const id of outputsOf(n.id)) act[id] = "place";
     }
     return act;
   }
