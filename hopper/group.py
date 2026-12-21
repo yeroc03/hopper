@@ -15,7 +15,9 @@ how they connect, and nothing needs to: their folders do, read by the spec's gra
   file with the inode of its copy (``staged_inode``); the next hopper takes that
   file and records the inode it found (``inode``). So the upstream job is the one
   that placed the file at that path with that inode, and the downstream job the
-  one that took it, matched across the two databases.
+  one that took it, matched across the two databases. The same goes for a hopper
+  that takes what another sets aside: a file neither could place has a reason from
+  each, in the order they tried.
 - **problems**: two hoppers with one name (the second is left out: names are how
   jobs are named), hoppers in a circle (a file would go round for ever), and
   hoppers whose database is older or newer than this code.
@@ -43,7 +45,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 from . import view
 from .db import SCHEMA_VERSION, DatabaseError
 from .spec import contract
-from .spec.graph import OUTPUT, Graph, Node, folder_id, hopper_id
+from .spec.graph import OUTPUT, UNPROCESSED, Graph, Node, folder_id, hopper_id
 
 Data = Dict[str, Any]
 
@@ -168,6 +170,12 @@ def upstream(group: Group, m: Member) -> List[Tuple[Member, str]]:
             if e.kind == OUTPUT and e.feeder != m.name]
 
 
+def fallbacks(group: Group, m: Member) -> List[Member]:
+    """The hoppers that take what this one sets aside."""
+    return [group.members[e.taker] for e in group.graph.fed_by(m.name)
+            if e.kind == UNPROCESSED and e.taker != m.name]
+
+
 def _label(path: str) -> str:
     """A folder's short name: its share and the rest (movies/_download), as people say it."""
     parts = PurePosixPath(path).parts
@@ -230,21 +238,33 @@ def _came_from(group: Group, m: Member, path: str, inode: Optional[int]) -> List
         rel = f"{q}/{path}" if q else path
         for hit in _safely(u, lambda h: view.placed_as(h, rel, inode)):
             found.append({"hopper": u.name, **hit})
+    for u in group.members.values():
+        if m in fallbacks(group, u):
+            for hit in _safely(u, lambda h: view.set_aside_as(h, path, inode)):
+                found.append({"hopper": u.name, **hit})
     return found
 
 
-def _went_to(group: Group, m: Member, final_path: Optional[str],
-             inode: Optional[int]) -> List[Data]:
-    """The downstream jobs that took this placed file (path in m's output folder)."""
-    if final_path is None or inode is None:
+def _went_to(group: Group, m: Member, row: Data, kind: str = "file") -> List[Data]:
+    """The downstream jobs that took one of a job's files (a row of view.job's): from where it was
+    placed, in m's output folder, or from where it was set aside."""
+    inode = row.get("inode" if kind == "extra" else "staged_inode")
+    path = row.get("final_path")
+    placed = row.get("reverted_from") if row.get("reverted") else (
+        path if row.get("outcome") == "processed" else None)
+    if inode is None:
         return []
     found = []
-    for d, q in downstream(group, m):
-        if q and not final_path.startswith(q + "/"):
+    for d, q in downstream(group, m) if placed else []:
+        if q and not placed.startswith(q + "/"):
             continue
-        rel = final_path[len(q) + 1:] if q else final_path
+        rel = placed[len(q) + 1:] if q else placed
         for hit in _safely(d, lambda h: view.taken_by(h, rel, inode)):
             found.append({"hopper": d.name, **hit})
+    if path and row.get("outcome") in ("unprocessed", "cleared", "trashed"):
+        for d in fallbacks(group, m):
+            for hit in _safely(d, lambda h: view.taken_by(h, path, inode)):
+                found.append({"hopper": d.name, **hit})
     return found
 
 
@@ -260,17 +280,10 @@ def _safely(m: Member, read) -> List[Data]:
 def trail(group: Group, m: Member, job: Data) -> Data:
     """One step up and down for each of a job's files (view.job's result): {path: {...}} for
     inputs, and for the extras its script made."""
-    files, extras = {}, {}
-    for f in job.get("files") or []:
-        placed = f.get("reverted_from") if f.get("reverted") else (
-            f.get("final_path") if f.get("outcome") == "processed" else None)
-        files[f["path"]] = {"from": _came_from(group, m, f["path"], f.get("inode")),
-                            "to": _went_to(group, m, placed, f.get("staged_inode"))}
-    for x in job.get("extras") or []:
-        placed = x.get("reverted_from") if x.get("reverted") else (
-            x.get("final_path") if x.get("outcome") == "processed" else None)
-        extras[x["path"]] = {"from": [], "to": _went_to(group, m, placed, x.get("inode"))}
-    return {"files": files, "extras": extras}
+    return {"files": {f["path"]: {"from": _came_from(group, m, f["path"], f.get("inode")),
+                                  "to": _went_to(group, m, f)} for f in job.get("files") or []},
+            "extras": {x["path"]: {"from": [], "to": _went_to(group, m, x, "extra")}
+                       for x in job.get("extras") or []}}
 
 
 def follow(group: Group, name: str, job_name: str, path: str, kind: str = "file") -> List[Data]:
@@ -320,10 +333,7 @@ def follow(group: Group, name: str, job_name: str, path: str, kind: str = "file"
     # Down: who took what this job placed.
     m, cur = first, here
     while True:
-        placed = cur.get("reverted_from") if cur.get("reverted") else (
-            cur.get("final_path") if cur.get("outcome") == "processed" else None)
-        ident = cur.get("staged_inode") if cur["kind"] == "file" else cur.get("inode")
-        downs = _went_to(group, m, placed, ident)
+        downs = _went_to(group, m, cur, cur["kind"])
         if not downs:
             break
         d = downs[0]

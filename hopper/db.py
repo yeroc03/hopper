@@ -488,6 +488,14 @@ class Files(Table):
     def hashed(self, file_id: int, sha256: str) -> None:
         self.db.execute("UPDATE files SET sha256 = ? WHERE id = ?", (sha256, file_id))
 
+    def unhashed(self, bigger_than: int, still_since: float, limit: int) -> List[FileRow]:
+        """Files waiting or in a job, not changed since a time, whose hash isn't known: longest
+        there first."""
+        rows = self.db.all("SELECT * FROM files WHERE state IN (?, ?) AND sha256 IS NULL AND size > ? "
+                           "AND last_change <= ? ORDER BY id LIMIT ?",
+                           (FileState.WAITING, FileState.IN_JOB, bigger_than, timestamp(still_since), limit))
+        return [FileRow.from_row(row) for row in rows]
+
     def set_state(self, ids: Iterable[int], state: str) -> None:
         self.db.conn.executemany("UPDATE files SET state = ? WHERE id = ?", [(state, fid) for fid in ids])
 
@@ -761,6 +769,14 @@ class Passes(Table):
         gone since: the next hopper of a fallback takes it from there."""
         return self._with_jobs("WHERE inode = ? AND current_path = ? AND outcome IN (?, ?, ?) ORDER BY job_id",
                                (inode, path, Outcome.UNPROCESSED, Outcome.CLEARED, Outcome.TRASHED))
+
+    def placed_unhashed(self, after: int, limit: int) -> List[Pass]:
+        """Files placed by jobs that ran with greedy hashing, and not hashed yet, in order from
+        the one after this."""
+        return self._passes("WHERE id > ? AND outcome = ? AND sha256 IS NULL AND job_id IN "
+                            "(SELECT j.id FROM jobs j JOIN configs c ON c.id = j.config_id WHERE j.kind = ? "
+                            "AND json_extract(c.item, '$.preprocess.hash') = 'greedy') ORDER BY id LIMIT ?",
+                            (after, Outcome.PROCESSED, KIND_JOB, limit))
 
     def _with_jobs(self, clause: str, args) -> List[Tuple[Job, Pass]]:
         """Each with its job: real jobs only, not dry runs."""
