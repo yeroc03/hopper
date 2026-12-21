@@ -397,6 +397,22 @@ class WaitingForAScriptTests(unittest.TestCase):
         self.assertEqual(job.state, JobState.DONE)
 
 
+class OwnCopyTests(unittest.TestCase):
+    def test_a_job_s_copy_of_the_processor_leaves_out_what_isn_t_code(self):
+        """Its git history, and .hoppertest, where a processor run by hand keeps its samples."""
+        env = Env(self)
+        env.script("process", "process", f'ls -A "$(dirname "$0")" > "{env.root / "copy.txt"}"')
+        (env.processor / "helper.py").write_text("")
+        (env.processor / ".hoppertest" / "input").mkdir(parents=True)
+        (env.processor / ".hoppertest" / "input" / "clip.mkv").write_text("a sample")
+        (env.processor / ".git").mkdir()
+        env.start()
+        env.tick()
+        env.drop("a.mkv")
+        env.process()
+        self.assertEqual((env.root / "copy.txt").read_text().split(), ["helper.py", "process"])
+
+
 class PostprocessTests(unittest.TestCase):
     def test_runs_in_the_order_written_with_its_arguments(self):
         env = Env(self, process="none")

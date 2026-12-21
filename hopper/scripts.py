@@ -43,6 +43,11 @@ from .config import Config
 from .contract import ENTRY_POINT, STEP_ENTRY_POINT, Command, ContractError
 
 
+# In a processor's folder, but not part of it: git's history, and what running it by hand
+# leaves (a processor's _simulate.sh keeps its samples there). Never copied or checksummed.
+NOT_CODE = (".git", ".hoppertest")
+
+
 class ScriptError(Exception):
     """What a job would run isn't there, or can't be what's asked."""
 
@@ -213,12 +218,13 @@ def argv(path: Path, args: Sequence[str] = ()) -> List[str]:
 
 
 def checksum(folder: Optional[Path]) -> Optional[str]:
-    """A checksum of every file in a folder, names and contents: tells two versions of a
-    processor apart without knowing anything about git."""
+    """A checksum of every file in a folder, names and contents (NOT_CODE aside): tells two
+    versions of a processor apart without knowing anything about git."""
     if folder is None:
         return None
     h = hashlib.sha256()
-    for path in sorted(p for p in folder.rglob("*") if p.is_file() and ".git" not in p.parts):
+    for path in sorted(p for p in folder.rglob("*")
+                       if p.is_file() and not set(NOT_CODE) & set(p.relative_to(folder).parts)):
         h.update(str(path.relative_to(folder)).encode() + b"\0")
         h.update(path.read_bytes())
         h.update(b"\0")

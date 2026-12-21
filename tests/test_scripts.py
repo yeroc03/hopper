@@ -86,6 +86,9 @@ class ScriptTests(unittest.TestCase):
         (self.processor / ".git").mkdir()
         (self.processor / ".git" / "HEAD").write_text("ref")
         self.assertEqual(second, scripts.checksum(self.processor))   # git's own files don't count
+        (self.processor / ".hoppertest" / "input").mkdir(parents=True)
+        (self.processor / ".hoppertest" / "input" / "clip.mkv").write_text("a sample")
+        self.assertEqual(second, scripts.checksum(self.processor))   # nor a run by hand's folder
         a.write_text("changed")
         self.assertNotEqual(second, scripts.checksum(self.processor))
 

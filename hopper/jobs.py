@@ -35,7 +35,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Dict, Iterable, List, Optional, Tuple
 
-from . import fsops
+from . import fsops, scripts
 
 INPUT = "input"
 OUTPUT = "output"
@@ -382,5 +382,5 @@ def snapshot(processor: Path, folder: Folder) -> Path:
     if dst.exists():
         shutil.rmtree(dst)
     shutil.copytree(processor.resolve(), dst, symlinks=True,
-                    ignore=shutil.ignore_patterns(".git"))
+                    ignore=shutil.ignore_patterns(*scripts.NOT_CODE))
     return dst
