@@ -4,7 +4,7 @@ from pathlib import Path
 
 from helpers import REPO  # first: it puts the repo on the path
 from hopper.config import ConfigError, SETTINGS, load
-from hopper.contract import SHAPE
+from hopper.spec.contract import SHAPE
 
 BASE = {"HOPPER_NAME": "movies", "HOPPER_INPUT": "/volume2/movies/_download"}
 
@@ -30,6 +30,17 @@ class EnvTests(unittest.TestCase):
         self.assertEqual(cfg.unprocessed_dir, Path("/volume2/movies/_unprocessed"))
         self.assertEqual(cfg.workspace_dir, Path("/scratch/m"))
         self.assertEqual(load(BASE).output_dir, Path("/volume2/movies/processed"))
+
+    def test_a_hopper_fed_by_another_has_its_own_folders_beside_the_chain(self):
+        cfg = load({"HOPPER_NAME": "movies", "HOPPER_INPUT": "/v/movies/.hopperstack/media/movies",
+                    "HOPPER_OUTPUT": "sorted"})
+        self.assertEqual([str(p) for p in (cfg.output_dir, cfg.unprocessed_dir, cfg.workspace_dir)],
+                         ["/v/movies/sorted", "/v/movies/_unprocessed", "/v/movies/.hopper/movies"])
+
+    def test_a_variable_nobody_filled_in(self):
+        for var in ("HOPPER_INPUT", "HOPPER_OUTPUT", "HOPPER_UNPROCESSED", "HOPPER_WORKSPACE"):
+            with self.assertRaisesRegex(ConfigError, var):
+                load({"HOPPER_NAME": "movies", "HOPPER_INPUT": "/v/_download", var: "${MOVIES}/x"})
 
     def test_the_processor_and_steps_are_the_contract_s(self):
         cfg = load({**BASE, "HOPPER_PROCESS": 'rename "{date:%Y %m} {name}"',

@@ -21,9 +21,9 @@ input); a compose stack of related hoppers is a group. General purpose;
 the owner's processors (filebot, beets, ebooks, ffmpeg ...) are
 repositories of their own.
 
-What a hopper is lives in `hopper/contract.py` (`Hopper`, `Source`,
-`Command`, `Processor`), shared with hopper-yard and hop: `read(env)` and
-`environment(hopper)` undo each other. The first word of `HOPPER_PROCESS`,
+What a hopper is lives in `hopper/spec/`, a library shared with hopper-yard
+and hop (a hopper: `contract.py`, where `read(env)` and `environment(hopper)`
+undo each other; a stack of them as JSON: `stack.py`, `docs/stack.md`). The first word of `HOPPER_PROCESS`,
 and of each step of `HOPPER_POSTPROCESS`, is a **source**: a bare word is
 hopper's own (`move`, also `copy`/`cp`/`mv`/`rename`, `all` = `move *` and
 `none` = `move ""`; steps `delete`, `cleanup` built in, `notify` in the library;
@@ -103,12 +103,22 @@ are the current ones.
 
 ```
 hopper/
-  contract.py   what a hopper is (shared with hopper-yard and hop): Hopper, Source
-                (hopper's own, a repository @ref, a folder), Command (a source and its
-                arguments; label as written, shown as read), Processor (hopper.toml:
-                consumes, needs docker); read(env) <-> environment(hopper); no disk
-  config.py     the environment -> Config: the contract's hopper as it runs (defaults,
-                folders as paths, settings); unknown HOPPER_ variables are errors
+  spec/         what hopper, hopper-yard and hop share; standard library only, no disk,
+                nothing else of hopper's (test_spec.BoundaryTests):
+    contract.py   a hopper: Hopper, Source (STANDARD: hopper's own, GIT: a repository @ref,
+                  PATH: a folder), Command (a source and its arguments; label as written,
+                  shown as read); read(env) <-> environment(hopper); name_problem
+    settings.py   SETTINGS, the one table: variable, Config's field, default, how it's
+                  read, its place and key in the JSON, its option in hop's ^base; SECRETS
+    folders.py    resolve(hopper): its four folders; base(input): what they're beside;
+                  chain_folder, chain: .hopperstack/<stack>/<the hopper fed>
+    move.py       move's rules without running it: rules, write, branches (folders they
+                  name), reaches(arguments, folder): can a file land there
+    manifest.py   hopper.toml: read -> (what it says, what's wrong with it)
+    graph.py      Graph(nodes): folders, edges (output, unprocessed), circles, lanes
+    stack.py      Stack <-> JSON: write (canonical), read (strict, says where)
+  config.py     the environment -> Config: the spec's hopper as it runs; unknown HOPPER_
+                variables are errors
   setup.py      the code put in place before anything runs: data/process,
                 data/postprocess/NAME (made afresh), clones pruned; Done (processor,
                 commits, notes); SetupError until everything checks out
@@ -153,8 +163,8 @@ hopper/
   view.py       read-only, JSON-ready: the web UI's (and CLI's) side; process() and
                 postprocess() read the snapshot back through the contract; logs read
                 from their end (tail_lines)
-  group.py      a group's hoppers read together (on view only): lanes from the
-                folders, a file's trail between hoppers by path and inode, problems
+  group.py      a group's hoppers read together (on view and spec only): lanes from
+                the spec's graph, a file's trail between hoppers by path and inode, problems
                 (duplicate names, circles, old and newer schemas: Member.newer,
                 NewerError), merged history, every unprocessed file (unprocessed,
                 unprocessed_count); board reads each database once
@@ -219,8 +229,9 @@ shellcheck -x library/postprocessors/notify/postprocess template/*.sh template/p
   update `schema.sql`, and test the upgrade like `tests/test_db.py` does
   (`FromVersionOneTests` also checks an upgraded database has exactly a
   fresh one's tables, columns and indexes).
-- New settings: add to `SETTINGS` in `config.py` (a hopper's shape, its name,
-  folders and code, is the contract's `SHAPE`) and document them in
+- New settings: add to `SETTINGS` in `spec/settings.py` (a hopper's shape, its
+  name, folders and code, is the contract's `SHAPE`), with a place and a key in the
+  stack's JSON, a field in `Config`, and document them in
   `docs/parameters.md` (`test_every_setting_is_documented` checks both).
   Variables hopper sets for scripts go in `SCRIPT_VARIABLES`.
 - New request actions: `inbox.ACTIONS`, a handler in `controls.py`, a CLI
@@ -379,9 +390,12 @@ shellcheck -x library/postprocessors/notify/postprocess template/*.sh template/p
 - 0.11.0: a postprocessor is a folder with a `postprocess` in it. Part of a
   larger plan (the project's `claude/hopper/repositories.md`): next, the two
   template repositories, which replace `template/` and `tools/adapter`
-  (`simulate.md`); the stack's JSON and a spec library; the web UI in a
-  repository of its own, `hopper-stack`.
-- Then: the database's redesign, with the hashing; hints for
+  (`simulate.md`).
+- 0.12.0: `hopper/spec`, the stack's JSON, `.hopperstack`. hopper-yard moves onto it
+  in a change of its own. Next: the database's redesign, with the hashing (its
+  `configs` table holds a hopper's JSON, and a hopper reads it from a file); then hop
+  in a repository of its own, and the web UI as `hopper-stack`.
+- Then: hints for
   leftovers (design.md's open questions); building and publishing both
   images from Gitea (`REGISTRY`, `PULL_POLICY` in `.env` are ready for it).
 - To confirm on the NAS: the docker CLI against DSM's Docker (`hopper

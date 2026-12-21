@@ -238,10 +238,10 @@ class SetupTests(unittest.TestCase):
     def test_what_a_processor_says_about_itself(self):
         self.filebot.commit("hopper.toml", "consumes = true\n[needs]\ndocker = true\n", tag="v2")
         done = setup(self.cfg(f"{self.filebot.url}@v2"), {})
-        self.assertEqual((done.processor.consumes, done.processor.needs_docker), (True, True))
+        self.assertEqual((done.says["consumes"], done.says["needs"]["docker"]), (True, True))
         self.filebot.commit("hopper.toml", "consumes = \n", tag="v3")
         done = setup(self.cfg(f"{self.filebot.url}@v3"), {})
-        self.assertIsNone(done.processor.consumes)
+        self.assertIsNone(done.says["consumes"])
         self.assertIn("hopper.toml", done.notes[-1])
 
 

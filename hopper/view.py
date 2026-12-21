@@ -26,7 +26,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from . import contract
+from .spec import contract
 from .db import Database
 from .jobs import unescape
 from .model import KIND_DRY, Event, FileState, Job, JobState, Outcome, job_ref
@@ -139,13 +139,20 @@ def process(h: Hopper) -> Optional[Data]:
     written = h.config.get("process")
     if not isinstance(written, str):
         return None
-    try:
-        command = contract.read_process(written)
-    except contract.ContractError:
+    runs = command(h)
+    if runs is None:
         return {"label": written, "written": written, "name": None, "kind": None,
                 "source": None, "consumes": None}
-    return {**_command(command), "consumes": h.processor.get("consumes"),
-            "commit": h.processor.get("commits", {}).get(str(command.source))}
+    return {**_command(runs), "consumes": h.processor.get("consumes"),
+            "commit": h.processor.get("commits", {}).get(str(runs.source))}
+
+
+def command(h: Hopper) -> Optional[contract.Command]:
+    """What it runs, as the contract reads it; None if this code can't."""
+    try:
+        return contract.read_process(h.config.get("process") or "")
+    except contract.ContractError:
+        return None
 
 
 def postprocess(h: Hopper) -> List[Data]:

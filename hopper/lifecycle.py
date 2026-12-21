@@ -34,7 +34,8 @@ import os
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
-from . import builtins, contract, docker, fsops, jobs, repo, scripts
+from . import builtins, docker, fsops, jobs, repo, scripts
+from .spec import contract
 from .alerts import Alerts
 from .config import Config
 from .db import Database
@@ -404,7 +405,7 @@ class Lifecycle:
         try:
             command = scripts.named(self.cfg, job.command) if job.command else self.cfg.process
         except scripts.ScriptError:                 # the setting changed: the copy is what ran
-            command = contract.Command(contract.Source(contract.FOLDER, str(copy.parent)),
+            command = contract.Command(contract.Source(contract.PATH, str(copy.parent)),
                                        tuple(job.args), job.process_script or "")
         return scripts.Script(command, copy)
 
@@ -440,7 +441,7 @@ def _label(script: scripts.Script) -> str:
     """The processor as the history shows it: with its commit when it's a git checkout
     (filebot TheMovieDB at 3f9c2a1, or +dirty for your own folder with changes), so every
     job says which code it ran."""
-    own = script.command.source.kind == contract.HOPPER
+    own = script.command.source.kind == contract.STANDARD
     commit = None if own else repo.describe(script.folder)
     return f"{script.label} at {commit}" if commit else script.label
 

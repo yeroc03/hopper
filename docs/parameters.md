@@ -49,7 +49,10 @@ service).
 
 The last three may be relative: they then sit **beside the input folder**,
 in its parent. With `HOPPER_INPUT=/volume2/movies/_download` and
-`HOPPER_OUTPUT=sorted`, the output is `/volume2/movies/sorted`.
+`HOPPER_OUTPUT=sorted`, the output is `/volume2/movies/sorted`. A hopper fed
+from a stack's own folder, `/volume2/movies/.hopperstack/media/movies`
+([stack](stack.md#the-folders-between-hoppers)), has them beside
+`.hopperstack`: the same places.
 
 The output, unprocessed and workspace folders must be in **one mount**
 (files move between them by rename, which Linux refuses between mounts),

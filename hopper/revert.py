@@ -62,6 +62,7 @@ from .db import Database
 from .model import KIND_JOB, Extra, Job, JobFile, JobState, Outcome
 from .post import Post
 from .publisher import EXTRAS, count_outcomes, write_why
+from .spec import contract, move
 
 # What revert does with each file (a Step's action)
 REVERT = "revert"          # taken out of the output folder (or copied afresh), into unprocessed
@@ -405,10 +406,15 @@ class Reverter:
             raise
 
     def _prune(self, placed: Path) -> None:
-        """Remove the folders a reverted file leaves empty, up to the output folder."""
+        """Remove the folders a reverted file leaves empty, up to the output folder. A
+        splitter's branches stay (the folders move's rules name): other hoppers watch them,
+        and a watched folder that goes is an alarm."""
         root = self.cfg.output_dir
+        runs = self.cfg.process
+        kept = {root / name for name in move.branches(runs.arguments)} \
+            if runs.source.kind == contract.STANDARD else set()
         parent = placed.parent
-        while parent != root and fsops.inside(parent, root):
+        while parent != root and parent not in kept and fsops.inside(parent, root):
             try:
                 parent.rmdir()
             except OSError:

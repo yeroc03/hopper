@@ -198,6 +198,20 @@ mv "$1/poster.jpg" "$2/Movie/poster.jpg"
         self.assertEqual(env.db.jobs.get(job.id).counts_dict,
                          {"unprocessed": 2, "extra unprocessed": 1})
 
+    def test_a_branch_of_the_output_stays_when_it_empties(self):
+        """Another hopper watches it: removed, that hopper would say its input folder is gone.
+        What the files' own names made goes, as ever."""
+        env = Env(self, process="move *.pdf pdfs/{parent}/{name} * {parent}/{name}")
+        env.start()
+        env.tick()
+        env.drop("Taxes/w2.pdf", "w2")
+        env.drop("Film/film.mkv", "film")
+        job = env.process()
+        self.assertEqual(sorted(env.files(env.processed)), ["Film/film.mkv", "pdfs/Taxes/w2.pdf"])
+        self.assertTrue(ask(env, "revert", job=job.name)["ok"])
+        self.assertEqual(sorted(p.name for p in env.processed.iterdir()), ["pdfs"])
+        self.assertEqual(list((env.processed / "pdfs").iterdir()), [])
+
     def test_folders_another_job_still_uses_stay(self):
         env = Env(self, process="move {parent}/{name}", max_files=1)
         env.start()

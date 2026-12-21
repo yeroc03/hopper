@@ -3,9 +3,9 @@ import unittest
 
 from helpers import REPO  # noqa: F401  (puts the repository on the path)
 
-from hopper import contract
-from hopper.contract import (FOLDER, GIT, HOPPER, MOVE, Command, ContractError, Hopper, Processor,
-                             Source, environment, read, source)
+from hopper.spec import contract
+from hopper.spec.contract import (GIT, MOVE, PATH, STANDARD, Command, ContractError, Hopper, Source,
+                                  environment, read, source)
 
 FILEBOT = "https://gitea.home.lan/hopper-processor/filebot.git"
 
@@ -19,13 +19,13 @@ def env(**more):
 class SourceTests(unittest.TestCase):
 
     def test_a_first_word_says_where_code_comes_from(self):
-        self.assertEqual(source("move"), Source(HOPPER, "move"))
+        self.assertEqual(source("move"), Source(STANDARD, "move"))
         self.assertEqual(source(FILEBOT + "@v1.0"), Source(GIT, FILEBOT, "v1.0"))
         self.assertEqual(source("git@gitea:hopper/filebot.git"), Source(GIT, "git@gitea:hopper/filebot.git"))
         self.assertEqual(source("file:///volume1/git/print.git@v2"),
                          Source(GIT, "file:///volume1/git/print.git", "v2"))
-        self.assertEqual(source("/volume1/steps/stash.py"), Source(FOLDER, "/volume1/steps/stash.py"))
-        self.assertEqual(source("/volume1/procs/tv/"), Source(FOLDER, "/volume1/procs/tv"))
+        self.assertEqual(source("/volume1/steps/stash.py"), Source(PATH, "/volume1/steps/stash.py"))
+        self.assertEqual(source("/volume1/procs/tv/"), Source(PATH, "/volume1/procs/tv"))
         with self.assertRaisesRegex(ContractError, "absolute path"):
             source("procs/tv")
         with self.assertRaises(ContractError):
@@ -55,12 +55,12 @@ class ReadTests(unittest.TestCase):
 
     def test_hoppers_own_processor_by_any_of_its_names(self):
         self.assertEqual(read(env(process="move *.mkv {parent}/{name}")).process,
-                         Command(Source(HOPPER, MOVE), ("*.mkv", "{parent}/{name}")))
+                         Command(Source(STANDARD, MOVE), ("*.mkv", "{parent}/{name}")))
         self.assertEqual(read(env(process="copy *.mkv")).process.label, "copy *.mkv")
         none = read(env(process="none")).process
-        self.assertEqual((none.source, none.arguments, none.label), (Source(HOPPER, MOVE), ("",), "none"))
+        self.assertEqual((none.source, none.arguments, none.label), (Source(STANDARD, MOVE), ("",), "none"))
         every = read(env(process="all")).process
-        self.assertEqual((every.source, every.arguments, every.label), (Source(HOPPER, MOVE), ("*",), "all"))
+        self.assertEqual((every.source, every.arguments, every.label), (Source(STANDARD, MOVE), ("*",), "all"))
 
     def test_words_that_mean_nothing_now_say_what_to_write(self):
         for written, words in ((".", "isn't hopper's own processor"),
@@ -74,8 +74,8 @@ class ReadTests(unittest.TestCase):
         h = read(env(postprocess="cleanup *.nfo; https://g/hopper-postprocessor/print.git@v1 /x;\n"
                                  "/volume1/steps/stash /data\nnotify"))
         self.assertEqual([(s.name, s.source.kind, s.arguments) for s in h.postprocess], [
-            ("cleanup", HOPPER, ("*.nfo",)), ("print", GIT, ("/x",)),
-            ("stash", FOLDER, ("/data",)), ("notify", HOPPER, ())])
+            ("cleanup", STANDARD, ("*.nfo",)), ("print", GIT, ("/x",)),
+            ("stash", PATH, ("/data",)), ("notify", STANDARD, ())])
         self.assertEqual(read(env(postprocess="none")).postprocess, ())
         self.assertTrue(read(env(postprocess="delete")).deletes_input)
 
@@ -94,7 +94,7 @@ class ReadTests(unittest.TestCase):
     def test_jellyfin_and_webhook_from_their_repositories(self):
         steps = read(env(postprocess="notify; https://g/p/jellyfin.git@v1.0; /x/webhook http://h")).postprocess
         self.assertEqual([(step.name, step.source.kind) for step in steps],
-                         [("notify", HOPPER), ("jellyfin", GIT), ("webhook", FOLDER)])
+                         [("notify", STANDARD), ("jellyfin", GIT), ("webhook", PATH)])
 
     def test_name_and_input_are_required(self):
         with self.assertRaises(ContractError):
@@ -117,15 +117,6 @@ class EnvironmentTests(unittest.TestCase):
     def test_unset_stays_unset(self):
         self.assertEqual(environment(Hopper("movies", "/in")),
                          {"HOPPER_NAME": "movies", "HOPPER_INPUT": "/in"})
-
-
-class ProcessorTests(unittest.TestCase):
-
-    def test_what_a_processor_says_about_itself(self):
-        self.assertEqual(Processor.read('consumes = true\n[needs]\ndocker = true\n'), Processor(True, True))
-        self.assertEqual(Processor.read('about = "x"\n'), Processor(None, None))
-        with self.assertRaises(ContractError):
-            Processor.read("consumes = ")
 
 
 class LibraryTests(unittest.TestCase):

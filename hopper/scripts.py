@@ -38,9 +38,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import List, Optional, Sequence, Union
 
-from . import contract
+from .spec import contract
 from .config import Config
-from .contract import ENTRY_POINT, STEP_ENTRY_POINT, Command, ContractError
+from .spec.contract import ENTRY_POINT, STEP_ENTRY_POINT, Command, ContractError
 
 
 # In a processor's folder, but not part of it: git's history, and what running it by hand
@@ -126,7 +126,7 @@ Step = Union[Script, Builtin, Missing]
 def processor(cfg: Config, words: Optional[Sequence[str]] = None) -> Script:
     """What a job runs: the hopper's processor, or what a dry run names (words)."""
     command = cfg.process if not words else named(cfg, words)
-    if command.source.kind == contract.HOPPER:
+    if command.source.kind == contract.STANDARD:
         folder = move_folder(cfg.library_dir)
     else:
         folder = cfg.process_dir
@@ -142,13 +142,13 @@ def named(cfg: Config, words: Sequence[str]) -> Command:
     or this hopper's processor, by its name or its source, with other arguments."""
     first, *arguments = words
     own = cfg.process
-    if own.source.kind != contract.HOPPER and first in (own.name, own.written, str(own.source)):
+    if own.source.kind != contract.STANDARD and first in (own.name, own.written, str(own.source)):
         return Command(own.source, tuple(arguments), own.written)
     try:
         command = contract.read_process(" ".join(contract.quote(w) for w in words))
     except ContractError as exc:
         raise ScriptError(str(exc)) from None
-    if command.source.kind != contract.HOPPER:
+    if command.source.kind != contract.STANDARD:
         raise ScriptError(f"a dry run tries hopper's move (move, copy, all, none ...) or this "
                           f"hopper's processor ({own.shown}), not {command.source}")
     return command
@@ -167,7 +167,7 @@ def steps(cfg: Config) -> List[Step]:
 
 
 def step(cfg: Config, command: Command) -> Step:
-    if command.source.kind == contract.HOPPER and command.name in contract.BUILT_IN_STEPS:
+    if command.source.kind == contract.STANDARD and command.name in contract.BUILT_IN_STEPS:
         return Builtin(command)
     path = cfg.postprocess_dir / command.name / STEP_ENTRY_POINT
     if not path.is_file():

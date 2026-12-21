@@ -209,7 +209,7 @@ const Board = (() => {
     const act = {};
     const edges = lane.edges;
     const inputOf = (hid) => edges.find((e) => e.kind === "in" && e.to === hid)?.from;
-    const outputOf = (hid) => edges.find((e) => e.kind === "out" && e.from === hid)?.to;
+    const outputsOf = (hid) => edges.filter((e) => e.kind === "out" && e.from === hid).map((e) => e.to);   // a splitter's: several
     for (const n of lane.nodes.filter((n) => n.type === "hopper")) {
       const h = hoppers[n.name];
       if (!h || h.error || !h.heartbeat?.up) continue;
@@ -223,7 +223,7 @@ const Board = (() => {
     for (const n of lane.nodes.filter((n) => n.type === "hopper")) {
       const h = hoppers[n.name];
       if (!h || h.error || !h.heartbeat?.up) continue;
-      if (outputOf(n.id) && placing(h)) act[outputOf(n.id)] = "place";
+      if (placing(h)) for (const id of outputsOf(n.id)) act[id] = "place";
     }
     return act;
   }
@@ -324,7 +324,7 @@ const Board = (() => {
     const busAt = first.across + (mainRows - 0.5) * sp.across + 6;
     for (const e of laneData.edges) {
       const f = byId[e.from], t = byId[e.to];
-      if (!f || !t) continue;
+      if (!f || !t || e.kind === "aside") continue;     // from the side pipe: drawn below
       const [sa, sc] = port(f, "out"), [ta, tc] = port(t, "in");
       let d;
       if (t.depth - f.depth > 1) d = rounded([[sa, sc], [sa + 16, sc], [sa + 16, busAt], [ta - 16, busAt], [ta - 16, tc], [ta - 2, tc]]);
@@ -339,7 +339,9 @@ const Board = (() => {
       const [fa, fc] = port(f, "in");
       const sa = ha + SIDE_X + SIDE / 2, sc = hc + FUNNEL;
       const below = nodes.some((n) => n !== h && n.depth === h.depth && rowOf[n.id] > rowOf[h.id]);
-      const pts = below
+      const pts = fc < sc + 12                          // level with it: a hopper's input, so round and up into it
+        ? [[sa, sc + 3], [sa, sc + 12], [fa - 22, sc + 12], [fa - 22, fc], [fa - 2, fc]]
+        : below
         ? [[sa, sc + 3], [sa, sc + 12], [ha + LEN + 14, sc + 12], [ha + LEN + 14, fc], [fa - 2, fc]]
         : [[sa, sc + 3], [sa, fc], [fa - 2, fc]];
       frame += `<path class="b-line aside" d="${rounded(pts)}" marker-end="url(#b-tip-aside)"/>`;

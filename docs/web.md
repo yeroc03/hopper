@@ -104,8 +104,10 @@ a **lane**, side by side.
 
 **How it finds the pipelines.** It doesn't need telling. Every hopper's
 config snapshot (in its database) names its input, output and unprocessed
-folders, and a hopper whose input is another's output folder (or a folder
-inside it, after a splitter) is the next stage:
+folders, and a hopper whose input is another's output folder is the next
+stage. So is one that watches a folder inside it, after a splitter whose
+rules reach that folder, and one that watches what another sets aside
+([how they join](stack.md#how-they-join)):
 
 ```
  movies/_download ─▶ [filter] ─▶ .hopper/filtered ─▶ [movies] ─▶ movies/sorted
