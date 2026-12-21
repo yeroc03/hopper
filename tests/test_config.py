@@ -97,6 +97,12 @@ class EnvTests(unittest.TestCase):
             with self.subTest(env=env), self.assertRaisesRegex(ConfigError, message):
                 load(env)
 
+    def test_when_files_are_hashed(self):
+        self.assertEqual(load(BASE).hash, "lazy")
+        self.assertEqual(load({**BASE, "HOPPER_HASH": "greedy"}).hash, "greedy")
+        with self.assertRaisesRegex(ConfigError, "HOPPER_HASH must be one of greedy, lazy, none, not 'yes'"):
+            load({**BASE, "HOPPER_HASH": "yes"})
+
     def test_every_setting_is_documented(self):
         doc = (REPO / "docs" / "parameters.md").read_text()
         for var in (*SHAPE, *SETTINGS):

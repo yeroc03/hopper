@@ -130,6 +130,30 @@ from a repository or a file can't be called by one of them.
 | `HOPPER_MAX_ATTEMPTS` | `2` | How many times a job may be started in all when restarts keep cutting it off. A clean stop (`docker stop`) doesn't count. After the last, its files go to unprocessed. |
 | `HOPPER_STAGING` | `reflink-or-copy` | How a job gets its own copy of the inputs: `reflink` (refuse to make real copies), `reflink-or-copy` (reflink when the filesystem can, as btrfs does, else copy), `copy`. |
 | `HOPPER_TEMP_PATTERNS` | Syncthing's, browsers', torrent clients' | Names of files still being written, separated by spaces. Default: `.syncthing.*.tmp ~syncthing~*.tmp *.part *.partial *.crdownload *.!qB *.!ut`. A folder holding one isn't quiet; the file itself is never processed. |
+| `HOPPER_HASH` | `lazy` | When files are hashed ([below](#hashing)): `greedy`, each one as it arrives; `lazy`, only when hopper reads a whole file anyway; `none`, never. |
+
+### Hashing
+
+hopper finds out whether a file is a duplicate by comparing it, byte for byte, with the
+one that has its name in the output folder. For two 50 GB files that's 100 GB of
+reading, while the job waits. A sha256 of each, kept from the last time it was read, makes
+it none.
+
+| `HOPPER_HASH` | A file is hashed | Good for |
+|---|---|---|
+| `greedy` | as it arrives, in the time hopper spends waiting: for the folder to be quiet, or for the processor | the first hopper after Syncthing, where files trickle in; a hopper whose files often come round again |
+| `lazy` | whenever hopper has to read all of it anyway: a real copy into a job, a comparison | a library: most files are new, so hashing them all would cost more than it saves |
+| `none` | never | a filesystem or a disk you want left alone |
+
+- **No job waits for a hash.** One that isn't ready yet is only a comparison done the
+  slow way.
+- **The hash goes with the file**, in an extended attribute of the placed file
+  (`user.hopper.sha256`, which `getfattr -d` shows), so the next hopper in a chain, or the
+  same one next year, needn't read it again. It's never written on the originals in the
+  input folder. Along with it are the file's size, its modification time and a
+  hash of its first and last MiB: if any of them no longer fits, the file has changed, and the
+  hash is ignored.
+- `reset all` on a big folder with `greedy` reads all of it.
 
 ### Where its own things are, inside the container
 
@@ -138,7 +162,13 @@ Rarely changed: these are the mount points of section 3.
 | Variable | Default | Meaning |
 |---|---|---|
 | `HOPPER_DATA_DIR` | `/data` | The database, job logs, CHANGES files, dry-run reports, requests and the heartbeat; the code setup puts in place (`process`, `postprocess/`) and hopper's clones of repositories (`sources/`). |
+| `HOPPER_CONFIG_DIR` | `/config` | Where the hopper's `config.json` is, if it's given one ([a file instead of variables](#a-file-instead-of-variables)). |
 | `HOPPER_LIBRARY_DIR` | `/usr/share/hopper` | hopper's own code, in the image: `processors/move` and `postprocessors/`. Scripts get it too, to use `move` themselves. |
+
+### A file instead of variables
+
+A hopper can be given its settings as a file, `/config/config.json`: a
+[stack as JSON](stack.md) with this hopper in it. (To be written.)
 
 ### Unknown settings
 

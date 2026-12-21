@@ -18,7 +18,7 @@ MOVIES = Hopper(
     process=Command(Source(contract.GIT, FILEBOT, "v1.3"), ("TheMovieDB", "{ny} {vf}")),
     postprocess=contract.read_postprocess('cleanup "*.nfo"; /volume1/scripts/print; notify problems'),
     settings={"HOPPER_STALLED_MINUTES": "20", "HOPPER_MAX_FILES": "25", "HOPPER_TEMP_PATTERNS": "*.part *.!qB",
-              "HOPPER_POSTPROCESS_TIMEOUT_SECONDS": "600", "TZ": "America/New_York", "PUID": "1026",
+              "HOPPER_POSTPROCESS_TIMEOUT_SECONDS": "600", "HOPPER_HASH": "greedy", "TZ": "America/New_York", "PUID": "1026",
               "FILEBOT_LICENSE": "${FILEBOT_LICENSE}"},
     docker={"image": "hopper:0.12.1", "env_file": "stack.env"})
 TAKE = Hopper("take", "/volume2/movies/_download", output="/volume2/movies/.hopperstack/media/movies")
@@ -39,7 +39,8 @@ WRITTEN = """{
         "max_files": 25,
         "staging": "reflink-or-copy",
         "first_scan": "now",
-        "temp_patterns": ["*.!qB", "*.part"]
+        "temp_patterns": ["*.!qB", "*.part"],
+        "hash": "greedy"
       },
       "process": {
         "kind": "git",
@@ -130,6 +131,18 @@ class WriteTests(unittest.TestCase):
             with self.assertRaisesRegex(ContractError, why):
                 stack.write(Stack("s", hoppers))
 
+    def test_a_digest_is_the_hopper_s_not_its_container_s(self):
+        """Two programs that write the same hopper get the same digest; the image it runs from,
+        and how it was spelt, don't change it."""
+        def digest(**more):
+            return stack.digest(stack.item(Hopper("a", "/v/in", **more)))
+        plain = digest()
+        self.assertRegex(plain, "^[0-9a-f]{64}$")
+        self.assertEqual(digest(docker={"image": "hopper:9", "env_file": "x.env"}), plain)
+        self.assertEqual(digest(output="processed", process=contract.read_process("copy")), plain)
+        self.assertNotEqual(digest(settings={"HOPPER_MAX_FILES": "1"}), plain)
+        self.assertNotEqual(digest(settings={"TZ": "UTC"}), plain)
+
     def test_every_setting_has_its_place(self):
         """A setting added to hopper has to be somewhere in the JSON."""
         for s in settings.SETTINGS:
@@ -193,6 +206,7 @@ class ReadTests(unittest.TestCase):
                 ([self.item(preprocess={"quiet_seconds": 0})], "a: preprocess: quiet_seconds must be at least 1"),
                 ([self.item(preprocess={"stalled_seconds": 90})], "stalled_seconds.*whole minutes"),
                 ([self.item(preprocess={"staging": "teleport"})], "staging must be one of"),
+                ([self.item(preprocess={"hash": "sometimes"})], "hash must be one of greedy, lazy, none"),
                 ([self.item(preprocess={"temp_patterns": "*.part"})], "temp_patterns is a list"),
                 ([self.item(preprocess={"temp_patterns": ["a b"]})], "temp_patterns.*space"),
                 ([self.item(preprocess={"temp_patterns": []})], "a: preprocess: temp_patterns.*leave it out"),

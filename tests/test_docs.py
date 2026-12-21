@@ -65,7 +65,8 @@ class StackPageTests(unittest.TestCase):
 
     def test_every_choice_is_named(self):
         table = rows("stack.md", "`preprocess`")
-        for key, choices in (("staging", settings.STAGING_MODES), ("first_scan", settings.FIRST_SCANS)):
+        for key, choices in (("staging", settings.STAGING_MODES), ("first_scan", settings.FIRST_SCANS),
+                             ("hash", settings.HASHES)):
             for choice in choices:
                 self.assertIn(f'`"{choice}"`', " | ".join(table[key]))
         kinds = rows("stack.md", "The three kinds")

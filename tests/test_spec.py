@@ -59,7 +59,7 @@ class SettingsTests(unittest.TestCase):
             "--quiet": "HOPPER_QUIET_SECONDS", "--stalled": "HOPPER_STALLED_MINUTES",
             "--scan": "HOPPER_SCAN_SECONDS", "--max-files": "HOPPER_MAX_FILES",
             "--staging": "HOPPER_STAGING", "--first-scan": "HOPPER_FIRST_SCAN",
-            "--temp-patterns": "HOPPER_TEMP_PATTERNS"})
+            "--temp-patterns": "HOPPER_TEMP_PATTERNS", "--hash": "HOPPER_HASH"})
 
 
 class FolderTests(unittest.TestCase):

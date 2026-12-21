@@ -53,6 +53,7 @@ class Config:
     postprocess: Tuple[Command, ...] = ()
     data_dir: Path = Path(DEFAULTS["data_dir"])
     library_dir: Path = Path(DEFAULTS["library_dir"])
+    config_dir: Path = Path(DEFAULTS["config_dir"])                 # where its config.json is, if it has one
     git_token_file: Optional[Path] = DEFAULTS["git_token_file"]     # a token for repositories, from a file
     quiet_seconds: int = DEFAULTS["quiet_seconds"]
     max_files: int = DEFAULTS["max_files"]
@@ -64,6 +65,7 @@ class Config:
     max_attempts: int = DEFAULTS["max_attempts"]
     staging: str = DEFAULTS["staging"]
     temp_patterns: Tuple[str, ...] = DEFAULTS["temp_patterns"]
+    hash: str = DEFAULTS["hash"]                # when files are hashed: greedy, lazy or none
 
     @property
     def database(self) -> Path:
@@ -168,7 +170,7 @@ def configure(hopper: contract.Hopper, given: Mapping[str, str],
     if "git_token_file" in values and has_token:
         raise ConfigError("both HOPPER_GIT_TOKEN and HOPPER_GIT_TOKEN_FILE are set: keep one "
                           "(the token itself in the env file, or a file holding it)")
-    for key in ("data_dir", "library_dir", "git_token_file"):
+    for key in ("data_dir", "library_dir", "config_dir", "git_token_file"):
         if key in values:
             values[key] = Path(values[key])
     where = folders.resolve(hopper)

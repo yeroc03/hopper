@@ -20,6 +20,7 @@ aren't either, only references to them (${TOKEN}).
 from __future__ import annotations
 
 import difflib
+import hashlib
 import json
 import re
 from dataclasses import astuple, dataclass
@@ -90,6 +91,14 @@ def _item(hopper: Hopper) -> Dict[str, Any]:
     if hopper.docker:
         found["docker"] = {key: hopper.docker[key] for key in DOCKER_KEYS if key in hopper.docker}
     return found
+
+
+def digest(item: Mapping[str, Any]) -> str:
+    """The sha256 of one hopper's item, all but its docker part: two programs that mean the
+    same hopper have the same digest. How a stack that has drifted from its file is noticed."""
+    said = {key: value for key, value in item.items() if key != "docker"}
+    return hashlib.sha256(json.dumps(said, sort_keys=True, ensure_ascii=False,
+                                     separators=(",", ":")).encode()).hexdigest()
 
 
 def _path(path: str) -> str:

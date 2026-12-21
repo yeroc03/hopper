@@ -82,7 +82,8 @@ the order of their names, not of the work.
         "max_files": 500,
         "staging": "reflink-or-copy",
         "first_scan": "now",
-        "temp_patterns": ["*.!qB", "*.!ut", "*.crdownload", "*.part", "*.partial", ".syncthing.*.tmp", "~syncthing~*.tmp"]
+        "temp_patterns": ["*.!qB", "*.!ut", "*.crdownload", "*.part", "*.partial", ".syncthing.*.tmp", "~syncthing~*.tmp"],
+        "hash": "lazy"
       },
       "process": {
         "kind": "git",
@@ -126,7 +127,8 @@ the order of their names, not of the work.
         "max_files": 500,
         "staging": "reflink-or-copy",
         "first_scan": "now",
-        "temp_patterns": ["*.!qB", "*.!ut", "*.crdownload", "*.part", "*.partial", ".syncthing.*.tmp", "~syncthing~*.tmp"]
+        "temp_patterns": ["*.!qB", "*.!ut", "*.crdownload", "*.part", "*.partial", ".syncthing.*.tmp", "~syncthing~*.tmp"],
+        "hash": "lazy"
       },
       "process": {
         "kind": "standard",
@@ -191,6 +193,7 @@ How it takes work in. All of it is optional.
 | `staging` | text | `"reflink-or-copy"` | `HOPPER_STAGING` | how a job gets its copies: `"reflink"` (or not at all), `"reflink-or-copy"`, `"copy"` |
 | `first_scan` | text | `"now"` | `HOPPER_FIRST_SCAN` | what's there the very first time: `"now"`, it counts as seen; `"all"`, it's new |
 | `temp_patterns` | list of text | `["*.!qB", "*.!ut", "*.crdownload", "*.part", "*.partial", ".syncthing.*.tmp", "~syncthing~*.tmp"]` | `HOPPER_TEMP_PATTERNS` | names of files still being written. A list here replaces hopper's own, and can't be empty |
+| `hash` | text | `"lazy"` | `HOPPER_HASH` | when files are hashed: `"greedy"`, every one as it arrives; `"lazy"`, when hopper reads one in full anyway; `"none"` ([more](parameters.md#hashing)) |
 
 ### `process` and `postprocess`
 
@@ -248,8 +251,8 @@ around, and saved in places a secret shouldn't be. Only one is checked: a
 others are secrets, so that's up to whoever writes the file.
 
 hopper's own settings have fields, so they're refused here. The exceptions are the
-three that say where things are inside the container, and they're here only when
-they've been given: `HOPPER_DATA_DIR`, `HOPPER_LIBRARY_DIR` and
+ones that say where things are inside the container, and they're here only when
+they've been given: `HOPPER_DATA_DIR`, `HOPPER_LIBRARY_DIR`, `HOPPER_CONFIG_DIR` and
 `HOPPER_GIT_TOKEN_FILE`.
 
 ### `docker`
