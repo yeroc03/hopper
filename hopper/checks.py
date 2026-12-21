@@ -130,7 +130,7 @@ def check_folders(cfg: Config) -> List[Finding]:
 def check_process(cfg: Config) -> List[Finding]:
     command = cfg.process
     source = command.source
-    if source.kind == contract.HOPPER:
+    if source.kind == contract.STANDARD:
         entry = scripts.move_folder(cfg.library_dir) / contract.ENTRY_POINT
         return [Finding(OK, "process", f"{command.shown} (hopper's own)"),
                 *check_interpreter("process", entry), *check_rules(entry, command)]
@@ -167,10 +167,10 @@ def check_postprocess(cfg: Config) -> List[Finding]:
     names = {step.name for step in cfg.postprocess}
     for step in cfg.postprocess:
         source = step.source
-        if source.kind == contract.HOPPER and step.name in contract.BUILT_IN_STEPS:
+        if source.kind == contract.STANDARD and step.name in contract.BUILT_IN_STEPS:
             out.append(Finding(OK, "postprocess", f"{step.shown} (built in)"))
             continue
-        if source.kind == contract.HOPPER:
+        if source.kind == contract.STANDARD:
             folder = scripts.step_folder(cfg.library_dir, step.name)
         else:
             folder = _code_folder(cfg, source)
@@ -182,11 +182,11 @@ def check_postprocess(cfg: Config) -> List[Finding]:
         if problem:
             out.append(Finding(ERROR, "postprocess", f"{step.shown}: {problem}"))
             continue
-        where = "hopper's own" if source.kind == contract.HOPPER else _described(source, folder)
+        where = "hopper's own" if source.kind == contract.STANDARD else _described(source, folder)
         out.append(Finding(OK, "postprocess", f"{step.shown} ({where})"))
         out += check_interpreter("postprocess", folder / contract.STEP_ENTRY_POINT)
         out += check_arguments(step, names)
-    built_in = {step.name for step in cfg.postprocess if step.source.kind == contract.HOPPER}
+    built_in = {step.name for step in cfg.postprocess if step.source.kind == contract.STANDARD}
     if {"delete", "cleanup"} <= built_in:
         out.append(Finding(OK, "postprocess", "delete with cleanup: a leftover cleanup throws "
                            "away is removed for good (its original goes too)"))
@@ -227,7 +227,7 @@ def check_notify(cfg: Config, env: Mapping[str, str]) -> List[Finding]:
     run) and shown by scheme only, since the URLs hold tokens."""
     out: List[Finding] = []
     steps = [step for step in cfg.postprocess
-             if step.source == contract.Source(contract.HOPPER, "notify")]
+             if step.source == contract.Source(contract.STANDARD, "notify")]
     value = notify.urls(env)
     if not value:
         what = "hopper's alerts and the notify step are" if steps else "hopper's alerts are"

@@ -18,7 +18,7 @@ every step an executable ``postprocess``.
 
 Setup runs when the manager starts, and again every scan until it succeeds;
 until then no job starts. A processor's ``hopper.toml``, if it has one, says
-what it is (``contract.Processor``): setup reads it, for the manager to keep
+what it is (``spec.manifest``): setup reads it, for the manager to keep
 with the hopper's config, where the web UI finds it.
 """
 from __future__ import annotations
@@ -30,9 +30,9 @@ from pathlib import Path
 from typing import Dict, List, Mapping
 
 from . import fsops, repo, scripts
-from .spec import contract
+from .spec import contract, manifest
 from .config import Config
-from .spec.contract import ENTRY_POINT, Command, ContractError, Processor, Source
+from .spec.contract import ENTRY_POINT, Command, Source
 
 
 class SetupError(Exception):
@@ -42,7 +42,7 @@ class SetupError(Exception):
 @dataclass
 class Done:
     """What setup put in place."""
-    processor: Processor                                   # what its hopper.toml says
+    says: dict                                             # the processor's hopper.toml (spec.manifest)
     commits: Dict[str, str] = field(default_factory=dict)  # source -> its commit
     notes: List[str] = field(default_factory=list)         # one line per thing to say
 
@@ -50,7 +50,7 @@ class Done:
 def setup(cfg: Config, env: Mapping[str, str]) -> Done:
     """Put the hopper's processor and steps in place. Raises SetupError, having changed
     nothing in data/process or data/postprocess, if they can't be."""
-    done = Done(Processor())
+    done = Done(manifest.empty())
     clones = _clone(cfg, env, done)
     process = _processor_folder(cfg, cfg.process.source, clones)
     steps = {step.name: _step_folder(cfg, step, clones) for step in cfg.postprocess
@@ -58,7 +58,7 @@ def setup(cfg: Config, env: Mapping[str, str]) -> Done:
     _link(cfg.process_dir, process)
     _fill(cfg.postprocess_dir, steps)
     _prune(cfg)
-    done.processor = _about(process, done)
+    done.says = _about(process, done)
     return done
 
 
@@ -100,7 +100,7 @@ def _prune(cfg: Config) -> None:
 
 
 def _processor_folder(cfg: Config, source: Source, clones: Dict[Source, Path]) -> Path:
-    if source.kind == contract.HOPPER:
+    if source.kind == contract.STANDARD:
         folder = scripts.move_folder(cfg.library_dir)
     elif source.kind == contract.GIT:
         folder = clones[source]
@@ -116,12 +116,12 @@ def _processor_folder(cfg: Config, source: Source, clones: Dict[Source, Path]) -
 
 
 def _built_in(step: Command) -> bool:
-    return step.source.kind == contract.HOPPER and step.name in contract.BUILT_IN_STEPS
+    return step.source.kind == contract.STANDARD and step.name in contract.BUILT_IN_STEPS
 
 
 def _step_folder(cfg: Config, step: Command, clones: Dict[Source, Path]) -> Path:
     source = step.source
-    if source.kind == contract.HOPPER:
+    if source.kind == contract.STANDARD:
         folder = scripts.step_folder(cfg.library_dir, step.name)
     elif source.kind == contract.GIT:
         folder = clones[source]
@@ -160,14 +160,16 @@ def _fill(folder: Path, steps: Dict[str, Path]) -> None:
     fsops.remove_tree(old)
 
 
-def _about(folder: Path, done: Done) -> Processor:
-    """What the processor's hopper.toml says, if it has one."""
-    path = folder / Processor.FILE
+def _about(folder: Path, done: Done) -> dict:
+    """What the processor's hopper.toml says, if it has one (``spec.manifest``)."""
+    path = folder / manifest.FILE
     if not path.is_file():
-        return Processor()
+        return manifest.empty()
     try:
-        return Processor.read(path.read_text())
-    except (OSError, UnicodeDecodeError, ContractError) as exc:
-        done.notes.append(f"can't read the processor's {Processor.FILE} ({exc}): it's run "
-                          "all the same")
-        return Processor()
+        says, problems = manifest.read(path.read_text())
+    except (OSError, UnicodeDecodeError) as exc:
+        says, problems = manifest.empty(), [str(exc)]
+    if problems:
+        done.notes.append(f"the processor's {manifest.FILE} isn't all right ({'; '.join(problems)}): "
+                          "it's run all the same")
+    return says

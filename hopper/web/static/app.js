@@ -496,7 +496,7 @@ function hopperView(d, r) {
   const ro = d.read_only;
   const job = h.active_job;
   const proc = h.process ? h.process.label : "";
-  const from = h.process && h.process.kind !== "hopper" ? h.process.source : "";
+  const from = h.process && h.process.kind !== "standard" ? h.process.source : "";
   const steps = (h.postprocess || []).map((s) => s.label).join("; ") || "none";
   const actions = ro ? "" : `<div class="actions">
     <button class="btn go" data-do="start" ${job || !h.waiting ? "disabled" : ""}

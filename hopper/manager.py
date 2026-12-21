@@ -203,8 +203,8 @@ class Manager:
             done = setup(self.cfg, self.env)
         except SetupError as exc:
             return str(exc)
-        self.db.kv.set("processor", json.dumps({"consumes": done.processor.consumes,
-                                                "needs_docker": done.processor.needs_docker,
+        self.db.kv.set("processor", json.dumps({"consumes": done.says["consumes"],
+                                                "needs_docker": done.says["needs"]["docker"],
                                                 "commits": done.commits}, sort_keys=True))
         for note in done.notes:
             self.db.history.add("set up", None, note)

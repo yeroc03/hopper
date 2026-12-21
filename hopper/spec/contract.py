@@ -1,4 +1,4 @@
-"""What a hopper is: the contract hopper, hopper-yard and hop share.
+"""contract: what a hopper is, the form hopper, hopper-yard and hop share.
 
 A hopper is plain information, nothing about how it's run:
 
@@ -11,8 +11,8 @@ A hopper is plain information, nothing about how it's run:
     postprocess   the steps, in order: each a postprocessor and its arguments
     settings      everything else it's given (HOPPER_MAX_FILES, FILEBOT_IDS ...)
 
-None means "hopper's default", kept apart from a value, so defaults live in
-one place: hopper's (``config`` fills them in).
+None means "hopper's default", kept apart from a value: ``folders`` knows where
+a hopper's folders are by default, ``settings`` what its settings are.
 
 **Where code comes from.** A processor or a postprocessor is named by its
 source, written as the first word of its command:
@@ -38,9 +38,8 @@ from __future__ import annotations
 
 import re
 import shlex
-import tomllib
 from dataclasses import dataclass, field
-from typing import Dict, List, Mapping, Optional, Tuple
+from typing import Dict, List, Mapping, Optional, Sequence, Tuple
 
 # The variables that say what a hopper is. Everything else it's given is a setting.
 NAME = "HOPPER_NAME"
@@ -53,9 +52,9 @@ POSTPROCESS = "HOPPER_POSTPROCESS"
 SHAPE = (NAME, INPUT, OUTPUT, UNPROCESSED, WORKSPACE, PROCESS, POSTPROCESS)
 
 # Where a source is.
-HOPPER = "hopper"                       # hopper's own: move, delete, notify ...
+STANDARD = "standard"                   # hopper's own, known by name alone: move, delete, notify ...
 GIT = "git"                             # a repository
-FOLDER = "folder"                       # a folder the back end makes visible
+PATH = "path"                           # a folder the back end makes visible
 
 MOVE = "move"
 MOVE_NAMES = ("move", "copy", "cp", "mv", "rename")   # one processor, five ways to say it
@@ -72,14 +71,31 @@ ENTRY_POINT = "process"                 # a processor's executable
 STEP_ENTRY_POINT = "postprocess"        # a postprocessor's
 
 
+NAME_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,31}")
+
+
 class ContractError(Exception):
     """What's written can't be a hopper. The message says what to write instead."""
+
+
+def name_problem(name: Optional[str]) -> Optional[str]:
+    """What's wrong with a hopper's name, or None: its jobs, workspace, data folder and the
+    folder that feeds it are all called after it."""
+    if not name:
+        return "a hopper's name is required"
+    if not NAME_RE.fullmatch(name):
+        return (f"{name!r} must be lower-case letters, digits, - or _ "
+                "(at most 32, starting with a letter or digit)")
+    if name in ("job", "dry") or name.endswith("-dry"):
+        # Job names are <name>-0017 and dry runs <name>-dry-0003; these would read ambiguously.
+        return f"{name!r} would make job names ambiguous (job, dry and names ending in -dry)"
+    return None
 
 
 @dataclass(frozen=True)
 class Source:
     """Where a processor or a postprocessor comes from."""
-    kind: str                           # HOPPER, GIT or FOLDER
+    kind: str                           # STANDARD, GIT or PATH
     where: str                          # hopper's word; the repository's address; the path
     ref: Optional[str] = None           # a repository's tag, branch or commit (None: its default branch)
 
@@ -87,7 +103,7 @@ class Source:
     def name(self) -> str:
         """What it's called: hopper's word, the repository's name without .git, or the
         folder's name."""
-        if self.kind == HOPPER:
+        if self.kind == STANDARD:
             return self.where
         last = re.split(r"[/:]", self.where.rstrip("/"))[-1]
         return last.removesuffix(".git") if self.kind == GIT else last
@@ -140,35 +156,7 @@ class Hopper:
     @property
     def deletes_input(self) -> bool:
         """Whether a step removes the job's originals from the input folder."""
-        return any(step.source == Source(HOPPER, "delete") for step in self.postprocess)
-
-
-@dataclass(frozen=True)
-class Processor:
-    """What a processor says about itself in its hopper.toml, every part optional:
-
-        consumes = true          its inputs become something new (an mkv in, an mp4 out),
-                                 so they're neither placed nor set aside
-        [needs]
-        docker = true            it runs tool containers (the Docker socket)
-
-    None means it doesn't say. Anything else in the file is for hopper-yard's form."""
-    consumes: Optional[bool] = None
-    needs_docker: Optional[bool] = None
-
-    FILE = "hopper.toml"
-
-    @classmethod
-    def read(cls, text: str) -> "Processor":
-        try:
-            content = tomllib.loads(text)
-        except tomllib.TOMLDecodeError as exc:
-            raise ContractError(f"{cls.FILE}: {exc}") from None
-        needs = content.get("needs") if isinstance(content.get("needs"), dict) else {}
-        consumes = content.get("consumes")
-        docker = needs.get("docker")
-        return cls(consumes if isinstance(consumes, bool) else None,
-                   docker if isinstance(docker, bool) else None)
+        return any(step.source == Source(STANDARD, "delete") for step in self.postprocess)
 
 
 # -- reading and writing ---------------------------------------------------------------------
@@ -215,14 +203,14 @@ def source(word: str) -> Source:
     (https://, ssh://, file://, git@host:) a repository, and a bare word hopper's own (whether
     it's one of hopper's processors or steps is for read_process and read_postprocess to say)."""
     if word.startswith("/"):
-        return Source(FOLDER, word.rstrip("/") or "/")
+        return Source(PATH, word.rstrip("/") or "/")
     if "://" in word or word.startswith("git@"):
         address, ref = split_address(word)
         return Source(GIT, address, ref)
     if "/" in word:
         raise ContractError(f"{word}: a folder is an absolute path (/volume1/…), a repository "
                             "an address (https://…/x.git)")
-    return Source(HOPPER, word)
+    return Source(STANDARD, word)
 
 
 def split_address(word: str) -> Tuple[str, Optional[str]]:
@@ -248,17 +236,22 @@ def read_process(text: str) -> Command:
     commands = split_commands(text.replace("\n", " "), PROCESS)
     if len(commands) != 1:
         raise ContractError(f"{PROCESS} is one processor and its arguments, not {text!r}")
-    first, *arguments = commands[0]
+    return process_command(commands[0])
+
+
+def process_command(words: Sequence[str]) -> Command:
+    """A processor's words, already split: its source, then its arguments."""
+    first, *arguments = words
     if first in WHOLE:
         if arguments:
             places = "every file, as it arrived" if first == ALL else "nothing"
             raise ContractError(f"{PROCESS}: {first} places {places}, so it takes no arguments "
                                 "(move takes them)")
-        return Command(Source(HOPPER, MOVE), WHOLE[first], first)
+        return Command(Source(STANDARD, MOVE), WHOLE[first], first)
     if first in MOVE_NAMES:
-        return Command(Source(HOPPER, MOVE), tuple(arguments), "" if first == MOVE else first)
+        return Command(Source(STANDARD, MOVE), tuple(arguments), "" if first == MOVE else first)
     found = source(first)
-    if found.kind == HOPPER:
+    if found.kind == STANDARD:
         raise ContractError(f"{PROCESS}: {first!r} isn't hopper's own processor (move): name "
                             "a repository (https://…/x.git@v1) or a folder (/path/to/it)")
     return Command(found, tuple(arguments))
@@ -271,11 +264,16 @@ def read_postprocess(text: str) -> Tuple[Command, ...]:
         if commands != [[NONE]]:
             raise ContractError(f"{POSTPROCESS}: none means no steps, so it stands alone")
         return ()
+    return step_commands(commands)
+
+
+def step_commands(commands: Sequence[Sequence[str]]) -> Tuple[Command, ...]:
+    """The steps' words, already split, in order."""
     found: List[Command] = []
     names: Dict[str, Source] = {}
     for first, *arguments in commands:
         step = Command(source(first), tuple(arguments))
-        if step.source.kind == HOPPER:
+        if step.source.kind == STANDARD:
             if first in MOVED_OUT:
                 raise ContractError(f"{POSTPROCESS}: {first} isn't one of hopper's own steps any "
                                     f"more: it's a postprocessor of its own, {MOVED_OUT[first]}")

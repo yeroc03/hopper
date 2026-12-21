@@ -37,7 +37,7 @@ class ViewTests(unittest.TestCase):
         self.assertEqual(data["folders"]["input"], str(self.env.watch))
         self.assertEqual(data["folders"]["workspace"], str(self.env.scratch))
         self.assertEqual(data["process"], {"label": "none", "written": "none", "name": "move",
-                                           "kind": "hopper", "source": "move", "consumes": None,
+                                           "kind": "standard", "source": "move", "consumes": None,
                                            "commit": None})
         self.assertEqual(data["postprocess"], [])
         self.assertEqual(data["last_job"]["name"], "movies-0001")
@@ -62,7 +62,7 @@ class ViewTests(unittest.TestCase):
             "kind": "git", "source": "https://gitea.lan/hopper-processor/ffmpeg.git@v1",
             "consumes": True, "commit": "3f9c2a1"})
         self.assertEqual([(s["label"], s["kind"]) for s in data["postprocess"]],
-                         [("cleanup", "hopper"), ("print x", "git")])
+                         [("cleanup", "standard"), ("print x", "git")])
 
     def test_job_and_unprocessed(self):
         with view.Hopper(self.env.data) as h:

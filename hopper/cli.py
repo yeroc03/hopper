@@ -164,7 +164,7 @@ def data_dir(args) -> Path:
     try:
         return config.load().data_dir
     except config.ConfigError:
-        return Path(os.environ.get("HOPPER_DATA_DIR") or config.DEFAULT_DATA_DIR)
+        return Path(os.environ.get("HOPPER_DATA_DIR") or config.DEFAULTS["data_dir"])
 
 
 def open_hopper(args) -> view.Hopper:
