@@ -66,17 +66,29 @@ class CheckTests(unittest.TestCase):
 
     def test_steps(self):
         env = Env(self, process="copy")
-        env.script("postprocess", "count.sh", "true")
-        env.postprocess("cleanup *.nfo; @count.sh; notify; delete; @nosuch")
+        env.script("postprocess", "count", "true")
+        env.postprocess("cleanup *.nfo; @count; notify; delete; @nosuch")
         found = levels(checks.run(env.config(), use_docker=False), "postprocess")
         self.assertEqual(found, [
             (checks.OK, "cleanup *.nfo (built in)"),
-            (checks.OK, f"count.sh ({env.steps / 'count.sh'})"),
+            (checks.OK, f"count ({env.steps / 'count'})"),
             (checks.OK, "notify (hopper's own)"),
             (checks.OK, "delete (built in)"),
-            (checks.ERROR, f"nosuch: {env.steps / 'nosuch'} isn't there"),
+            (checks.ERROR, f"nosuch: {env.steps / 'nosuch'} isn't a folder this hopper can see "
+                           "(is it mounted at the same path?)"),
             (checks.OK, "delete with cleanup: a leftover cleanup throws away is removed for good "
                         "(its original goes too)")])
+
+    def test_a_step_from_before_0_11(self):
+        env = Env(self, process="copy")
+        (env.steps / "stash.py").write_text("#!/usr/bin/env python3\n")
+        (env.steps / "ntfy").mkdir()
+        (env.steps / "ntfy" / "ntfy").write_text("#!/bin/bash\n")
+        env.postprocess("@stash.py; @ntfy")
+        file, folder = levels(checks.run(env.config(), use_docker=False), "postprocess")
+        self.assertEqual((file[0], folder[0]), (checks.ERROR, checks.ERROR))
+        self.assertIn(f"move it to {env.steps / 'stash' / 'postprocess'}", file[1])
+        self.assertIn("rename its ntfy to postprocess", folder[1])
 
     def test_a_missing_interpreter(self):
         env = Env(self, process="copy")

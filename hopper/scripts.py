@@ -16,9 +16,14 @@ hopper's ``template/`` gives it the means.
 
 **The steps.** ``HOPPER_POSTPROCESS`` lists them, in order, each with its
 arguments. ``delete`` and ``cleanup`` hopper does itself (``hopper.builtins``);
-every other step is a script setup has linked into the data folder's
-``postprocess/`` under the step's name. Nothing is searched for: each step
-says where it comes from, and only that runs.
+every other step is a folder setup has linked into the data folder's
+``postprocess/`` under the step's name, and what runs is the executable
+``postprocess`` at its top::
+
+    postprocess UNPROCESSED OUTPUT CHANGES [arguments]
+
+Nothing is searched for: each step says where it comes from, and only that
+runs.
 
 A script runs through the interpreter on its ``#!`` line, read here rather
 than by the kernel, so a script copied over SMB without its execute bit still
@@ -35,7 +40,7 @@ from typing import List, Optional, Sequence, Union
 
 from . import contract
 from .config import Config
-from .contract import ENTRY_POINT, Command, ContractError
+from .contract import ENTRY_POINT, STEP_ENTRY_POINT, Command, ContractError
 
 
 class ScriptError(Exception):
@@ -64,7 +69,7 @@ class Script:
 
     @property
     def folder(self) -> Path:
-        """The processor's folder: each job runs from its own copy of it."""
+        """The folder it's in (a processor's: each job runs from its own copy of it)."""
         return self.path.parent
 
     @property
@@ -159,12 +164,35 @@ def steps(cfg: Config) -> List[Step]:
 def step(cfg: Config, command: Command) -> Step:
     if command.source.kind == contract.HOPPER and command.name in contract.BUILT_IN_STEPS:
         return Builtin(command)
-    path = cfg.postprocess_dir / command.name
-    if not path.exists():
+    path = cfg.postprocess_dir / command.name / STEP_ENTRY_POINT
+    if not path.is_file():
         return Missing(command, f"{command.name} ({command.source}) isn't in place in "
                                 f"{cfg.postprocess_dir} (the hopper's history says what "
                                 "setup found)")
     return Script(command, path)
+
+
+def step_folder(library_dir: Path, name: str) -> Path:
+    """One of hopper's own steps that's a script: a folder like any postprocessor's."""
+    return library_dir / "postprocessors" / name
+
+
+def step_problem(command: Command, folder: Path) -> Optional[str]:
+    """Why a step can't run from this folder (None: it can). Before 0.11 a step was one file:
+    in a repository, named like it; by a path, the file itself. Those are refused, saying
+    what to rename."""
+    if folder.is_file():
+        new = folder.with_suffix("") / STEP_ENTRY_POINT
+        return (f"{folder} is a file, and a step is a folder with an executable "
+                f"{STEP_ENTRY_POINT} in it: move it to {new} and name the folder, {new.parent}")
+    if not folder.is_dir():
+        return f"{folder} isn't a folder this hopper can see (is it mounted at the same path?)"
+    if (folder / STEP_ENTRY_POINT).is_file():
+        return None
+    problem = f"{command.source} has no {STEP_ENTRY_POINT} at its top"
+    if (folder / command.name).is_file():
+        return f"{problem}: rename its {command.name} to {STEP_ENTRY_POINT}"
+    return f"{problem}: a postprocessor's entry point is the executable {STEP_ENTRY_POINT}"
 
 
 # -- running -----------------------------------------------------------------------------------

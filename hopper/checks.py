@@ -170,21 +170,20 @@ def check_postprocess(cfg: Config) -> List[Finding]:
             out.append(Finding(OK, "postprocess", f"{step.shown} (built in)"))
             continue
         if source.kind == contract.HOPPER:
-            path, where = cfg.library_dir / "postprocessors" / step.name, "hopper's own"
-        elif source.kind == contract.GIT:
-            folder = _code_folder(cfg, source)
-            if folder is None:
-                out.append(Finding(WARN, "postprocess", f"{step.shown}: {source} isn't cloned "
-                                   "yet; the hopper clones it when it starts"))
-                continue
-            path, where = folder / step.name, _described(source, folder)
+            folder = scripts.step_folder(cfg.library_dir, step.name)
         else:
-            path, where = Path(source.where), str(source)
-        if not path.is_file():
-            out.append(Finding(ERROR, "postprocess", f"{step.shown}: {path} isn't there"))
+            folder = _code_folder(cfg, source)
+        if folder is None:
+            out.append(Finding(WARN, "postprocess", f"{step.shown}: {source} isn't cloned "
+                               "yet; the hopper clones it when it starts"))
             continue
+        problem = scripts.step_problem(step, folder)
+        if problem:
+            out.append(Finding(ERROR, "postprocess", f"{step.shown}: {problem}"))
+            continue
+        where = "hopper's own" if source.kind == contract.HOPPER else _described(source, folder)
         out.append(Finding(OK, "postprocess", f"{step.shown} ({where})"))
-        out += check_interpreter("postprocess", path)
+        out += check_interpreter("postprocess", folder / contract.STEP_ENTRY_POINT)
         out += check_arguments(step, names)
     built_in = {step.name for step in cfg.postprocess if step.source.kind == contract.HOPPER}
     if {"delete", "cleanup"} <= built_in:

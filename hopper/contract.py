@@ -22,14 +22,13 @@ source, written as the first word of its command:
     notify                              hopper's own postprocessor, in its library
     https://gitea.lan/org/x.git@v1.0    a repository, at a tag, branch or commit
     file:///volume1/git/x.git@v1.0      a repository on the NAS (any address git clones)
-    /volume1/hopper/dev/x               a folder (a processor) or a file (a step)
+    /volume1/hopper/dev/x               a folder
 
-A bare word is always hopper's own, an address a repository, a path a folder
-or a file. How a
-source gets into the container is the back end's business, and putting it in
-place is hopper's (``setup``). A processor's entry point is the executable
-``process`` at its top; a postprocessor from a repository is the executable
-named like the repository, and one from a folder is the file itself.
+A bare word is always hopper's own, an address a repository, a path a folder.
+How a source gets into the container is the back end's business, and putting
+it in place is hopper's (``setup``). Either way the code is a folder, named
+for what it does, with one executable at its top that hopper runs:
+``process`` in a processor's, ``postprocess`` in a postprocessor's.
 
 Nothing here touches the disk. ``read`` turns a hopper's environment (its
 ``HOPPER_*`` variables) into a Hopper; ``environment`` turns it back, and
@@ -56,7 +55,7 @@ SHAPE = (NAME, INPUT, OUTPUT, UNPROCESSED, WORKSPACE, PROCESS, POSTPROCESS)
 # Where a source is.
 HOPPER = "hopper"                       # hopper's own: move, delete, notify ...
 GIT = "git"                             # a repository
-FOLDER = "folder"                       # a folder or a file the back end makes visible
+FOLDER = "folder"                       # a folder the back end makes visible
 
 MOVE = "move"
 MOVE_NAMES = ("move", "copy", "cp", "mv", "rename")   # one processor, five ways to say it
@@ -67,9 +66,10 @@ WHOLE = {ALL: ("*",), NONE: ("",)}
 BUILT_IN_STEPS = ("delete", "cleanup")  # hopper does these itself
 LIBRARY_STEPS = ("notify",)            # in hopper's library (a test checks the folder)
 # Once hopper's own, now postprocessors of their own (0.9.0): what to write instead.
-MOVED_OUT = {"jellyfin": "${POSTPROCESSORS}/jellyfin.git@v1.0",
-             "webhook": "${POSTPROCESSORS}/webhook.git@v1.0"}
+MOVED_OUT = {"jellyfin": "${POSTPROCESSORS}/jellyfin.git@v2.0",
+             "webhook": "${POSTPROCESSORS}/webhook.git@v2.0"}
 ENTRY_POINT = "process"                 # a processor's executable
+STEP_ENTRY_POINT = "postprocess"        # a postprocessor's
 
 
 class ContractError(Exception):
@@ -86,7 +86,7 @@ class Source:
     @property
     def name(self) -> str:
         """What it's called: hopper's word, the repository's name without .git, or the
-        folder's or file's name."""
+        folder's name."""
         if self.kind == HOPPER:
             return self.where
         last = re.split(r"[/:]", self.where.rstrip("/"))[-1]
@@ -211,7 +211,7 @@ def environment(hopper: Hopper) -> Dict[str, str]:
 
 
 def source(word: str) -> Source:
-    """Where a first word says code comes from: a path is a folder or a file, an address
+    """Where a first word says code comes from: a path is a folder, an address
     (https://, ssh://, file://, git@host:) a repository, and a bare word hopper's own (whether
     it's one of hopper's processors or steps is for read_process and read_postprocess to say)."""
     if word.startswith("/"):
@@ -282,7 +282,7 @@ def read_postprocess(text: str) -> Tuple[Command, ...]:
             if first not in BUILT_IN_STEPS + LIBRARY_STEPS:
                 raise ContractError(f"{POSTPROCESS}: {first!r} isn't one of hopper's own steps ("
                                     + ", ".join(BUILT_IN_STEPS + LIBRARY_STEPS)
-                                    + "): name a repository (https://…/x.git@v1) or a file "
+                                    + "): name a repository (https://…/x.git@v1) or a folder "
                                       "(/path/to/it)")
         elif step.name in BUILT_IN_STEPS + LIBRARY_STEPS:
             raise ContractError(f"{POSTPROCESS}: {first} is called {step.name}, which is one of "

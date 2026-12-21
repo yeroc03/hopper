@@ -23,7 +23,7 @@ class ShippedScriptTests(unittest.TestCase):
     def run_script(self, kind, name, args, **env):
         """hopper's own move (by any of its names), or a step of the library's, run as hopper
         runs it."""
-        path = MOVE if kind == "process" else LIBRARY / "postprocessors" / name
+        path = MOVE if kind == "process" else LIBRARY / "postprocessors" / name / "postprocess"
         argv = scripts.argv(path, args)
         full = {"PATH": os.environ["PATH"], "HOPPER_NAME": "movies", "HOPPER_JOB": "movies-0007",
                 "HOPPER_RESULT": "ok", **env}

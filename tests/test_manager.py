@@ -3,6 +3,7 @@ import json
 import os
 import time
 import unittest
+from pathlib import Path
 
 from helpers import LIBRARY, Env
 
@@ -400,10 +401,10 @@ class PostprocessTests(unittest.TestCase):
     def test_runs_in_the_order_written_with_its_arguments(self):
         env = Env(self, process="none")
         out = env.root / "post.txt"
-        env.script("postprocess", "second.sh", f'echo "second $4" >> "{out}"')
-        env.script("postprocess", "first.sh",
+        env.script("postprocess", "second", f'echo "second $4" >> "{out}"')
+        env.script("postprocess", "first",
                    f'{{ echo "first $1 | $2"; cat "$3"; echo "$HOPPER_RESULT"; }} > "{out}"')
-        env.postprocess("@first.sh; @second.sh 'an argument'")
+        env.postprocess("@first; @second 'an argument'")
         env.start()
         env.tick()
         env.drop("Rel/a.nfo", "n")
@@ -414,7 +415,7 @@ class PostprocessTests(unittest.TestCase):
         self.assertIn("ok", text)
         self.assertTrue(text.endswith("second an argument\n"))
         runs = env.db.post_runs.for_job(job.id)
-        self.assertEqual([r.script for r in runs], ["first.sh", "second.sh 'an argument'"])
+        self.assertEqual([r.script for r in runs], ["first", "second 'an argument'"])
 
     def test_cleanup_trashes_and_tidies(self):
         env = Env(self, process="none", postprocess="cleanup")
@@ -444,9 +445,9 @@ class PostprocessTests(unittest.TestCase):
     def test_runs_after_a_failed_job_too(self):
         env = Env(self)
         env.script("process", "process", "exit 1")
-        env.script("postprocess", "note.sh",
+        env.script("postprocess", "note",
                    f'echo "$HOPPER_RESULT: $HOPPER_REASON" > "{env.root / "note.txt"}"')
-        env.postprocess("@note.sh")
+        env.postprocess("@note")
         env.start()
         env.tick()
         env.drop("a.mkv")
@@ -454,24 +455,50 @@ class PostprocessTests(unittest.TestCase):
         self.assertEqual((env.root / "note.txt").read_text().strip(),
                          "failed: processor exited with 1")
 
+    def test_a_step_finds_the_files_beside_it(self):
+        env = Env(self, process="none")
+        out = env.root / "said.txt"
+        env.script("postprocess", "print",
+                   'here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)\n'
+                   f'{{ cat "$here/words.txt"; echo "$HOPPER_SCRIPT_DIR/words.txt"; }} > "{out}"')
+        (env.steps / "print" / "words.txt").write_text("hello\n")
+        env.postprocess("@print")
+        env.start()
+        env.tick()
+        env.drop("a.mkv")
+        env.process()
+        said, beside = out.read_text().splitlines()
+        self.assertEqual((said, Path(beside).read_text()), ("hello", "hello\n"))
+
+    def test_a_step_without_its_execute_bit_runs(self):
+        env = Env(self, process="none")
+        out = env.root / "ran.txt"
+        env.script("postprocess", "print", f'echo ran > "{out}"').chmod(0o644)
+        env.postprocess("@print")
+        env.start()
+        env.tick()
+        env.drop("a.mkv")
+        env.process()
+        self.assertEqual(out.read_text(), "ran\n")
+
     def test_a_step_gone_since_setup_is_noted_and_skipped(self):
         env = Env(self, process="none")
-        step = env.script("postprocess", "gone.sh", "true")
-        env.postprocess("@gone.sh; delete")
+        step = env.script("postprocess", "gone", "true")
+        env.postprocess("@gone; delete")
         env.start()
         env.tick()
         step.unlink()
         env.drop("a.mkv")
         job = env.process()
         runs = env.db.post_runs.for_job(job.id)
-        self.assertEqual([(r.script, r.exit_code) for r in runs], [("gone.sh", None), ("delete", 0)])
+        self.assertEqual([(r.script, r.exit_code) for r in runs], [("gone", None), ("delete", 0)])
         self.assertTrue(any("postprocess script missing" in t for t, _ in env.sent))
 
     def test_post_again(self):
         env = Env(self, process="none")
         counter = env.root / "count.txt"
-        env.script("postprocess", "count.sh", f'echo x >> "{counter}"')
-        env.postprocess("@count.sh")
+        env.script("postprocess", "count", f'echo x >> "{counter}"')
+        env.postprocess("@count")
         env.start()
         env.tick()
         env.drop("a.mkv")

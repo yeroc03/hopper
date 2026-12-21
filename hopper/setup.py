@@ -7,14 +7,14 @@ each by its source (``hopper.contract``), and setup makes it so::
 
     data/process             -> the processor's folder: hopper's move in its library,
                                 hopper's clone of a repository, or a folder
-    data/postprocess/NAME    -> each step that's a script: the library's, the executable
-                                named like its repository in hopper's clone, or the file
+    data/postprocess/NAME    -> the folder of each step that's a script: the library's,
+                                hopper's clone of a repository, or a folder
     data/sources/NAME-ID     hopper's clones of repositories (``hopper.repo``)
 
 Both are made afresh from nothing every time, so nothing that was there
 before is ever run, and clones no source names any more are removed. Then
 what's in place is checked: the processor has an executable ``process``, and
-every step's file is there.
+every step an executable ``postprocess``.
 
 Setup runs when the manager starts, and again every scan until it succeeds;
 until then no job starts. A processor's ``hopper.toml``, if it has one, says
@@ -52,7 +52,7 @@ def setup(cfg: Config, env: Mapping[str, str]) -> Done:
     done = Done(Processor())
     clones = _clone(cfg, env, done)
     process = _processor_folder(cfg, cfg.process.source, clones)
-    steps = {step.name: _step_file(cfg, step, clones) for step in cfg.postprocess
+    steps = {step.name: _step_folder(cfg, step, clones) for step in cfg.postprocess
              if not _built_in(step)}
     _link(cfg.process_dir, process)
     _fill(cfg.postprocess_dir, steps)
@@ -118,21 +118,18 @@ def _built_in(step: Command) -> bool:
     return step.source.kind == contract.HOPPER and step.name in contract.BUILT_IN_STEPS
 
 
-def _step_file(cfg: Config, step: Command, clones: Dict[Source, Path]) -> Path:
+def _step_folder(cfg: Config, step: Command, clones: Dict[Source, Path]) -> Path:
     source = step.source
     if source.kind == contract.HOPPER:
-        path = cfg.library_dir / "postprocessors" / step.name
-        where = "hopper's library"
+        folder = scripts.step_folder(cfg.library_dir, step.name)
     elif source.kind == contract.GIT:
-        path = clones[source] / step.name
-        where = f"{source}: a postprocessor's entry point is the executable named like its " \
-                "repository"
+        folder = clones[source]
     else:
-        path = Path(source.where)
-        where = "is it mounted at the same path?"
-    if not path.is_file():
-        raise SetupError(f"the step {step.name}: {path} isn't there ({where})")
-    return path
+        folder = Path(source.where)
+    problem = scripts.step_problem(step, folder)
+    if problem:
+        raise SetupError(f"the step {step.name}: {problem}")
+    return folder
 
 
 def _link(link: Path, target: Path) -> None:

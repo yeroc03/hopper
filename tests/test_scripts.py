@@ -63,18 +63,19 @@ class ScriptTests(unittest.TestCase):
                 scripts.processor(cfg, words)
 
     def test_steps_built_in_in_place_and_missing(self):
-        mine = self.make(self.steps / "count.sh")
-        cfg = self.config("copy", f"cleanup '*.nfo'; {mine} x; notify; delete")
+        mine = self.make(self.steps / "count" / "postprocess")
+        cfg = self.config("copy", f"cleanup '*.nfo'; {mine.parent} x; notify; delete")
         found = scripts.steps(cfg)
         self.assertEqual([type(s).__name__ for s in found], ["Builtin", "Missing", "Missing", "Builtin"])
         self.assertIn("isn't in place", found[1].message)
         setup(cfg, {})
         found = scripts.steps(cfg)
         self.assertEqual([(type(s).__name__, s.label) for s in found], [
-            ("Builtin", "cleanup *.nfo"), ("Script", "count.sh x"), ("Script", "notify"),
+            ("Builtin", "cleanup *.nfo"), ("Script", "count x"), ("Script", "notify"),
             ("Builtin", "delete")])
         self.assertEqual(found[1].path.resolve(), mine.resolve())
-        self.assertEqual(found[2].path.resolve(), (LIBRARY / "postprocessors" / "notify").resolve())
+        self.assertEqual(found[2].path.resolve(),
+                         (LIBRARY / "postprocessors" / "notify" / "postprocess").resolve())
 
     def test_checksum_follows_the_whole_processor(self):
         a = self.make(self.processor / "a.sh")
