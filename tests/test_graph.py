@@ -1,7 +1,7 @@
 """The graph: how a stack's hoppers join, from their folders (and move's rules) alone."""
 import unittest
 
-import helpers  # noqa: F401  (puts the repository on the path)
+import helpers
 
 from hopper.spec import contract, graph
 from hopper.spec.folders import chain_folder
@@ -27,6 +27,9 @@ FILEBOT = "https://gitea.home.lan/hopper-processor/filebot.git@v1"
 SPLITTER = node("split", f"{SHARE}/_download", SPLIT, "move *.pdf pdfs/{parent}/{name} *.epub epubs/{parent}/{name}")
 PDFS = node("pdfs", pipe("pdfs"), f"{SHARE}/pdf")
 EPUBS = node("epubs", pipe("epubs"), f"{SHARE}/epub")
+
+
+assert helpers.REPO.is_dir()            # importing it puts the repository on the path
 
 
 class EdgeTests(unittest.TestCase):

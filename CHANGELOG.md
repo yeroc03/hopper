@@ -3,6 +3,37 @@
 What changed in each version, and what to do when upgrading. The docs
 describe the current version only; this is where the older names live.
 
+## 0.12.0: the spec, a stack as JSON, `.hopperstack`
+
+**`hopper/spec`** is a library: what a hopper and a stack are, in one place, for
+hopper, hopper-yard and hop. It touches no disk and needs nothing else of
+hopper's. The contract moved into it (`hopper.contract` is
+`hopper.spec.contract`), with every setting and default, move's rules, all of
+`hopper.toml`, and how a stack's hoppers join.
+
+**A stack can be written as JSON** and read back ([stack](docs/stack.md)). Nothing
+uses it yet: a hopper is still set up from its environment.
+
+**`.hopperstack`** is where the folders between a stack's hoppers go,
+`<share>/.hopperstack/<stack>/<the hopper fed>`. A hopper that watches one has its
+relative and default folders beside `.hopperstack`, not inside it.
+
+**The web UI's lanes:**
+- a splitter (`move` with rules) feeds only the hoppers its rules reach. Before,
+  every hopper watching a folder inside its output counted;
+- a hopper that watches what another sets aside is in its lane.
+
+**Revert** leaves a splitter's branch folders standing when they empty: another
+hopper watches each one, and said its input folder was gone.
+
+A folder setting that still has a variable in it (`$MOVIES/sorted`: nobody filled
+it in) is an error now. It was a folder of that name, beside the input.
+
+In `status`'s JSON, a source's `kind` is `standard`, `git` or `path` (they were
+`hopper`, `git`, `folder`).
+
+Nothing to do when upgrading.
+
 ## 0.11.0: a postprocessor's entry point is postprocess
 
 **A postprocessor is a folder with an executable `postprocess` in it**, as a

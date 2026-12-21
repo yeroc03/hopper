@@ -4,7 +4,7 @@ import json
 import random
 import unittest
 
-import helpers  # noqa: F401  (puts the repository on the path)
+import helpers
 
 from hopper import config
 from hopper.spec import contract, settings, stack
@@ -91,6 +91,10 @@ class WriteTests(unittest.TestCase):
         self.assertEqual(take["unprocessed"], "/volume2/movies/_unprocessed")
         self.assertNotIn("docker", take)
         self.assertTrue(text.endswith("}\n"))
+
+    def test_the_documentation_s_example_is_what_s_written(self):
+        text = (helpers.REPO / "docs" / "stack.md").read_text().split("```json\n", 1)[1].split("```", 1)[0]
+        self.assertEqual(stack.write(stack.read(text)), text)
 
     def test_other_spellings_of_the_same_hopper_are_the_same_json(self):
         def text(**more):

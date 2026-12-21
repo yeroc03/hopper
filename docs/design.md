@@ -115,8 +115,8 @@ only through `db.py`.
 
 | Module | Responsible for |
 |---|---|
-| `contract` | what a hopper is (`Hopper`: its name, folders, processor and steps, each by its source; `Processor`, from `hopper.toml`), read from its environment and written back; shared with hopper-yard and hop |
-| `config` | the environment into one `Config`, the contract's hopper as it runs: defaults filled in, its settings read; unknown `HOPPER_` variables are errors |
+| `spec` | what a hopper and a stack are, shared with hopper-yard and hop; no disk, no Docker, nothing else of hopper's. `contract`: a hopper, read from its environment and written back. `settings`: what tunes it, and every default. `folders`: where its folders are. `move`: move's rules. `manifest`: `hopper.toml`. `graph`: how hoppers join. `stack`: a stack as JSON ([stack](stack.md)) |
+| `config` | the environment into one `Config`, the spec's hopper as it runs; unknown `HOPPER_` variables are errors |
 | `user` | starting as root: the links, the data folder, then becoming PUID:PGID |
 | `fsops` | walking, reflinks, placing without overwriting, identity (inode + generation), links |
 | `model`, `db`, `schema.sql` | the records, and every SQL statement |
@@ -216,7 +216,7 @@ alike run the same code. Earlier versions had `.` (whatever was mounted at
 steps looked for in three places in turn, and a processor's own steps in a
 `postprocess/` folder: each a place where the setting didn't say what ran.
 So that this reads the same everywhere, what a hopper is (its name,
-folders, processor and steps) is one module, `contract`, which hopper-yard
+folders, processor and steps) is one library, `spec`, which hopper-yard
 and hop use too: the board, the compiler and hopper agree on the words.
 
 **Processors and postprocessors are separate repositories.** A process is
