@@ -98,6 +98,30 @@ class GroupTests(unittest.TestCase):
         g = group.load(root)
         self.assertEqual([lane["hoppers"] for lane in group.lanes(g)], [["movies"], ["tv"]])
 
+    def test_a_splitter_feeds_the_hoppers_its_rules_name_and_no_other(self):
+        """The folders between a stack's hoppers sit side by side in .hopperstack/<stack>, which
+        is the splitter's output: take's is inside it too, and split never fills it."""
+        g = hoppers_of(self, {
+            "split": ("_download", ".hopperstack/media", "move *.pdf pdfs/{parent}/{name} *.jpg pics/{name}", None),
+            "pdfs": (".hopperstack/media/pdfs", "books", "move", None),
+            "pics": (".hopperstack/media/pics", "photos", "move", None),
+            "take": ("_new", ".hopperstack/media/audio", "move", None),
+            "audio": (".hopperstack/media/audio", "music", "move", None)})
+        self.assertEqual([lane["hoppers"] for lane in group.lanes(g)], [["take", "audio"], ["split", "pdfs", "pics"]])
+        self.assertEqual([d.name for d, _q in group.downstream(g, g.get("split"))], ["pdfs", "pics"])
+        self.assertEqual([(u.name, q) for u, q in group.upstream(g, g.get("pics"))], [("split", "pics")])
+        self.assertEqual(g.problems, [])
+
+    def test_a_hopper_fed_by_what_another_sets_aside_is_in_its_lane(self):
+        g = hoppers_of(self, {"tv": ("_download", "sorted", "move", ".hopperstack/tv/anime"),
+                              "anime": (".hopperstack/tv/anime", "sorted", "move", "_unsorted")})
+        lane, = group.lanes(g)
+        self.assertEqual(lane["hoppers"], ["tv", "anime"])
+        aside = [e for e in lane["edges"] if e["kind"] == "aside"]
+        self.assertEqual([(e["from"], e["to"].rsplit("/", 1)[1]) for e in aside], [("hopper:tv", "anime")])
+        pipe = next(n for n in lane["nodes"] if n["id"] == aside[0]["to"])
+        self.assertEqual((pipe["role"], pipe["hidden"]), ("handoff", True))
+
     def test_problems_two_names_a_circle_an_old_database(self):
         root = temp_root()
         self.addCleanup(fsops.remove_tree, root)
@@ -136,6 +160,23 @@ class GroupTests(unittest.TestCase):
         job = view_job(encode, "encode-0001")
         self.assertEqual(group.trail(g, g.get("encode"), job)["files"]["Show/S01/e1.mkv"]["to"],
                          [])                                                 # not followed
+
+
+def hoppers_of(test, given):
+    """A group of hoppers in one share, started: name -> (input, output, process, unprocessed)."""
+    root = temp_root()
+    test.addCleanup(fsops.remove_tree, root)
+    share = temp_root()
+    test.addCleanup(fsops.remove_tree, share)
+    for name, (watched, output, process, unprocessed) in given.items():
+        (share / watched).mkdir(parents=True, exist_ok=True)
+        env = Env(test, name=name, process=process)
+        env.env.update({"HOPPER_INPUT": str(share / watched), "HOPPER_OUTPUT": output,
+                        "HOPPER_DATA_DIR": str(root / name / "data")})
+        if unprocessed:
+            env.env["HOPPER_UNPROCESSED"] = unprocessed
+        env.start()
+    return group.load(root)
 
 
 def view_job(env, name):
@@ -366,6 +407,8 @@ class BoundaryTests(unittest.TestCase):
             for node in ast.walk(tree):
                 if isinstance(node, ast.ImportFrom) and node.level:
                     names = {a.name for a in node.names}
+                    if (node.module or "").split(".")[0] == "spec":
+                        continue                    # what a stack is: it opens nothing (test_spec.py)
                     self.assertLessEqual(names, allowed | extra,
                                          f"{path.name}: {node.module} {names}")
         uses = set(re.findall(r"\buser\.(\w+)", (REPO / "hopper" / "web" / "cli.py").read_text()))

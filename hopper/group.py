@@ -2,16 +2,15 @@
 
 A group is the hoppers whose data folders sit side by side in one folder (a
 compose stack: ``media/movies/data``, ``media/tv/data`` ...). Nothing says
-how they connect, and nothing needs to: a hopper whose input folder is
-another's output folder, or a folder inside it (after a splitter), is the
-next stage of a pipeline. From the folders alone this works out:
+how they connect, and nothing needs to: their folders do, read by the spec's graph
+(``hopper.spec.graph``, which hopper-yard's board reads too). From it:
 
 - **lanes**: the group's pipelines. A lane is the hoppers joined by folders: a
   series (filter, then FileBot), streams that merge into one output folder (an
   encode chain and FileBot both filing into ``sorted``), a splitter and what
-  follows it. Independent hoppers (movies, tv, music, books) are a lane each,
-  side by side. Each lane is a small graph of hoppers and folders, every node
-  with a depth (its column, left to right) for drawing.
+  follows it, a hopper and the one that takes what it sets aside. Independent
+  hoppers (movies, tv, music, books) are a lane each, side by side. Every node
+  has a depth (its column, left to right) for drawing.
 - **trails**: where a job's file came from and where it went. A hopper places a
   file with the inode of its copy (``staged_inode``); the next hopper takes that
   file and records the inode it found (``inode``). So the upstream job is the one
@@ -38,11 +37,14 @@ import sqlite3
 import time
 from dataclasses import dataclass, field
 from datetime import datetime
+from functools import cached_property
 from pathlib import Path, PurePosixPath
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from . import view
 from .db import SCHEMA_VERSION, DatabaseError
+from .spec import contract
+from .spec.graph import OUTPUT, Graph, Node, folder_id, hopper_id
 
 Data = Dict[str, Any]
 
@@ -57,6 +59,7 @@ class Member:
     output: Optional[str] = None
     unprocessed: Optional[str] = None
     schema: int = 0
+    process: Optional[contract.Command] = None      # what it runs; None when this code can't read it
 
     @property
     def newer(self) -> bool:
@@ -88,6 +91,11 @@ class Group:
     def name(self) -> str:
         return self.root.name
 
+    @cached_property
+    def graph(self) -> Graph:
+        """How they join: asked for once every member is in."""
+        return Graph(Node(m.name, m.input, m.output, m.unprocessed, m.process) for m in self.members.values())
+
     def get(self, name: str) -> Optional[Member]:
         return self.members.get(name)
 
@@ -101,7 +109,7 @@ def load(root: Path) -> Group:
                 folders = h.config
                 m = Member(h.name, data_dir, h.id, folders.get("input_dir"),
                            folders.get("output_dir"), folders.get("unprocessed_dir"),
-                           h.db.version())
+                           h.db.version(), view.command(h))
         except (DatabaseError, sqlite3.Error, OSError, ValueError) as exc:
             group.problems.append({"kind": "unreadable", "hoppers": [],
                                    "message": f"can't read {data_dir}: {exc}"})
@@ -128,7 +136,7 @@ def load(root: Path) -> Group:
                            "but nothing else of it is read. Update the web UI's image to the "
                            "hoppers' version"})
         group.members[m.name] = m
-    for cycle in cycles(group):
+    for cycle in group.graph.circles():
         group.problems.append({
             "kind": "circle", "hoppers": cycle,
             "message": "hoppers in a circle: " + " → ".join(cycle + cycle[:1]) +
@@ -138,59 +146,17 @@ def load(root: Path) -> Group:
 
 # -- how hoppers connect ------------------------------------------------------------------------
 
-def _rel(inner: Optional[str], outer: Optional[str]) -> Optional[str]:
-    """inner relative to outer ("" for the same folder), or None if it isn't inside it."""
-    if not inner or not outer:
-        return None
-    a, b = PurePosixPath(inner), PurePosixPath(outer)
-    if a == b:
-        return ""
-    try:
-        return a.relative_to(b).as_posix()
-    except ValueError:
-        return None
-
-
-def feeds(up: Member, down: Member) -> Optional[str]:
-    """If down's input is up's output (or inside it): down's input relative to up's output."""
-    if up.name == down.name:
-        return None
-    return _rel(down.input, up.output)
-
-
 def downstream(group: Group, m: Member) -> List[Tuple[Member, str]]:
-    return [(d, q) for d in group.members.values() for q in [feeds(m, d)] if q is not None]
+    """The hoppers that take what this one places, each with its input inside m's output
+    ("" for all of it)."""
+    return [(group.members[e.taker], e.within) for e in group.graph.fed_by(m.name)
+            if e.kind == OUTPUT and e.taker != m.name]
 
 
 def upstream(group: Group, m: Member) -> List[Tuple[Member, str]]:
-    return [(u, q) for u in group.members.values() for q in [feeds(u, m)] if q is not None]
-
-
-def cycles(group: Group) -> List[List[str]]:
-    """Hoppers in a circle, each circle once, starting from its first name."""
-    found: List[List[str]] = []
-    seen: Set[Tuple[str, ...]] = set()
-
-    def visit(m: Member, path: List[str]) -> None:
-        for d, _q in downstream(group, m):
-            if d.name in path:
-                cycle = path[path.index(d.name):]
-                start = cycle.index(min(cycle))
-                key = tuple(cycle[start:] + cycle[:start])
-                if key not in seen:
-                    seen.add(key)
-                    found.append(list(key))
-            elif len(path) < len(group.members):
-                visit(d, path + [d.name])
-    for name in sorted(group.members):
-        visit(group.members[name], [name])
-    return found
-
-
-# -- the board: lanes --------------------------------------------------------------------------
-
-def _folder_id(path: str) -> str:
-    return "folder:" + path
+    """The hoppers that place what this one takes, each with m's input inside its output."""
+    return [(group.members[e.feeder], e.within) for e in group.graph.feeding(m.name)
+            if e.kind == OUTPUT and e.feeder != m.name]
 
 
 def _label(path: str) -> str:
@@ -202,109 +168,26 @@ def _label(path: str) -> str:
 
 
 def lanes(group: Group) -> List[Data]:
-    """The group's pipelines: hoppers joined by folders, each with its nodes and edges."""
-    nodes: Dict[str, Data] = {}
-    edges: List[Tuple[str, str, str]] = []
-    for m in group.members.values():
-        hid = "hopper:" + m.name
-        nodes[hid] = {"id": hid, "type": "hopper", "name": m.name}
-        for path, kind in ((m.input, "in"), (m.output, "out")):
-            if not path:
-                continue
-            fid = _folder_id(path)
-            nodes.setdefault(fid, {"id": fid, "type": "folder", "path": path,
-                                   "label": _label(path), "hidden": "/." in path,
-                                   "producers": [], "consumers": []})
-            if kind == "in":
-                edges.append((fid, hid, "in"))
-                nodes[fid]["consumers"].append(m.name)
-            else:
-                edges.append((hid, fid, "out"))
-                nodes[fid]["producers"].append(m.name)
-    # A hopper reading a folder inside another's output (after a splitter).
-    folders = [n for n in nodes.values() if n["type"] == "folder"]
-    for inner in folders:
-        parents = [o for o in folders if o is not inner and _rel(inner["path"], o["path"])]
-        if parents:                                   # the nearest one
-            outer = max(parents, key=lambda o: len(o["path"]))
-            edges.append((outer["id"], inner["id"], "inside"))
-    for n in folders:
-        fed = n["producers"] or any(e[1] == n["id"] and e[2] == "inside" for e in edges)
-        read = n["consumers"] or any(e[0] == n["id"] and e[2] == "inside" for e in edges)
-        n["role"] = "handoff" if fed and read else ("source" if read else "library")
-
-    # Lanes: the connected parts of that graph.
-    links: Dict[str, Set[str]] = {k: set() for k in nodes}
-    for a, b, _k in edges:
-        links[a].add(b)
-        links[b].add(a)
-    seen: Set[str] = set()
+    """The group's pipelines (``spec.graph``) as the page draws them: each lane's hoppers and
+    folders, every one with its column, and the lines between them."""
     result = []
-    for start in sorted(k for k in nodes if k.startswith("hopper:")):
-        if start in seen:
-            continue
-        part, todo = set(), [start]
-        while todo:
-            k = todo.pop()
-            if k not in part:
-                part.add(k)
-                todo.extend(links[k] - part)
-        seen |= part
-        lane_edges = [e for e in edges if e[0] in part]
-        depth = _depths(part, lane_edges)
-        lane_nodes = sorted((dict(nodes[k], depth=depth[k]) for k in part),
-                            key=lambda n: (n["depth"], n.get("name") or n.get("path")))
-        hoppers = [n["name"] for n in lane_nodes if n["type"] == "hopper"]
-        ends = [n["label"] for n in lane_nodes if n["type"] == "folder" and n["role"] == "library"]
-        result.append({"id": "lane:" + hoppers[0],
-                       "name": ", ".join(ends) or ", ".join(hoppers),   # where it all ends up
-                       "hoppers": hoppers, "nodes": lane_nodes,
-                       "edges": [{"from": a, "to": b, "kind": k} for a, b, k in lane_edges]})
+    for lane in group.graph.lanes():
+        nodes: List[Data] = [{"id": hopper_id(name), "type": "hopper", "name": name} for name in lane.hoppers]
+        for path in lane.folders:
+            folder = group.graph.folders[path]
+            fed = folder.filled_by or (folder.set_aside_by and folder.watched_by)
+            read = folder.watched_by or folder.holds
+            nodes.append({"id": folder_id(path), "type": "folder", "path": path, "label": _label(path),
+                          "hidden": "/." in path, "producers": folder.filled_by, "consumers": folder.watched_by,
+                          "role": "handoff" if fed and read else ("source" if read else "library")})
+        nodes = sorted((dict(n, depth=lane.depth[n["id"]]) for n in nodes),
+                       key=lambda n: (n["depth"], n.get("name") or n.get("path")))
+        ends = [n["label"] for n in nodes if n["type"] == "folder" and n["role"] == "library"]
+        result.append({"id": "lane:" + lane.hoppers[0],
+                       "name": ", ".join(ends) or ", ".join(lane.hoppers),   # where it all ends up
+                       "hoppers": lane.hoppers, "nodes": nodes,
+                       "edges": [{"from": x, "to": y, "kind": kind} for x, y, kind in lane.lines]})
     return result
-
-
-def _depths(part: Set[str], edges: List[Tuple[str, str, str]]) -> Dict[str, int]:
-    """Each node's column: the longest way to it from where the lane starts. Edges that
-    close a circle are left out (the circle is reported as a problem)."""
-    out: Dict[str, List[str]] = {k: [] for k in part}
-    into: Dict[str, int] = {k: 0 for k in part}
-    for a, b, _k in edges:
-        out[a].append(b)
-    # Leave out the edges that close a circle: found by walking from the starts.
-    back: Set[Tuple[str, str]] = set()
-    state: Dict[str, int] = {}
-
-    def walk(k: str) -> None:
-        state[k] = 1
-        for n in sorted(out[k]):
-            if state.get(n) == 1:
-                back.add((k, n))
-            elif n not in state:
-                walk(n)
-        state[k] = 2
-    for a, b, _k in edges:
-        into[b] += 1
-    for k in sorted(part, key=lambda k: (into[k] != 0, k)):
-        if k not in state:
-            walk(k)
-    depth = {k: 0 for k in part}
-    order, indeg = [], {k: 0 for k in part}
-    for a in part:
-        for b in out[a]:
-            if (a, b) not in back:
-                indeg[b] += 1
-    ready = sorted(k for k in part if indeg[k] == 0)
-    while ready:
-        k = ready.pop(0)
-        order.append(k)
-        for n in sorted(out[k]):
-            if (k, n) in back:
-                continue
-            depth[n] = max(depth[n], depth[k] + 1)
-            indeg[n] -= 1
-            if indeg[n] == 0:
-                ready.append(n)
-    return depth
 
 
 def board(group: Group, now: Optional[float] = None, recent: int = 8) -> Data:
