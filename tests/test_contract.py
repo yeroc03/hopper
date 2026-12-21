@@ -72,10 +72,10 @@ class ReadTests(unittest.TestCase):
 
     def test_steps(self):
         h = read(env(postprocess="cleanup *.nfo; https://g/hopper-postprocessor/print.git@v1 /x;\n"
-                                 "/volume1/steps/stash.py /data\nnotify"))
+                                 "/volume1/steps/stash /data\nnotify"))
         self.assertEqual([(s.name, s.source.kind, s.arguments) for s in h.postprocess], [
             ("cleanup", HOPPER, ("*.nfo",)), ("print", GIT, ("/x",)),
-            ("stash.py", FOLDER, ("/data",)), ("notify", HOPPER, ())])
+            ("stash", FOLDER, ("/data",)), ("notify", HOPPER, ())])
         self.assertEqual(read(env(postprocess="none")).postprocess, ())
         self.assertTrue(read(env(postprocess="delete")).deletes_input)
 
@@ -133,6 +133,8 @@ class LibraryTests(unittest.TestCase):
     def test_the_library_steps_are_the_librarys_files(self):
         folder = REPO / "library" / "postprocessors"
         self.assertEqual(sorted(p.name for p in folder.iterdir()), sorted(contract.LIBRARY_STEPS))
+        for step in contract.LIBRARY_STEPS:                  # each like anyone's: NAME/postprocess
+            self.assertTrue((folder / step / "postprocess").is_file(), step)
 
 
 if __name__ == "__main__":

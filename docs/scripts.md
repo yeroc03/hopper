@@ -31,7 +31,7 @@ code comes from:
 |---|---|---|
 | a bare word | hopper's own: `move` (also `copy`, `cp`, `mv`, `rename`; `all` is `move *`, `none` is `move ""`), the steps `delete`, `cleanup`, `notify` | `copy *.mkv {parent}/{name}` |
 | an address | a repository, at `@` a tag, branch or commit (without `@`, its default branch): hopper clones it | `https://gitea.home.lan/hopper-processor/filebot.git@v1.0 TheMovieDB` |
-| a path | a folder (a processor) or a file (a step), mounted into the hopper at its own path: run as it is | `/volume1/docker/hopper/dev/filebot TheMovieDB` |
+| a path | a folder, mounted into the hopper at its own path: run as it is | `/volume1/docker/hopper/dev/filebot TheMovieDB` |
 
 Any address git clones is a repository: `https://`, `ssh://`, `git@host:`
 and `file:///volume1/git/filebot.git` (a mirror on the NAS) alike.
@@ -39,7 +39,7 @@ and `file:///volume1/git/filebot.git` (a mirror on the NAS) alike.
 ```yaml
 HOPPER_PROCESS: ${PROCESSORS}/filebot.git@v1.0 TheMovieDB "{ny} {vf}"   # movies
 HOPPER_PROCESS: ${PROCESSORS}/filebot.git@v1.0 TheTVDB "{ny}/{n} - {s00e00} - {t}"
-HOPPER_POSTPROCESS: cleanup; ${POSTPROCESSORS}/calibre-add.git@v1; notify
+HOPPER_POSTPROCESS: cleanup; ${POSTPROCESSORS}/calibre-add.git@v2; notify
 ```
 
 What a hopper wants done is the arguments, so one processor serves several
@@ -128,8 +128,8 @@ What setup does with each source:
 | Source | Processor | Step |
 |---|---|---|
 | hopper's own | `move`, in the image's library | `delete` and `cleanup` are done by hopper itself; `notify` is in the library |
-| a repository | hopper's clone, `data/sources/NAME-ID`: the folder | the executable in the clone named like the repository (`print/print`) |
-| a path | the folder | the file |
+| a repository | hopper's clone, `data/sources/NAME-ID`: the folder | the same |
+| a path | the folder | the folder |
 
 One clone per address and ref: a changed setting is a new clone, and
 clones no setting names any more are removed. A repository is fetched each
@@ -140,7 +140,7 @@ push; pin a tag to hold still). Without the network, the commit already
 checked out runs, and the history says so; without a clone, setup fails.
 
 Then setup checks what's in place: the processor has its `process`, every
-step its file. Until all of it is there, the hopper waits ("no script",
+step its `postprocess`. Until all of it is there, the hopper waits ("no script",
 with the reason, and one alert), and tries again every scan. Nothing it
 made before is ever run in the meantime: a job cut off by a restart reruns
 from its own copy.
@@ -417,24 +417,35 @@ message. [notifications.md](notifications.md) has the rest.
 ## Postprocessors: the steps
 
 ```
-STEP UNPROCESSED OUTPUT CHANGES [arguments]
+postprocess UNPROCESSED OUTPUT CHANGES [arguments]
 ```
 
 `HOPPER_POSTPROCESS` lists the steps, in the order they run: `cleanup
 *.nfo; notify problems; delete`. Each is hopper's own (a bare word), a
-repository, or a file, named by its source like a processor
+repository, or a folder, named by its source like a processor
 ([above](#where-code-comes-from-sources)); `none` (or unset) means no
 steps. A process is one transformation, so it's one processor; postprocess
 is several reactions, each its own postprocessor, so a hopper picks the
 ones it wants.
 
-**A postprocessor** is a repository of its own in `hopper-postprocessor`,
-with one executable named like the repository at its top: `print` holds
-`print`, `calibre-add` holds `calibre-add`. Named by a file instead
-(`/volume1/docker/hopper/dev/stash.py`), the step is called by the file's
-name. Two steps can't share a name, and a step can't take the name of one
-of hopper's own. A processor carries no steps: what belongs after it is a
-postprocessor of its own, named where it's wanted.
+**A postprocessor** is a folder (a repository of its own in
+`hopper-postprocessor`) named for what it does, with one executable,
+`postprocess`, at its top, as a processor has its `process`:
+
+```
+print/
+  postprocess   (what hopper runs)
+  hopper.toml   (what it is)
+  README.md
+```
+
+hopper runs that file and nothing else in the folder; what's beside it is
+the postprocessor's own business, found from the script's own folder. The
+step is called by the folder's name: `${POSTPROCESSORS}/print.git@v1` and
+`/volume1/docker/hopper/dev/print` are both `print`. Two steps can't share
+a name, and a step can't take the name of one of hopper's own. A processor
+carries no steps: what belongs after it is a postprocessor of its own,
+named where it's wanted.
 
 **hopper's own**, `delete [globs]` (this job's originals, from the input
 folder) and `cleanup [globs]` (this job's junk leftovers, from the
@@ -495,7 +506,7 @@ failures), one after another, each limited to
 `HOPPER_POSTPROCESS_TIMEOUT_SECONDS` (default 300). One failing doesn't
 stop the next or undo anything. They may run twice (`hopper post
 movies-0017` runs them again, and an interrupted one runs again after a
-restart), so make them safe to repeat. A step whose file has gone since
+restart), so make them safe to repeat. A step whose `postprocess` has gone since
 setup is noted and skipped, with an alert.
 
 ## What ships in the image

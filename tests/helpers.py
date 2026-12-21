@@ -7,7 +7,7 @@
     share/_unprocessed         the unprocessed folder
     share/.hopper/<name>       the workspace
     processor/                 "your" processor, a folder source: its process (and helpers)
-    steps/                     "your" postprocess steps, file sources
+    steps/                     "your" postprocess steps, folder sources: steps/NAME/postprocess
     data/                      hopper's database, logs, requests, its code put in place
 
 HOPPER_PROCESS is the processor folder unless a test names another. The
@@ -148,8 +148,9 @@ class Env:
         """A script of "yours". kind "process": the processor's entry point, process (name
         is only a label); "file": a script run once per file, which the processor's process
         hands each file to through the template's each_file (the template's _hopper.sh and
-        _each.py are copied in); "postprocess": a step, steps/NAME, named in
-        HOPPER_POSTPROCESS by its path (env.step)."""
+        _each.py are copied in); "postprocess": a step, the folder steps/NAME with its
+        entry point, postprocess, in it, named in HOPPER_POSTPROCESS by the folder's path
+        (env.postprocess)."""
         if kind == "process":
             path = self.processor / "process"
         elif kind == "file":
@@ -162,7 +163,7 @@ class Env:
                 'source "$here/_hopper.sh" "$1" "$2"\nshift 2\n'
                 f'each_file "$here/{name}" "$@"\n')
         else:
-            path = self.steps / name
+            path = self.steps / name / "postprocess"
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(f"{shebang}\n{body.strip()}\n")
         path.chmod(0o755)

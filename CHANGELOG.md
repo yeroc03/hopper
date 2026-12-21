@@ -3,6 +3,36 @@
 What changed in each version, and what to do when upgrading. The docs
 describe the current version only; this is where the older names live.
 
+## 0.11.0: a postprocessor's entry point is postprocess
+
+**A postprocessor is a folder with an executable `postprocess` in it**, as a
+processor is one with a `process`. Until now it was a single file: in a
+repository, the executable named like it (`print/print`); by a path, the
+script itself. The call is the same, `postprocess UNPROCESSED OUTPUT CHANGES
+[arguments]`, and so is how `HOPPER_POSTPROCESS` names a repository.
+
+- A step named by a path is a **folder** now, called by the folder's name.
+- A step can use the files beside it (`$(dirname "$0")`): its whole folder is
+  linked into place. Only the script was before, so a helper wasn't found.
+- hopper's own `notify` is `postprocessors/notify/postprocess` in the library.
+
+**`.hoppertest`**, in a processor's folder, is left out of the job's copy and
+the checksum, as `.git` is. It's where a processor run by hand will keep its
+samples.
+
+**Upgrading.** A step from before is refused: the hopper waits, "no script",
+and its history, the alert and `hopper check` say what to rename.
+
+| Before | Now |
+|---|---|
+| a repository's `print/print` | rename it to `print/postprocess` |
+| `/volume1/scripts/stash.py` in `HOPPER_POSTPROCESS` | `/volume1/scripts/stash`, the script moved to `/volume1/scripts/stash/postprocess`; the mount names the folder |
+| `${POSTPROCESSORS}/jellyfin.git@v1.0`, `webhook`, `calibre-add`, `stash` | `@v2.0`, the first tag with a `postprocess` |
+
+Tag a postprocessor's repository before renaming its executable: a hopper on
+0.10 pinned to that tag keeps working until it's upgraded. One that follows
+the branch stops at its next restart.
+
 ## 0.10.1: all
 
 **`all`** is `move *`: every file placed, as it arrived. It's the other end

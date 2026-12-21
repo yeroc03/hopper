@@ -71,7 +71,7 @@ Docker reads them on the NAS.
 | Variable | Default | Meaning |
 |---|---|---|
 | `HOPPER_PROCESS` | `move` | The processor, by its source, then its arguments: `${PROCESSORS}/filebot.git@v1.0 TheMovieDB "{ny} {vf}"`, `copy *.mkv`, `/volume1/docker/hopper/dev/tv TheTVDB`. The first word is hopper's own `move` (also `copy`, `cp`, `mv`, `rename`; `all` is `move *`, which places every file as it arrived; `none` is `move ""`, which places nothing, so every file is kept raw in the unprocessed folder), a repository's address and `@` a tag, branch or commit, which hopper clones, or the path of a folder mounted at its own path ([scripts.md](scripts.md#where-code-comes-from-sources)). Unset, every file is placed as it arrived. One command: new lines in it are only spaces, so a long one can be laid out on lines. |
-| `HOPPER_POSTPROCESS` | no steps | The steps after each job, in order, separated by `;` or new lines, each by its source with its arguments: `cleanup *.nfo; ${POSTPROCESSORS}/print.git@v1; delete`. A bare word is one of hopper's own steps (`delete`, `cleanup`, `notify`), an address a repository (its executable named like it runs), a path a file. `none`, alone, is no steps. |
+| `HOPPER_POSTPROCESS` | no steps | The steps after each job, in order, separated by `;` or new lines, each by its source with its arguments: `cleanup *.nfo; ${POSTPROCESSORS}/print.git@v1; delete`. A bare word is one of hopper's own steps (`delete`, `cleanup`, `notify`), an address a repository, a path a folder: the executable `postprocess` at its top runs. `none`, alone, is no steps. |
 | `HOPPER_GIT_TOKEN` | (none) | A read-only token for private repositories, the token itself: put it in the stack's env file with the group's other secrets. Every hopper of the group gets it; only one with a repository uses it, so it's never an error elsewhere. A secret, not a setting: it's not in the hopper's config snapshot, `hopper check` or the web UI, and scripts don't get it. Sent as an HTTP header, never in the address. |
 | `HOPPER_GIT_TOKEN_FILE` | (none) | Or a file holding the token (a compose secret: `/run/secrets/gitea_ro`). Not with `HOPPER_GIT_TOKEN`. |
 
@@ -194,7 +194,7 @@ the socket's group, and the links aren't made.
 |---|---|---|---|
 | the share's own path (`/volume2/movies`) | the whole share | always | Once, whole, read-write, **at the same path**: the input, output, unprocessed and workspace folders are all inside it. |
 | `/data` | `.../hopper/<group>/<name>/data` | always | hopper's own: the database, logs, requests, its clones of repositories and the code setup puts in place. Lose it and the hopper starts over. One per hopper. |
-| a folder of code, at its own path | a processor's folder, or a step's file, that you're working on | only when `HOPPER_PROCESS` or a step names a path | Read-only (`:ro`). A repository needs no mount: hopper clones it into `/data`. |
+| a folder of code, at its own path | a processor's or a postprocessor's folder that you're working on | only when `HOPPER_PROCESS` or a step names a path | Read-only (`:ro`). A repository needs no mount: hopper clones it into `/data`. |
 | `/var/run/docker.sock` | `/var/run/docker.sock` | only for processors that run tool containers (`[needs] docker = true` in their `hopper.toml`) | filebot, beets, wrtag, ebooks, ffmpeg and archive do; `move` doesn't. |
 
 The smallest working hopper needs two mounts, the share and `/data`:
@@ -271,7 +271,7 @@ its own arguments first:
 |---|---|---|
 | the processor | `process INPUT OUTPUT [arguments]` | once per job, over the job's whole `input/` (hopper's `move` the same) |
 | a script given to `each_file` | `SCRIPT FILE OUTDIR [arguments]` | once per file, by the processor's `process` |
-| a postprocessor | `STEP UNPROCESSED OUTPUT CHANGES [arguments]` | once per job, after it's placed |
+| a postprocessor | `postprocess UNPROCESSED OUTPUT CHANGES [arguments]` | once per job, after it's placed |
 | one of hopper's own steps | (hopper itself) | `delete`, `cleanup`: globs |
 
 So one processor can serve several hoppers that differ only in arguments:

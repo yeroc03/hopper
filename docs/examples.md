@@ -494,7 +494,7 @@ services:
       HOPPER_OUTPUT: sorted
       HOPPER_UNPROCESSED: _unsorted
       HOPPER_PROCESS: ${PROCESSORS}/filebot.git@v1 TheMovieDB "{ny} {vf}"
-      HOPPER_POSTPROCESS: cleanup; notify; ${POSTPROCESSORS}/jellyfin.git@v1.0   # no delete: _download stays as Syncthing has it
+      HOPPER_POSTPROCESS: cleanup; notify; ${POSTPROCESSORS}/jellyfin.git@v2.0   # no delete: _download stays as Syncthing has it
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - /volume2/movies:/volume2/movies
@@ -510,7 +510,7 @@ services:
       HOPPER_OUTPUT: sorted
       HOPPER_UNPROCESSED: _unsorted
       HOPPER_PROCESS: ${PROCESSORS}/filebot.git@v1 TheTVDB "{ny}/{n} - {s00e00} - {t}"
-      HOPPER_POSTPROCESS: cleanup; notify; ${POSTPROCESSORS}/jellyfin.git@v1.0
+      HOPPER_POSTPROCESS: cleanup; notify; ${POSTPROCESSORS}/jellyfin.git@v2.0
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - /volume2/tv:/volume2/tv
@@ -605,7 +605,7 @@ come from their repositories, so there's nothing to mount but the share.
       HOPPER_PROCESS: ${PROCESSORS}/ebooks.git@v1
       HOPPER_POSTPROCESS: |
         cleanup *.nfo *.url *.sfv *.jpg
-        ${POSTPROCESSORS}/calibre-add.git@v1
+        ${POSTPROCESSORS}/calibre-add.git@v2
         notify
       CALIBRE_LIBRARY: /volume2/books/_calibre
     volumes:
@@ -624,15 +624,15 @@ come from their repositories, so there's nothing to mount but the share.
       HOPPER_POSTPROCESS: |
         cleanup
         notify problems                 # only failures and leftovers
-        ${POSTPROCESSORS}/jellyfin.git@v1.0     # a library scan when something was placed
-        ${POSTPROCESSORS}/webhook.git@v1.0 https://n8n.home.lan/webhook/hopper
+        ${POSTPROCESSORS}/jellyfin.git@v2.0     # a library scan when something was placed
+        ${POSTPROCESSORS}/webhook.git@v2.0 https://n8n.home.lan/webhook/hopper
       JELLYFIN_URL: ${JELLYFIN_URL}
       JELLYFIN_TOKEN: ${JELLYFIN_TOKEN}
 ```
 
 **Your own**: a postprocessor is a repository of its own in
-`hopper-postprocessor`, with one executable named like the repository
-(`ntfy/ntfy`):
+`hopper-postprocessor`, with one executable, `postprocess`, at its top
+(`ntfy/postprocess`):
 
 ```bash
 #!/bin/bash
@@ -649,8 +649,8 @@ fi
       HOPPER_POSTPROCESS: cleanup; ${POSTPROCESSORS}/ntfy.git@v1; delete
 ```
 
-Or, while you're writing it, a file on the NAS, mounted at its own path,
-named by its path (the step is called by the file's name):
+Or, while you're writing it, a folder on the NAS, mounted at its own path,
+named by its path (the step is called by the folder's name):
 
 ```yaml
       HOPPER_POSTPROCESS: cleanup; /volume1/docker/hopper/dev/ntfy; delete

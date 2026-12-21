@@ -24,6 +24,6 @@ FROM base AS hopper
 COPY docker /usr/local/bin/docker
 COPY library /usr/share/hopper
 RUN chmod a+rx /usr/local/bin/docker && chmod -R a+rX /usr/share/hopper \
- && chmod a+x /usr/share/hopper/processors/*/process /usr/share/hopper/postprocessors/*
+ && chmod a+x /usr/share/hopper/processors/*/process /usr/share/hopper/postprocessors/*/postprocess
 ENTRYPOINT ["hopper"]
 CMD ["run"]

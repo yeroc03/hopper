@@ -158,7 +158,7 @@ class SetupTests(unittest.TestCase):
         self.filebot = Origin(self.root)
         self.v1 = self.filebot.commit(tag="v1")
         self.print = Origin(self.root, "print")
-        self.print.commit("print", "#!/bin/bash\necho printed\n", tag="v1")
+        self.print.commit("postprocess", "#!/bin/bash\necho printed\n", tag="v1")
         self.data = self.root / "data"
 
     def cfg(self, process=None, postprocess="none"):
@@ -176,7 +176,8 @@ class SetupTests(unittest.TestCase):
         self.assertTrue(clone.name.startswith("filebot-"))
         self.assertEqual(cfg.process_dir.resolve(), clone.resolve())
         self.assertEqual(sorted(p.name for p in cfg.postprocess_dir.iterdir()), ["notify", "print"])
-        self.assertEqual((cfg.postprocess_dir / "print").read_text(), "#!/bin/bash\necho printed\n")
+        self.assertEqual((cfg.postprocess_dir / "print" / "postprocess").read_text(),
+                         "#!/bin/bash\necho printed\n")
         self.assertEqual((cfg.postprocess_dir / "notify").resolve(),
                          (LIBRARY / "postprocessors" / "notify").resolve())
         self.assertEqual(done.commits[f"{self.filebot.url}@v1"], self.v1[:7])
@@ -186,17 +187,18 @@ class SetupTests(unittest.TestCase):
         mine = self.root / "tv"
         mine.mkdir()
         (mine / "process").write_text(MOVE_ALL)
-        step = self.root / "steps" / "stash.py"
-        step.parent.mkdir()
-        step.write_text("#!/usr/bin/env python3\n")
+        step = self.root / "steps" / "stash"
+        step.mkdir(parents=True)
+        (step / "postprocess").write_text("#!/usr/bin/env python3\n")
         cfg = self.cfg(str(mine), f"{step} /data")
         setup(cfg, {})
         self.assertEqual(cfg.process_dir.resolve(), mine.resolve())
-        self.assertEqual((cfg.postprocess_dir / "stash.py").resolve(), step.resolve())
+        self.assertEqual((cfg.postprocess_dir / "stash").resolve(), step.resolve())
         cfg = self.cfg("copy")
         setup(cfg, {})
         self.assertEqual(cfg.process_dir.resolve(), (LIBRARY / "processors" / "move").resolve())
-        self.assertEqual(list(cfg.postprocess_dir.iterdir()), [])     # made afresh: stash.py gone
+        self.assertEqual(list(cfg.postprocess_dir.iterdir()), [])     # made afresh: stash gone
+        self.assertTrue((step / "postprocess").is_file())             # only the link to it went
 
     def test_what_isn_t_there_is_refused_and_nothing_changes(self):
         setup(self.cfg("copy"), {})
@@ -204,13 +206,25 @@ class SetupTests(unittest.TestCase):
                 (str(self.root / "nowhere"), "none", "isn't a folder"),
                 (str(self.root), "none", "has no process"),
                 (f"{self.filebot.url}@v9", "none", "v9"),
-                ("copy", str(self.root / "steps" / "nope"), "isn't there"),
-                ("copy", f"{self.filebot.url}", "named like its repository")):
+                ("copy", str(self.root / "steps" / "nope"), "isn't a folder"),
+                ("copy", f"{self.filebot.url}", "has no postprocess at its top")):
             with self.subTest(process=process, postprocess=postprocess):
                 cfg = self.cfg(process, postprocess)
                 with self.assertRaisesRegex(SetupError, message):
                     setup(cfg, {})
                 self.assertEqual(cfg.process_dir.resolve(), (LIBRARY / "processors" / "move").resolve())
+
+    def test_a_step_from_before_0_11_is_refused_saying_what_to_rename(self):
+        old = Origin(self.root, "ntfy")
+        old.commit("ntfy", "#!/bin/bash\n")
+        with self.assertRaisesRegex(SetupError, "rename its ntfy to postprocess"):
+            setup(self.cfg("copy", old.url), {})
+        script = self.root / "steps" / "stash.py"
+        script.parent.mkdir()
+        script.write_text("#!/usr/bin/env python3\n")
+        with self.assertRaisesRegex(SetupError, "stash.py is a file.*"
+                                    f"{self.root / 'steps' / 'stash' / 'postprocess'}"):
+            setup(self.cfg("copy", str(script)), {})
 
     def test_clones_no_source_names_are_removed(self):
         cfg = self.cfg(f"{self.filebot.url}@v1")
