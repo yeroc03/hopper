@@ -1,0 +1,359 @@
+# The spec
+
+What a hopper is, and what a stack of them is, as data. hopper runs it,
+hopper-yard draws and edits it, and hop compiles to it. All three go through one
+library, `hopper/spec`, so each rule is written once and they can't come to
+disagree.
+
+This page is the ideas, and the library's structures in Python.
+[A stack as JSON](stack.md) is the JSON, field by field.
+
+- [What it describes](#what-it-describes)
+- [One hopper, three ways](#one-hopper-three-ways)
+- [The library](#the-library): [`contract`](#contract), [`settings`](#settings),
+  [`folders`](#folders), [`move`](#move), [`graph`](#graph), [`stack`](#stack),
+  [`manifest`](#manifest)
+- [Using it](#using-it), and [changing it](#changing-it)
+
+## What it describes
+
+A **hopper** watches one folder, runs one processor over what arrives, and puts
+the results in another folder. As data, it's:
+
+| Part | Is |
+|---|---|
+| a name | what its jobs, workspace and data folder are called |
+| four folders | the one it watches (input), where finished files go (output), where the rest go (unprocessed), and its scratch folder (workspace) |
+| one processor | the code it runs over each job, and that code's arguments |
+| steps | postprocessors, run in order after each job, each with its arguments |
+| settings | hopper's own (how long to wait, how many files to take), and variables for the code it runs |
+
+A **stack** is a name and its hoppers. That's all: nothing says how they're
+connected. One hopper feeds another when the folder it fills is the one the other
+watches, so the connections can always be worked out ([`graph`](#graph)), and never
+disagree with what really happens.
+
+How a hopper is started (its image, its data folder, its env file) isn't part of what
+it is. It's carried along for whoever needs it, and hopper never reads it.
+
+## One hopper, three ways
+
+The same hopper can be written in three forms:
+
+| Form | Used for |
+|---|---|
+| its environment, `HOPPER_*` variables | running it: what a container is given, and what a compose file holds |
+| a `Hopper`, in Python | working on it inside a program |
+| JSON | handing it from one program to another |
+
+```
+              contract.read                     stack.write
+environment  ───────────────▶  Hopper, Stack  ───────────────▶  JSON
+             ◀───────────────                 ◀───────────────
+           contract.environment                 stack.read
+```
+
+They say the same things in different words:
+
+| | Environment | `Hopper` | JSON |
+|---|---|---|---|
+| something left out | not there | `None`, or not in `settings` | its default, written in |
+| a folder beside the input | `sorted` | `sorted` | `/volume2/movies/sorted` |
+| a time | text, in the unit its name says | the same text | a number, in seconds |
+| a processor or a step | one line, quoted as in a shell | a `Command` | an object, its arguments a list |
+| `copy`, `all`, `none` | as written | the word is kept, in `written` | `move`, and its arguments |
+
+Here's one going through all three. From its environment:
+
+```python
+>>> from hopper.spec import contract, folders, graph, manifest, move, settings, stack
+>>> movies = contract.read({
+...     "HOPPER_NAME": "movies",
+...     "HOPPER_INPUT": "/volume2/movies/_download",
+...     "HOPPER_OUTPUT": "sorted",
+...     "HOPPER_STALLED_MINUTES": "20",
+...     "HOPPER_PROCESS": 'https://gitea.home.lan/hopper-processor/filebot.git@v1.3 TheMovieDB "{ny} {vf}"',
+...     "HOPPER_POSTPROCESS": "cleanup *.nfo; notify",
+...     "TZ": "America/New_York",
+... })
+```
+
+In Python, with what was left out still left out:
+
+```python
+>>> movies.output, movies.unprocessed
+('sorted', None)
+>>> movies.process.name, movies.process.arguments
+('filebot', ('TheMovieDB', '{ny} {vf}'))
+>>> [step.label for step in movies.postprocess]
+['cleanup *.nfo', 'notify']
+>>> movies.settings
+{'HOPPER_STALLED_MINUTES': '20', 'TZ': 'America/New_York'}
+```
+
+And as its part of the JSON, with everything written in:
+
+```python
+>>> item = stack.item(movies)
+>>> item["output"], item["unprocessed"]
+('/volume2/movies/sorted', '/volume2/movies/_unprocessed')
+>>> item["preprocess"]["stalled_seconds"], item["preprocess"]["quiet_seconds"]
+(1200, 120)
+>>> item["environment"]
+{'TZ': 'America/New_York'}
+```
+
+## The library
+
+Seven modules, each with one job. What can't be right raises
+`contract.ContractError`, with a message that says what to write instead.
+
+### `contract`
+
+One hopper, read from its environment and written back.
+
+| What | Gives |
+|---|---|
+| `contract.read(env)` | a `Hopper` from its variables. Pass only the ones that are the hopper's |
+| `contract.environment(hopper)` | the variables again: what `read` would read back |
+| `contract.read_process(text)`, `contract.read_postprocess(text)` | a `Command`, or a tuple of them, from the text of `HOPPER_PROCESS` or `HOPPER_POSTPROCESS` |
+| `contract.name_problem(name)` | what's wrong with a hopper's name, or `None` |
+
+#### `Hopper`
+
+| Field | Type | Is |
+|---|---|---|
+| `name` | text | its name |
+| `input` | text | the folder it watches |
+| `output` | text or `None` | where finished files go. `None`: `processed`, beside the input |
+| `unprocessed` | text or `None` | where what it couldn't place goes. `None`: `_unprocessed`, beside the input |
+| `workspace` | text or `None` | its scratch folder. `None`: `.hopper/<name>`, beside the input |
+| `process` | `Command` or `None` | its processor. `None`: `move`, every file placed as it arrived |
+| `postprocess` | tuple of `Command` | its steps, in order |
+| `settings` | dict of text | every other variable it's given, by name: hopper's settings (`HOPPER_MAX_FILES`) and the rest (`TZ`, `FILEBOT_LICENSE`), as the environment has them |
+| `docker` | dict of text | `image`, `data`, `env_file`: for whoever starts it. Not in its environment |
+
+`None` means "hopper's default" and is kept apart from a value, so a program can tell
+a setting somebody chose from one nobody did.
+
+#### `Command`
+
+A processor or a step: the code, and what it's given.
+
+| Field | Type | Is |
+|---|---|---|
+| `source` | `Source` | where the code is from |
+| `arguments` | tuple of text | what it's given, one item each |
+| `written` | text | the first word as it was written, when that isn't the source's own: `copy`, `all`. Else empty |
+
+It also has `name` (`filebot`), `label` (the whole command as a setting has it) and
+`shown` (the same with the short name, for a person to read).
+
+#### `Source`
+
+| Field | Type | Is |
+|---|---|---|
+| `kind` | text | `standard` (hopper's own), `git` (a repository) or `path` (a folder) |
+| `where` | text | hopper's word (`move`), the repository's address, or the folder's path |
+| `ref` | text or `None` | a repository's tag, branch or commit. `None`: its default branch |
+
+The kind is read from how the first word looks: a bare word, an address, or a path.
+
+```python
+>>> for first in ("notify", "https://gitea.home.lan/hopper-postprocessor/print.git@v1.0", "/volume1/scripts/print"):
+...     found = contract.source(first)
+...     print(found.kind, found.name, found.ref)
+standard notify None
+git print v1.0
+path print None
+```
+
+### `settings`
+
+hopper's own settings: one table, `settings.SETTINGS`, with a `Setting` for each.
+hopper, the JSON and hop's `^base(--quiet 10m)` all come from it.
+
+| What | Gives |
+|---|---|
+| `settings.read(given)` | the values these variables give, by field, each checked |
+| `settings.problem(variable, value)` | what's wrong with one value, or `None` |
+| `settings.of(place)` | the settings of one part of a hopper, in the JSON's order |
+| `settings.DEFAULTS` | every default, by field |
+
+#### `Setting`
+
+| Field | Is |
+|---|---|
+| `variable` | its name in the environment: `HOPPER_STALLED_MINUTES` |
+| `field` | its name in hopper's own code: `stalled_minutes` |
+| `default` | its value when it isn't given: `30` |
+| `read` | the function that turns its text into its value, or raises |
+| `place` | the part of a hopper it belongs to: `preprocess`, `process`, `postprocess`, or `container` for where things are inside the container |
+| `key` | its name in the JSON: `stalled_seconds` |
+| `seconds` | how many seconds one of it is (`60`), when it's a time |
+| `option` | its name in hop: `--stalled` |
+
+```python
+>>> [setting.key for setting in settings.of("process")]
+['timeout_seconds', 'max_attempts']
+>>> settings.read({"HOPPER_STALLED_MINUTES": "20"})
+{'stalled_minutes': 20}
+>>> settings.problem("HOPPER_STALLED_MINUTES", "soon")
+"HOPPER_STALLED_MINUTES must be a whole number, not 'soon'"
+```
+
+### `folders`
+
+Where a hopper's folders are. Paths are only text here: nothing looks them up.
+
+| What | Gives |
+|---|---|
+| `folders.resolve(hopper)` | its four folders with every default filled in: a `Folders`, with `input`, `output`, `unprocessed` and `workspace` |
+| `folders.base(input)` | the folder its relative ones are in |
+| `folders.chain_folder(where, stack, taker)` | the folder between two hoppers, by the rule in [stack.md](stack.md#the-folders-between-hoppers). Without a taker, a splitter's output |
+| `folders.chain(path)` | the other way: whose folder a path is, or `None` |
+
+```python
+>>> folders.resolve(movies).workspace
+'/volume2/movies/.hopper/movies'
+>>> between = folders.chain_folder("/volume2/movies", "media", "movies")
+>>> between
+'/volume2/movies/.hopperstack/media/movies'
+>>> folders.chain(between)
+('media', 'movies')
+>>> folders.base(between)
+'/volume2/movies'
+```
+
+### `move`
+
+The rules of hopper's own processor, read without running it. Each is a `Rule`: its
+`globs`, and the `destination` their files go to (`None`: as they arrived).
+
+| What | Gives |
+|---|---|
+| `move.rules(arguments)` | the arguments as rules, in order |
+| `move.write(word, rules)` | the other way: the text of `HOPPER_PROCESS` |
+| `move.branches(arguments)` | the folders at the top of the output that rules name outright |
+| `move.reaches(arguments, folder)` | whether a rule can put a file in this folder. When a file's own name decides, it says yes |
+
+```python
+>>> split = contract.read_process("move *.pdf pdfs/{parent}/{name} *.epub epubs/{parent}/{name}")
+>>> move.rules(split.arguments)[0]
+Rule(globs=['*.pdf'], destination='pdfs/{parent}/{name}')
+>>> move.branches(split.arguments)
+['pdfs', 'epubs']
+>>> move.reaches(split.arguments, "pdfs"), move.reaches(split.arguments, "comics")
+(True, False)
+```
+
+### `graph`
+
+How a stack's hoppers join, worked out from their folders. Give `graph.Graph` a node
+for each hopper (`graph.node(hopper)`), and ask it:
+
+```python
+>>> Hopper, box = contract.Hopper, folders.chain_folder("/volume2/books", "books")
+>>> books = [
+...     Hopper("split", "/volume2/books/_download", output=box, process=split),
+...     Hopper("pdfs", box + "/pdfs", output="sorted"),
+...     Hopper("epubs", box + "/epubs", output="sorted"),
+... ]
+>>> found = graph.Graph(graph.node(hopper) for hopper in books)
+>>> [(edge.feeder, edge.taker) for edge in found.edges]
+[('split', 'pdfs'), ('split', 'epubs')]
+>>> [edge.feeder for edge in found.feeding("pdfs")]
+['split']
+>>> found.circles()
+[]
+>>> [lane.hoppers for lane in found.lanes()]
+[['split', 'epubs', 'pdfs']]
+```
+
+| On a `Graph` | Gives |
+|---|---|
+| `edges` | every place one hopper feeds another |
+| `folders` | every folder the stack uses, by path, and who does what with it |
+| `fed_by(name)`, `feeding(name)` | the edges out of a hopper, and the ones into it |
+| `circles()` | hoppers that feed each other in a ring, where a file could go round for ever |
+| `lanes()` | the pipelines: hoppers joined however far, each set drawn on its own |
+
+What it's made of:
+
+- **`Node`**, a hopper as the graph sees it: `name`, `input`, `output`, `unprocessed`,
+  every folder given, and `process`, what it runs.
+- **`Edge`**: the `feeder`, the `taker`, and the `kind`: `output`, or `unprocessed` when
+  the taker works on what the feeder set aside. `within` is the folder inside the
+  feeder's output that the taker watches, empty when it's all of it.
+- **`Folder`**: its `path`, the hoppers it's `watched_by`, `filled_by` and
+  `set_aside_by`, the outputs it's `within`, and the watched folders it `holds`.
+- **`Lane`**: its `hoppers` and `folders` in the order to draw them, the `depth` (column)
+  of each, and the `lines` between them.
+
+### `stack`
+
+A stack as [JSON](stack.md), both ways.
+
+| What | Gives |
+|---|---|
+| `stack.write(stack)` | the JSON, the same text every time for the same stack |
+| `stack.read(text)` | a `Stack` from JSON, checked field by field |
+| `stack.item(hopper)` | one hopper as it is in the JSON's list, as a dict |
+
+#### `Stack`
+
+| Field | Type | Is |
+|---|---|---|
+| `name` | text | the stack's name |
+| `hoppers` | tuple of `Hopper` | its hoppers |
+
+```python
+>>> text = stack.write(stack.Stack("books", tuple(books)))
+>>> back = stack.read(text)
+>>> back.name, [hopper.name for hopper in back.hoppers]
+('books', ['epubs', 'pdfs', 'split'])
+>>> stack.write(back) == text
+True
+>>> stack.read('{"format": 1, "stack": "books", "hoppers": [{"name": "pdfs"}]}')
+Traceback (most recent call last):
+    ...
+hopper.spec.contract.ContractError: pdfs: input is needed
+```
+
+### `manifest`
+
+What a processor or a postprocessor says about itself, in the `hopper.toml` at the top
+of its folder: what it's for, its arguments and options, whether it needs Docker. Every
+part is optional. `manifest.read(text)` gives what it could use and a list of what's
+wrong with the rest, and never refuses a file.
+
+```python
+>>> said, problems = manifest.read('about = "Renames movies"\ncolour = "red"')
+>>> said["about"], problems
+('Renames movies', ["hopper.toml has 'colour', which means nothing here"])
+```
+
+The fields are in the module's own docstring, with an example.
+
+## Using it
+
+The library needs only Python (3.13, as hopper does), and nothing else of hopper's: it
+never touches the disk or Docker. hopper-yard has hopper's repository as a git
+submodule and imports it from there:
+
+```
+git submodule add ../hopper.git external/hopper
+PYTHONPATH=external/hopper python3 -c "from hopper.spec import stack"
+```
+
+A program in another language needs only the JSON: [stack.md](stack.md) says all of it.
+
+## Changing it
+
+- **A new setting** is a row in `settings.SETTINGS`, and its place in the JSON comes with
+  it. Then it goes in [parameters](parameters.md) and [stack](stack.md).
+- **A change to the JSON's form** raises `stack.FORMAT`. A reader refuses a format it
+  wasn't written for, so an old program says so instead of guessing.
+- **These two pages are tested** (`tests/test_docs.py`): every field and default is
+  checked against the code, and every example is run. A change to the spec that isn't
+  written down here fails.
