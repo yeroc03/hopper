@@ -94,6 +94,7 @@ that ran on 25 November 2026:
 | `{date}` | when the job ran, the same for every file of the job | `2026-11-25` |
 | `{mtime}` | when the file was last modified (cameras, scanners and most copy tools keep it) | `2024-07-04` |
 | `{choose:N}` | one of `0` to `N-1`, the same every time for the same release | `{choose:3}`: `0`, `1` or `2` |
+| `{num}`, `{repeat}` | for a name that's taken. In `move` they're always empty | |
 
 So `{parent}/{name}` is always where the file arrived, and
 `{stem}{suffix}` is always `{name}`. The parts are pathlib's: only the
