@@ -227,9 +227,9 @@ survives.
 
 ## How it's made
 
-- `hopper/web/cli.py`: the `hopper-web` command: becomes `PUID:PGID`, then
+- `hopper_stack/cli.py`: the `hopper-web` command: becomes `PUID:PGID`, then
   serves until `SIGTERM`.
-- `hopper/web/server.py`: the standard library's threading HTTP server; a
+- `hopper_stack/server.py`: the standard library's threading HTTP server; a
   JSON API (`/api/health`, `/api/summary` (the bar along the top: title,
   version, hoppers, the unprocessed count), `/api/board`, `/api/hoppers/NAME`,
   `/api/hoppers/NAME/jobs/JOB`, `.../log`, `.../follow`, `/api/activity`,
@@ -239,11 +239,11 @@ survives.
   that could go stale. The board reads each hopper's database once per
   refresh, and a log is read from its end, so polling a big encode's log
   stays cheap.
-- `hopper/group.py`: the group read together: lanes, trails, problems,
+- `hopper_stack/group.py`: the group read together: lanes, trails, problems,
   merged history, every unprocessed file. Built only on `hopper.view` (a test checks the web UI and
-  the group import nothing else of hopper's but `inbox`, and that the
+  the group import nothing of hopper's but its spec, `view`, `inbox` and `user`, and that the
   command uses only `hopper.user`'s `wanted` and `become`).
-- `hopper/web/static/`: one HTML file, one stylesheet, two scripts
+- `hopper_stack/static/`: one HTML file, one stylesheet, two scripts
   (`shapes.js`, the board's shapes, kept in step with hopper-yard's by hand;
   `app.js`, everything else), no build step, no framework. Barlow (SIL Open Font License, `fonts/OFL.txt`) is
   bundled so the page looks the same offline.

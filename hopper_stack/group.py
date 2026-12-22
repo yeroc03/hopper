@@ -42,10 +42,10 @@ from functools import cached_property
 from pathlib import Path, PurePosixPath
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from . import view
-from .db import SCHEMA_VERSION, DatabaseError
-from .spec import contract
-from .spec.graph import OUTPUT, UNPROCESSED, Graph, Node, folder_id, hopper_id
+from hopper import view
+from hopper.spec import contract
+from hopper.spec.graph import OUTPUT, UNPROCESSED, Graph, Node, folder_id, hopper_id
+from hopper.view import SCHEMA_VERSION, DatabaseError
 
 Data = Dict[str, Any]
 

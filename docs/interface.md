@@ -50,7 +50,7 @@ It needs write access only to each `requests/` folder. (A stricter setup
 mounts the group read-only and each `requests/` read-write on top; the
 database is opened read-only either way.) There's one UI per group, and no
 UI across groups. The UI that ships is the `hopper-web` image ([web](web.md)); its
-reading of the whole group (lanes, trails, problems) is `hopper.group`,
+reading of the whole group (lanes, trails, problems) is its `group` module,
 built on `view` alone, for anything else that wants it:
 
 ```python

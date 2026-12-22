@@ -55,8 +55,10 @@ from pathlib import Path
 from typing import Any, Callable, Dict, Optional, Tuple
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
-from .. import __version__, group, inbox, view
-from ..db import SCHEMA_VERSION, DatabaseError
+from hopper import inbox, view
+from hopper.view import SCHEMA_VERSION, DatabaseError
+
+from . import __version__, group
 
 log = logging.getLogger("hopper.web")
 

@@ -82,10 +82,10 @@ are the current ones.
    *.mkv`) name what to place, `cleanup` names what to throw away, and what
    nobody named is set aside.
 4. One writer. Only the manager changes files, the database or Docker.
-   The CLI and the web UI read through `hopper.view` (and `hopper.group`,
+   The CLI and the web UI read through `hopper.view` (and the web UI's `group`,
    built on it) and write only request files (`hopper.inbox`);
    `test_web.BoundaryTests` checks the web UI imports nothing else (its
-   command, `web/cli.py`, also uses `user.wanted` and `user.become`).
+   command, `hopper_stack/cli.py`, also uses `user.wanted` and `user.become`).
 5. Files are followed by inode **and generation** (`fsops.generation`):
    ext4 reuses inode numbers immediately. Every move stays inside one
    mount, so it's a rename that keeps both (`fsops.same_mount`).
@@ -182,12 +182,17 @@ hopper/
   view.py       read-only, JSON-ready: the web UI's (and CLI's) side: h.hopper (what it is),
                 h.is_old (before schema 4: nothing else is read); logs read
                 from their end (tail_lines)
+  checks.py     hopper check (each source: hopper's own, cloned yet, a folder's
+                process or postprocess; move --check; interpreters)
+  cli.py        the hopper command
+hopper_stack/   the web UI, a package of its own (on its way to yeroc03/hopper-stack): of hopper it
+                uses only spec, view, inbox and user (test_web.BoundaryTests)
   group.py      a group's hoppers read together (on view and spec only): lanes from
                 the spec's graph, a file's trail between hoppers by path and inode, problems
                 (duplicate names, circles, old and newer schemas: Member.check,
                 NewerError, OlderError), fallbacks (who takes what one sets aside), merged history, every unprocessed file (unprocessed,
                 unprocessed_count); board reads each database once
-  web/          the hopper-web image: cli.py (the hopper-web command: become PUID,
+  cli.py, server.py, static/   the hopper-web image: cli.py (the hopper-web command: become PUID,
                 serve, --health), server.py (stdlib ThreadingHTTPServer, a JSON API,
                 App testable without sockets, security headers, SIGTERM; App.title
                 from the root folder's name) and
@@ -195,9 +200,6 @@ hopper/
                 with hopper-yard's shapes, the processor's sleeve green or red
                 (consumes), live loops and tallies; no build step; Barlow woff2 +
                 OFL.txt in fonts/)
-  checks.py     hopper check (each source: hopper's own, cloned yet, a folder's
-                process or postprocess; move --check; interpreters)
-  cli.py        the hopper command
 library/        hopper's own, in the image at /usr/share/hopper (HOPPER_LIBRARY_DIR):
                 processors/move/process (move, copy, cp, mv, rename, all, none; reads its rules
                 with hopper.spec.rules), postprocessors/notify/postprocess
@@ -267,7 +269,7 @@ shellcheck -x library/postprocessors/notify/postprocess template/*.sh template/p
   command, `docs/interface.md`.
 - `view` results are what the web UI reads: change both together
   (`status`'s `process` and `postprocess` are objects since 0.8).
-- The web UI: `python3 -m hopper.web --root DIR` (as a user, or root with
+- The web UI: `python3 -m hopper_stack --root DIR` (as a user, or root with
   `PUID`) against any group folder. To look at it
   for real, build a group with real managers (a few `Manager`s on a fake
   clock, their data folders side by side) and screenshot it with Playwright

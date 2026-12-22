@@ -22,15 +22,15 @@ Source = "https://github.com/yeroc03/hopper"
 
 [project.scripts]
 hopper = "hopper.cli:main"              # a hopper's command (the hopper image)
-hopper-web = "hopper.web.cli:main"      # a group's web UI (the hopper-web image)
+hopper-web = "hopper_stack.cli:main"    # a group's web UI (the hopper-web image)
 
 [tool.setuptools.dynamic]
 version = { attr = "hopper.__version__" }
 
 [tool.setuptools.packages.find]
-include = ["hopper*"]
+include = ["hopper", "hopper.*", "hopper_stack"]
 
 [tool.setuptools.package-data]
 hopper = ["schema.sql"]
-"hopper.web" = ["static/*.html", "static/*.css", "static/*.js", "static/*.svg",
+hopper_stack = ["static/*.html", "static/*.css", "static/*.js", "static/*.svg",
                 "static/fonts/*.woff2", "static/fonts/*.txt"]

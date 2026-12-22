@@ -15,10 +15,10 @@ import urllib.request
 
 from helpers import REPO, Env, temp_root
 
-from hopper import fsops, group, inbox
+from hopper import fsops, inbox
 from hopper.db import SCHEMA_VERSION
-from hopper.web import cli as web_cli
-from hopper.web import server
+from hopper_stack import cli as web_cli
+from hopper_stack import group, server
 
 
 def series(test):
@@ -50,7 +50,44 @@ def series(test):
     return root, encode, tv
 
 
+def odd(env):
+    """A processor that places what's called keep, and says why it left the rest."""
+    env.script("process", "process", r'''cd "$1"
+for f in $(find . -type f | sed 's|^\./||'); do
+  case $f in *keep*) mkdir -p "$2/$(dirname "$f")"; mv "$f" "$2/$f";;
+             *) printf '%s\tno match (%s)\n' "$f" "$HOPPER_JOB" >>../.reasons;; esac
+done''')
+
+
 class GroupTests(unittest.TestCase):
+    def test_a_fallback_has_a_reason_from_each(self):
+        """tv sets aside what it can't match, anime tries it, and neither could."""
+        root = temp_root()
+        self.addCleanup(fsops.remove_tree, root)
+        tv, anime = Env(self, name="tv", unprocessed="_retry"), Env(self, name="anime", postprocess="delete")
+        anime.watch = tv.share / "_retry"
+        anime.watch.mkdir()
+        anime.env.update({"HOPPER_INPUT": str(anime.watch), "HOPPER_UNPROCESSED": "_unsorted"})
+        for env in (tv, anime):
+            env.env["HOPPER_DATA_DIR"] = str(root / env.name / "data")
+            env.data = root / env.name / "data"
+            odd(env)
+            env.start()
+            env.tick()
+        tv.drop("Show/e1.mkv", "one")
+        job = tv.process()
+        anime.process()
+        tv.advance(400)
+        tv.tick()                                                   # tv notices it has gone
+        g = group.load(root)
+        steps = group.follow(g, "tv", job.name, "Show/e1.mkv")
+        self.assertEqual([(s["hopper"], s["outcome"], s["why"]) for s in steps],
+                         [("tv", "cleared", "processor: no match (tv-0001)"),
+                          ("anime", "unprocessed", "processor: no match (anime-0001)")])
+        back = group.follow(g, "anime", steps[1]["job"], steps[1]["path"])
+        self.assertEqual([s["hopper"] for s in back], ["tv", "anime"])
+
+
     def test_lanes_and_trails_from_the_folders_alone(self):
         root, encode, tv = series(self)
         g = group.load(root)
@@ -405,21 +442,23 @@ class CommandTests(unittest.TestCase):
 class BoundaryTests(unittest.TestCase):
     def test_the_web_ui_reads_through_view_and_asks_through_inbox(self):
         """Rule 4: the web UI (and the group it reads) never opens the database for writing,
-        nor touches files, Docker or the manager's parts. Its command only becomes PUID:PGID
-        (hopper.user's wanted and become) before it serves."""
-        allowed = {"view", "group", "inbox", "__version__", "DatabaseError", "SCHEMA_VERSION"}
-        for path, extra in ((REPO / "hopper" / "group.py", set()),
-                            (REPO / "hopper" / "web" / "server.py", set()),
-                            (REPO / "hopper" / "web" / "cli.py", {"user", "server"})):
-            tree = ast.parse(path.read_text())
-            for node in ast.walk(tree):
-                if isinstance(node, ast.ImportFrom) and node.level:
-                    names = {a.name for a in node.names}
-                    if (node.module or "").split(".")[0] == "spec":
-                        continue                    # what a stack is: it opens nothing (test_spec.py)
-                    self.assertLessEqual(names, allowed | extra,
-                                         f"{path.name}: {node.module} {names}")
-        uses = set(re.findall(r"\buser\.(\w+)", (REPO / "hopper" / "web" / "cli.py").read_text()))
+        nor touches files, Docker or the manager's parts. Of hopper it uses only these: its
+        spec, view, inbox, and user, with which its command only becomes PUID:PGID before it
+        serves."""
+        for path in sorted((REPO / "hopper_stack").glob("*.py")):
+            for node in ast.walk(ast.parse(path.read_text())):
+                if isinstance(node, ast.Import):
+                    used = [alias.name for alias in node.names]
+                elif isinstance(node, ast.ImportFrom) and not node.level:
+                    used = [f"{node.module}.{alias.name}" if node.module == "hopper" else node.module
+                            for alias in node.names]
+                else:
+                    continue
+                for name in used:
+                    if name.split(".")[0] == "hopper":
+                        self.assertTrue(name.startswith("hopper.spec") or name.split(".")[:2] in (
+                            ["hopper", "view"], ["hopper", "inbox"], ["hopper", "user"]), f"{path.name}: {name}")
+        uses = set(re.findall(r"\buser\.(\w+)", (REPO / "hopper_stack" / "cli.py").read_text()))
         self.assertEqual(uses, {"wanted", "become", "UserError"})
 
     def test_the_hopper_command_has_one_shape(self):
@@ -429,7 +468,7 @@ class BoundaryTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("node"), "needs node")
     def test_the_page_s_scripts_parse(self):
         for name in ("shapes.js", "app.js"):
-            script = REPO / "hopper" / "web" / "static" / name
+            script = REPO / "hopper_stack" / "static" / name
             result = subprocess.run(["node", "--check", str(script)], capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, f"{name}: {result.stderr}")
 
@@ -467,7 +506,7 @@ class BoundaryTests(unittest.TestCase):
                    "active_job": {"name": "tv-0021", "state": "staging"},
                    "last_job": {"name": "tv-0020", "counts": {"processed": 3}, "finished_at": "x"}}}
         rows = {node["id"]: 0 for node in lane["nodes"]}
-        script = (REPO / "hopper" / "web" / "static" / "shapes.js").read_text()
+        script = (REPO / "hopper_stack" / "static" / "shapes.js").read_text()
         program = script + f"""
             const lane = {json.dumps(lane)}, hoppers = {json.dumps(hoppers)}, rows = {json.dumps(rows)};
             console.log(JSON.stringify([Board.lane(lane, hoppers, rows),

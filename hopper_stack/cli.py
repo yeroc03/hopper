@@ -24,8 +24,9 @@ import urllib.request
 from pathlib import Path
 from typing import List, Optional
 
-from .. import __version__, user
-from . import server
+from hopper import user
+
+from . import __version__, server
 
 
 def build_parser() -> argparse.ArgumentParser:

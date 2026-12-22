@@ -35,6 +35,7 @@ ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 WORKDIR /src
 COPY pyproject.toml README.md LICENSE ./
 COPY hopper ./hopper
+COPY hopper_stack ./hopper_stack
 RUN pip install --no-cache-dir . && rm -rf /src
 WORKDIR /
 LABEL org.opencontainers.image.source="https://github.com/yeroc03/hopper" \
