@@ -126,7 +126,7 @@ only through `db.py`.
 | `setup` | putting the processor and steps in place before anything runs: `data/process`, `data/postprocess`, from hopper's own, repositories or folders |
 | `repo` | hopper's clones of repositories, and a token for them |
 | `scripts` | what a job runs, from what setup put in place; the `#!` line, checksums |
-| `globs` | the one glob rule, for `delete`, `cleanup` and `move` (pathlib's) |
+| `spec.rules` | globs (pathlib's) and templates, read in one place for `move`, `delete` and `cleanup` |
 | `inventory` | the input folder against the database: arrivals, changes, gone, quiet, temp files |
 | `stager` | filling a job folder, with its copy of the processor; rebuilding one after a restart |
 | `runner` | one script as a child process, polled, stoppable with everything it started |

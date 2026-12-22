@@ -113,6 +113,8 @@ hopper/
                   read, its place and key in the JSON, its option in hop's ^base; SECRETS
     folders.py    resolve(hopper): its four folders; base(input): what they're beside;
                   chain_folder, chain: .hopperstack/<stack>/<the hopper fed>
+    rules.py      globs and templates: Rule, split (forgives), parse (checks: RuleError),
+                  match, matching, destination. move, delete, cleanup and hop read here
     move.py       move's rules without running it: rules, write, branches (folders they
                   name), reaches(arguments, folder): can a file land there
     manifest.py   hopper.toml: read -> (what it says, what's wrong with it)
@@ -148,7 +150,6 @@ hopper/
   old.py        what a database from before schema 4 says: its snapshot as a hopper, a row's
                 reason taken apart from its fate (the upgrade, and a UI meeting one)
   schema.sql    the schema, commented for SQL beginners
-  globs.py      the one glob rule (pathlib's), for delete, cleanup and move
   inventory.py  input folder vs database: arrivals, quiet, temp files, batches
   stager.py     fills a job folder (and .control/processor, the processor's copy); restage
   runner.py     a script as a child process: poll, timeout, stop its group
@@ -194,8 +195,8 @@ hopper/
                 process or postprocess; move --check; interpreters)
   cli.py        the hopper command
 library/        hopper's own, in the image at /usr/share/hopper (HOPPER_LIBRARY_DIR):
-                processors/move/process (move, copy, cp, mv, rename, all, none; its own copy
-                of globs.match, tested equal), postprocessors/notify/postprocess
+                processors/move/process (move, copy, cp, mv, rename, all, none; reads its rules
+                with hopper.spec.rules), postprocessors/notify/postprocess
 template/       a processor that works as it is (places everything): process,
                 test.sh, README.md, and the adapter _hopper.sh (hopper's variables, or
                 test.sh's stand-ins by hand; in_job; each_file; notify) with _each.py
@@ -292,8 +293,11 @@ shellcheck -x library/postprocessors/notify/postprocess template/*.sh template/p
   cloned one per address and ref (`setup.clone_folder`), so `repo.sync`
   never has to tell two repositories apart.
 - One glob rule: pathlib's `PurePath.full_match` (Python 3.13), case ignored,
-  an unanchored pattern allowed to start in any folder. `hopper/globs.py` and
-  move's copy (it runs without hopper) must agree (`tests/test_globs.py`).
+  an unanchored pattern allowed to start in any folder. It's in
+  `hopper/spec/rules.py` with the templates, and nowhere else: `move` imports
+  it. In the image hopper is installed; by hand `move` finds the clone it's in;
+  a job runs its own copy of `move`, so the tests put the clone on the jobs'
+  `PYTHONPATH` (`helpers.Env`).
 - `all` and `none` are whole commands in a word (`contract.WHOLE`): `move *`
   and `move ""`. Like `none`, `all` is recorded as itself, with no arguments.
 - `none` is `move ""` (`Command(Source(hopper, move), ("",), "none")`): move

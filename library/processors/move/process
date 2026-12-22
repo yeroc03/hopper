@@ -4,6 +4,8 @@
 # ///
 """move: hopper's own processor. Puts each file where a template says, choosing files
 with globs. Runs on any two folders: process INPUT OUTPUT [GLOB...] [TEMPLATE]...
+What a rule is, and how one is read, is hopper.spec.rules': the image has it, and by
+hand it comes from the clone of hopper this file is in.
 
 HOPPER_PROCESS can call it move, copy, cp, mv or rename: a processor works on the job's
 own copies, so they all do the same thing, and your originals are only ever changed by
@@ -53,119 +55,18 @@ arrived, case ignored: *.jpg is a name at any depth, a leading / anchors at the 
 
 What a file couldn't be placed for goes, one line each, into the job's .reasons.
 """
-import hashlib
 import os
 import shutil
-import string
 import sys
 from datetime import datetime
 from pathlib import Path, PurePosixPath
 
+for clone in Path(__file__).resolve().parents[3:4]:     # run by hand from a clone of hopper: use its own
+    if (clone / "hopper" / "spec" / "rules.py").is_file():
+        sys.path.insert(0, str(clone))
+from hopper.spec.rules import RuleError, destination, parse  # noqa: E402
+
 ME = "move"                                 # how its messages begin
-FIELDS = ("parent", "name", "stem", "suffix", "date", "mtime", "choose")
-DEFAULT_TEMPLATE = "{parent}/{name}"
-
-
-class RuleError(Exception):
-    """The rules can't be used: nothing is moved."""
-
-
-class Date:
-    """A time in a template: strftime codes as its format, %Y-%m-%d when there's none."""
-    def __init__(self, dt):
-        self.dt = dt
-
-    def __format__(self, spec):
-        return self.dt.strftime(spec or "%Y-%m-%d")
-
-
-class Choose:
-    """{choose:N}: one of 0 .. N-1, the same every time for the same release (the
-    top of the file's path), from a SHA-256 of its name: Python's hash() changes
-    with every start, so it can't be used."""
-    def __init__(self, release):
-        self.release = release
-
-    def __format__(self, spec):
-        if not spec.isdigit() or int(spec) < 1:
-            raise ValueError("{choose} needs how many to choose from: {choose:3}")
-        digest = hashlib.sha256(self.release.encode("utf-8", "surrogateescape")).digest()
-        return str(int.from_bytes(digest[:8], "big") % int(spec))
-
-
-SAMPLE = {"parent": "a", "name": "b.c", "stem": "b", "suffix": ".c",
-          "date": Date(datetime(2026, 1, 2)), "mtime": Date(datetime(2026, 1, 2)),
-          "choose": Choose("a")}
-
-
-# -- the rules --------------------------------------------------------------------------------
-
-def is_template(token):
-    return "{" in token or "}" in token
-
-
-def is_valid_template(text):
-    """Raise RuleError, saying what's wrong, if a destination can't be used."""
-    try:
-        fields = [f for _, f, _, _ in string.Formatter().parse(text) if f is not None]
-    except ValueError as exc:
-        raise RuleError(f"{text!r}: {exc}") from None
-    for f in fields:
-        if f not in FIELDS:
-            raise RuleError(f"{text!r}: no field {{{f}}}; the fields are "
-                            + " ".join("{%s}" % f for f in FIELDS))
-    if not fields:
-        raise RuleError(f"{text!r} has no field: write {{name}} (or another) for the file's name")
-    if text.startswith("/") or ".." in text.split("/"):
-        raise RuleError(f"{text!r}: a destination is a path inside the output (no leading /, no ..)")
-    try:
-        text.format_map(SAMPLE)
-    except (ValueError, TypeError, KeyError, IndexError) as exc:
-        raise RuleError(f"{text!r}: {exc}") from None
-
-
-def parse(tokens):
-    """[(template, filter_pattern)], in order, checked."""
-    rules, filter_pattern = [], []
-    for token in tokens:
-        if is_template(token):
-            is_valid_template(token)
-            rules.append((token, filter_pattern))
-            filter_pattern = []
-        else:
-            if token == "" and tokens != [""]:               # alone, it's none
-                print(f"{ME}: warning: an empty glob names no file", file=sys.stderr)
-            filter_pattern.append(token)
-    if filter_pattern or not rules:
-        rules.append((DEFAULT_TEMPLATE, filter_pattern))
-    for text, filter_pattern in rules[:-1]:
-        if not filter_pattern:
-            raise RuleError(f"{text!r} has no globs, so it takes every file and the rules "
-                            "after it would never be used: give it globs, or put it last")
-    return rules
-
-
-# -- one file ---------------------------------------------------------------------------------
-
-def match(rel, pattern):
-    """Whether a relative path (with /) matches one glob: pathlib's full_match, case
-    ignored, with a pattern that doesn't start with / allowed to start in any folder.
-    The same as hopper.globs.match (a test keeps the two the same)."""
-    if not pattern.strip("/"):
-        return False                        # "" and "/" name nothing
-    anchored = pattern if pattern.startswith("/") else "/**/" + pattern
-    return PurePosixPath("/" + rel).full_match(anchored, case_sensitive=False)
-
-
-def destination(text, rel, mtime, started):
-    """The template filled in for one file, as a path inside the output, or None."""
-    p = PurePosixPath(rel)
-    values = {"parent": "" if p.parent == PurePosixPath(".") else str(p.parent),
-              "name": p.name, "stem": p.stem, "suffix": p.suffix,
-              "date": Date(started), "mtime": Date(datetime.fromtimestamp(mtime)),
-              "choose": Choose(p.parts[0])}
-    parts = [x for x in text.format_map(values).split("/") if x not in ("", ".")]
-    return PurePosixPath(*parts) if parts else None
 
 
 def path_invalid(dst, output_dir):
@@ -181,9 +82,9 @@ def path_invalid(dst, output_dir):
 
 # -- doing it ---------------------------------------------------------------------------------
 
-def shown(filter_pattern):
+def shown(globs):
     """Globs as a message shows them: an empty one as ''."""
-    return " ".join(repr(g) if g == "" else g for g in filter_pattern)
+    return " ".join(repr(g) if g == "" else g for g in globs)
 
 
 def files_under(root):
@@ -195,11 +96,10 @@ def run(input_dir, output_dir, rules):
     started = datetime.now()                    # once: every file of the job gets one {date}
     remaining = files_under(input_dir)
     leftovers, moved = {}, 0
-    for text, filter_pattern in rules:
-        chosen = {f for f in remaining
-                  if not filter_pattern or any(match(f, g) for g in filter_pattern)}
+    for rule in rules:
+        chosen = {f for f in remaining if rule.names(f)}
         for f in sorted(chosen):
-            dst = destination(text, f, (input_dir / f).lstat().st_mtime, started)
+            dst = destination(rule.destination, f, (input_dir / f).lstat().st_mtime, started)
             if reason := path_invalid(dst, output_dir):
                 leftovers[f] = reason
                 continue
@@ -207,7 +107,7 @@ def run(input_dir, output_dir, rules):
             shutil.move(input_dir / f, output_dir / dst)         # a rename: the file keeps its inode
             moved += 1
         remaining -= chosen
-    named = shown(g for _, fp in rules for g in fp)
+    named = shown(g for rule in rules for g in rule.globs)
     for f in remaining:
         leftovers[f] = f"no rule names it ({named})"
     write_reasons(input_dir, leftovers)
@@ -233,12 +133,14 @@ def main(argv):
     check = args[:1] == ["--check"]
     if check:
         args.pop(0)
+    if "" in args and args[0 if check else 2:] != [""]:     # alone, it's none
+        print(f"{ME}: warning: an empty glob names no file", file=sys.stderr)
     try:
         if check:
             rules = parse(args)
             rest = "(every file)" if len(rules) == 1 else "(every file left)"
-            for text, filter_pattern in rules:
-                print(f"{ME}: {shown(filter_pattern) if filter_pattern else rest} -> {text}")
+            for rule in rules:
+                print(f"{ME}: {shown(rule.globs) if rule.globs else rest} -> {rule.destination}")
             return 0
         if len(args) < 2:
             print(f"usage: {ME} INPUT OUTPUT [GLOB...] [TEMPLATE]...", file=sys.stderr)

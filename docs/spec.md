@@ -11,8 +11,8 @@ This page is the ideas, and the library's structures in Python.
 - [What it describes](#what-it-describes)
 - [One hopper, three ways](#one-hopper-three-ways)
 - [The library](#the-library): [`contract`](#contract), [`settings`](#settings),
-  [`folders`](#folders), [`move`](#move), [`graph`](#graph), [`stack`](#stack),
-  [`manifest`](#manifest)
+  [`folders`](#folders), [`rules`](#rules), [`move`](#move), [`graph`](#graph),
+  [`stack`](#stack), [`manifest`](#manifest)
 - [Using it](#using-it), and [changing it](#changing-it)
 
 ## What it describes
@@ -105,7 +105,7 @@ And as its part of the JSON, with everything written in:
 
 ## The library
 
-Seven modules, each with one job. What can't be right raises
+Eight modules, each with one job. What can't be right raises
 `contract.ContractError`, with a message that says what to write instead.
 
 ### `contract`
@@ -225,14 +225,38 @@ Where a hopper's folders are. Paths are only text here: nothing looks them up.
 '/volume2/movies'
 ```
 
-### `move`
+### `rules`
 
-The rules of hopper's own processor, read without running it. Each is a `Rule`: its
-`globs`, and the `destination` their files go to (`None`: as they arrived).
+Files chosen by globs, and the names a template gives them: the arguments of `move`, and
+the globs of `delete` and `cleanup` ([what they mean](builtins.md#move-copy-rename)). Each
+rule is a `Rule`: its `globs`, and the `destination` their files go to (`None`: not
+written). Rules that can't be used raise `rules.RuleError`, which says why.
 
 | What | Gives |
 |---|---|
-| `move.rules(arguments)` | the arguments as rules, in order |
+| `rules.split(tokens)` | the rules, in order, unchecked: they may still be being typed |
+| `rules.parse(tokens, default)` | the rules, checked, each with its destination: `default` (`{parent}/{name}`) where none is written |
+| `rules.match(path, glob)` | whether a glob names a file. `rules.matching(path, globs)`: the first that does |
+| `rules.destination(template, path, mtime, started)` | where a template puts one file, as a path inside the output |
+
+```python
+>>> from hopper.spec import rules
+>>> [rule.destination for rule in rules.parse(["*.pdf", "books/{name}", "*.jpg"])]
+['books/{name}', '{parent}/{name}']
+>>> rules.matching("Album/CD1/a.JPG", ["*.mkv", "CD1/*.jpg"])
+'CD1/*.jpg'
+>>> rules.parse(["{parent}/{nmae}"])
+Traceback (most recent call last):
+hopper.spec.rules.RuleError: '{parent}/{nmae}': no field {nmae}; the fields are {parent} {name} {stem} {suffix} {date} {mtime} {choose}
+```
+
+### `move`
+
+What the rules of hopper's own processor do, without running it.
+
+| What | Gives |
+|---|---|
+| `move.rules(arguments)` | the arguments as rules (`rules.split`), each a `Rule`: its `globs` and its `destination` |
 | `move.write(word, rules)` | the other way: the text of `HOPPER_PROCESS` |
 | `move.branches(arguments)` | the folders at the top of the output that rules name outright |
 | `move.reaches(arguments, folder)` | whether a rule can put a file in this folder. When a file's own name decides, it says yes |

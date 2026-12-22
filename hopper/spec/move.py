@@ -1,12 +1,9 @@
-"""move: the rules of hopper's own processor, read without running it.
+"""move: what the rules of hopper's own processor do, without running it.
 
     move *.pdf *.epub books/{parent}/{name} *.jpg {mtime:%Y/%m}/{name}
 
-Globs, then the destination they go to; the first rule that names a file takes
-it. A token with a {field} in it is a destination, any other a glob. Globs with
-no destination, or no tokens at all, place files as they arrived. The processor
-itself (``library/processors/move``, which runs without hopper) says what each
-field is; a test holds the two to the same reading.
+How a rule is read is ``rules``'. Globs with no destination, or no tokens at all,
+place files as they arrived.
 
 ``reaches`` is what the graph needs: whether a rule can put a file in a folder
 of the output.
@@ -14,41 +11,14 @@ of the output.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
 from typing import List, Optional, Sequence
 
 from .contract import quote
+from .rules import DEFAULT_TEMPLATE, Rule, is_template
+from .rules import split as rules           # move's arguments as its rules, in order
 
-DEFAULT_TEMPLATE = "{parent}/{name}"        # where a file goes when no destination says
 FIELD = re.compile(r"\{[^{}]*\}")
 CHOOSE = re.compile(r"\{choose:(\d+)\}")
-
-
-@dataclass
-class Rule:
-    """Globs, then where they go. No destination: as they arrived. No globs: every file
-    left, so only the last rule may have none."""
-    globs: List[str]
-    destination: Optional[str]
-
-
-def is_template(token: str) -> bool:
-    return "{" in token or "}" in token
-
-
-def rules(arguments: Sequence[str]) -> List[Rule]:
-    """move's arguments as its rules, in order; none at all when there are no arguments."""
-    found: List[Rule] = []
-    globs: List[str] = []
-    for token in arguments:
-        if is_template(token):
-            found.append(Rule(globs, token))
-            globs = []
-        else:
-            globs.append(token)
-    if globs:
-        found.append(Rule(globs, None))
-    return found
 
 
 def write(word: str, given: Sequence[Rule]) -> str:
