@@ -104,7 +104,7 @@ combined without any machinery between them:
 
 A **group** is a compose stack of related hoppers (media, documents), their
 data folders under `/volume1/docker/hopper/<group>/<name>/data`, and one
-[web UI](web.md) that finds them by that folder and draws the group's
+[web UI](https://github.com/yeroc03/hopper-stack/blob/main/docs/web.md) that finds them by that folder and draws the group's
 pipelines from the folders alone: a hopper whose input is another's output
 is the next stage. There's no registry and no UI across groups.
 
@@ -144,7 +144,6 @@ only through `db.py`.
 | `manager` | the loop: requests, the hopper's turn, heartbeat, the lock |
 | `view` | everything there is to know, as plain data (the web UI's side) |
 | `group` | a group's hoppers read together: lanes, a file's trail between hoppers, problems |
-| `web` | the group's web UI (the `hopper-web` image): its command, a JSON API over `group`, `view` and `inbox`, and its page |
 | `checks`, `cli` | `hopper check`, and the command |
 
 The library (`library/`: `move`, `notify` ...) and the processor template
@@ -448,10 +447,10 @@ already the unit you run and the folder the UI mounts. Within it the UI draws
 each lane (hoppers joined by folders) from the hoppers' own settings, and
 follows a file from one hopper to the next by path and inode: a placed file
 keeps its inode, and the next hopper records the inode it took. See
-[web](web.md).
+[web](https://github.com/yeroc03/hopper-stack/blob/main/docs/web.md).
 
-**The web UI is an image of its own.** One repository and one package, two
-images: `hopper` and `hopper-web`. Updating the UI then never restarts a
+**The web UI is an image of its own**, `hopper-stack`, from a repository of its own since hopper
+0.15.0 (it was `hopper-web`, built from this one). Updating the UI then never restarts a
 hopper, which matters because a restart reruns the job it cut off (hours,
 for an encode). The UI is the one part on the network, and it has no login,
 so it's the small image: no docker CLI, no git, no library, no shares, and it
@@ -460,8 +459,8 @@ through `view` and asks through `inbox`) became the shape of the
 deployment. The cost is that the two can run different versions, so each
 side says so rather than guess: a hopper refuses a request in a newer format
 (requests carry `v`), and the UI draws a hopper whose database is newer than
-it knows without reading anything else of it. Built from one commit with one
-tag, they don't differ unless you choose it.
+it knows without reading anything else of it. hopper-stack takes up a new
+database after hopper releases it: until then, the UI draws the hoppers that run it.
 
 **One place for every message, through Apprise.** A hopper has three kinds
 of thing to say (its own alerts, a job's summary, whatever a processor wants

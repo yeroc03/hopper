@@ -1,6 +1,6 @@
-# Builds hopper's two images, hopper and hopper-web, and pushes them to your
-# Gitea's container registry. Both come from one commit and carry the same
-# tags, as with build.yaml, so a hopper and its web UI always agree.
+# Builds hopper's image and pushes it to your Gitea's container registry. The
+# web UI's, hopper-stack, comes from its own repository, which has a file like
+# this one.
 #
 # Only Gitea reads .gitea/workflows. Once this folder exists, Gitea ignores
 # .github/workflows, so the checks (tests on ext4 and btrfs, the container
@@ -8,9 +8,9 @@
 #
 # Where it runs: act_runner starts a job container with the Docker VM's socket,
 # so every docker command here runs on the VM's own Docker. The only containers
-# it starts are the two `docker run --rm` look-insides, which exit at once.
+# it starts is the `docker run --rm` look-inside, which exits at once.
 #
-# What it pushes, as <registry>/<owner>/hopper and <registry>/<owner>/hopper-web:
+# What it pushes, as <registry>/<owner>/hopper:
 #   every run      :sha-1a2b3c4   (the commit they were built from)
 #   on main        :latest
 #   on a tag v1.2  :v1.2
@@ -60,21 +60,18 @@ jobs:
           echo "PREFIX=$prefix" >> "$GITHUB_ENV"
           echo "TAGS=$tags" >> "$GITHUB_ENV"
           for i in $tags; do
-              echo "will push: $prefix/hopper:$i $prefix/hopper-web:$i"
+              echo "will push: $prefix/hopper:$i"
           done
 
       - name: Build
-        # Two targets of one Dockerfile; the second reuses the first's base layers.
         run: |
           set -- $TAGS
-          for target in hopper:hopper web:hopper-web; do
-              image=$PREFIX/${target#*:}
-              docker build --pull --target "${target%%:*}" -t "$image:$1" \
-                  --label org.opencontainers.image.source="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
-                  --label org.opencontainers.image.revision="$GITHUB_SHA" .
-              for i in "$@"; do
-                  docker tag "$image:$1" "$image:$i"
-              done
+          image=$PREFIX/hopper
+          docker build --pull -t "$image:$1" \
+              --label org.opencontainers.image.source="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+              --label org.opencontainers.image.revision="$GITHUB_SHA" .
+          for i in "$@"; do
+              docker tag "$image:$1" "$image:$i"
           done
 
       - name: Look inside
@@ -83,7 +80,6 @@ jobs:
         run: |
           set -- $TAGS
           docker run --rm "$PREFIX/hopper:$1" version
-          docker run --rm "$PREFIX/hopper-web:$1" --version
 
       - name: Log in to the registry
         # The login is kept in the job container's ~/.docker, which is thrown
@@ -99,7 +95,6 @@ jobs:
         run: |
           for i in $TAGS; do
               docker push "$PREFIX/hopper:$i"
-              docker push "$PREFIX/hopper-web:$i"
           done
 
       - name: Clean up the VM
@@ -108,5 +103,5 @@ jobs:
         run: |
           docker logout "$REGISTRY" || true
           for i in $TAGS; do
-              docker image rm "$PREFIX/hopper:$i" "$PREFIX/hopper-web:$i" 2> /dev/null || true
+              docker image rm "$PREFIX/hopper:$i" 2> /dev/null || true
           done

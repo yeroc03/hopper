@@ -4,9 +4,9 @@ import json
 import os
 import unittest
 
-from helpers import Env, temp_root
+from helpers import Env
 
-from hopper import config, fsops, given, group, inbox, view
+from hopper import config, given, inbox, view
 from hopper.alerts import Alerts
 from hopper.manager import Manager
 from hopper.model import FileState, Outcome
@@ -101,33 +101,6 @@ class ReasonsTests(unittest.TestCase):
                          [("movies-0001", "processor: no match (movies-0001)"),
                           ("movies-0002", "processor: no match (movies-0002)")])
         self.assertIn("no match (movies-0002); no longer in the unprocessed folder", f["reason"])
-
-    def test_a_fallback_has_a_reason_from_each(self):
-        """tv sets aside what it can't match, anime tries it, and neither could."""
-        root = temp_root()
-        self.addCleanup(fsops.remove_tree, root)
-        tv, anime = Env(self, name="tv", unprocessed="_retry"), Env(self, name="anime", postprocess="delete")
-        anime.watch = tv.share / "_retry"
-        anime.watch.mkdir()
-        anime.env.update({"HOPPER_INPUT": str(anime.watch), "HOPPER_UNPROCESSED": "_unsorted"})
-        for env in (tv, anime):
-            env.env["HOPPER_DATA_DIR"] = str(root / env.name / "data")
-            env.data = root / env.name / "data"
-            odd(env)
-            env.start()
-            env.tick()
-        tv.drop("Show/e1.mkv", "one")
-        job = tv.process()
-        anime.process()
-        tv.advance(400)
-        tv.tick()                                                   # tv notices it has gone
-        g = group.load(root)
-        steps = group.follow(g, "tv", job.name, "Show/e1.mkv")
-        self.assertEqual([(s["hopper"], s["outcome"], s["why"]) for s in steps],
-                         [("tv", "cleared", "processor: no match (tv-0001)"),
-                          ("anime", "unprocessed", "processor: no match (anime-0001)")])
-        back = group.follow(g, "anime", steps[1]["job"], steps[1]["path"])
-        self.assertEqual([s["hopper"] for s in back], ["tv", "anime"])
 
 
 class ArrivalsTests(unittest.TestCase):

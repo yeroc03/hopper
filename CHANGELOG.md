@@ -3,6 +3,21 @@
 What changed in each version, and what to do when upgrading. The docs
 describe the current version only; this is where the older names live.
 
+## 0.15.0: the web UI is hopper-stack
+
+**The web UI has a repository of its own**, [hopper-stack](https://github.com/yeroc03/hopper-stack),
+and its image and command are called `hopper-stack` (they were `hopper-web`). It's the same page,
+built on the same `view` and `inbox`, with hopper as a submodule. This repository builds only the
+`hopper` image now.
+
+When upgrading:
+- build `hopper-stack` from its clone (`docker compose -f build.yaml build` there), or pull it;
+- in your compose file, the UI's `image:` is `hopper-stack:<its tag>`. `compose.yaml` here reads
+  `STACK_TAG` for it, since the two are versioned apart now (`.env.example`). A `hopper-web` image
+  you already have keeps working until you change it;
+- the UI reads its own database schema: take up a hopper with a new one together with a hopper-stack
+  that reads it. A UI meeting a newer database still says so, and only draws that hopper.
+
 ## 0.14.0: clash, and one reading of the rules
 
 **`clash`, a step of hopper's own** ([clash](docs/builtins.md#clash)), for a file whose name is

@@ -33,7 +33,7 @@ from typing import Any, Dict, List, Optional
 
 from . import old
 from .spec import contract, folders, stack
-from .db import SCHEMA_VERSION, Database, DatabaseError
+from .db import SCHEMA_VERSION, Database, DatabaseError     # a reader says what it can't read with these two
 from .jobs import unescape
 from .model import KIND_DRY, Event, FileState, Job, JobState, Outcome, Pass, job_ref
 

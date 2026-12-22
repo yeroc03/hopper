@@ -36,7 +36,7 @@ A job is named in full (movies-0017), by its number (17), or as dry-3.
 Reading commands take --json and print exactly what ``hopper.view`` returns.
 Commands that change something leave a request for the manager (see
 ``hopper.inbox``) and print its answer. The group's web UI is another image's
-command, ``hopper-web`` (``hopper.web.cli``), built on the same two modules.
+command, ``hopper-stack`` (github.com/yeroc03/hopper-stack), built on the same two modules.
 """
 from __future__ import annotations
 
