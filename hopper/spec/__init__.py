@@ -9,6 +9,7 @@ in one place, so the three can't come to disagree:
                 with a value
 - ``folders``   where its folders are: what a relative one is beside, where the
                 folders between two hoppers go (``.hopperstack``)
+- ``rules``     files chosen by globs, and the names a template gives them
 - ``move``      the rules of hopper's own processor, and where they can put files
 - ``manifest``  what a processor or postprocessor says about itself (hopper.toml)
 - ``graph``     how a stack's hoppers join, worked out from their folders

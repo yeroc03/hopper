@@ -1,15 +1,14 @@
 """The spec library: that it stands on its own, and its small parts (settings, folders,
 move's rules, hopper.toml). The graph is in test_graph.py, the JSON in test_stack.py."""
 import ast
-import importlib.machinery
-import importlib.util
 import random
 import sys
 import unittest
+from datetime import datetime
 
-from helpers import LIBRARY, REPO
+from helpers import REPO
 
-from hopper.spec import contract, folders, manifest, move, settings
+from hopper.spec import contract, folders, manifest, move, rules, settings
 from hopper.spec.contract import ContractError, Hopper
 
 
@@ -92,28 +91,17 @@ class FolderTests(unittest.TestCase):
             self.assertIsNone(folders.chain(other), other)
 
 
-MOVE = importlib.util.module_from_spec(importlib.util.spec_from_loader(
-    "move_process", importlib.machinery.SourceFileLoader("move_process", str(LIBRARY / "processors/move/process"))))
-MOVE.__loader__.exec_module(MOVE)
-
-
 class MoveTests(unittest.TestCase):
     def test_its_rules(self):
         self.assertEqual(move.rules(["*.pdf", "*.epub", "books/{name}", "*.jpg"]),
                          [move.Rule(["*.pdf", "*.epub"], "books/{name}"), move.Rule(["*.jpg"], None)])
         self.assertEqual(move.rules([]), [])
 
-    def test_they_re_the_ones_move_itself_reads(self):
-        for words in ([], ["*"], ["*.txt", "*.md", "{parent}/text/{name}"], ["*.pdf", "pdfs/{name}", "*.mkv"],
-                      ["{mtime:%Y/%m}/{name}"]):
-            mine = [(rule.destination or move.DEFAULT_TEMPLATE, rule.globs) for rule in move.rules(words)]
-            self.assertEqual(mine or [(move.DEFAULT_TEMPLATE, [])], MOVE.parse(words), words)
-
     def test_written_and_read_back(self):
-        rules = [move.Rule(["*.pdf", "a b*"], "pdfs/{parent}/{name}"), move.Rule([""], "x/{name}")]
-        text = move.write("move", rules)
+        written = [move.Rule(["*.pdf", "a b*"], "pdfs/{parent}/{name}"), move.Rule([""], "x/{name}")]
+        text = move.write("move", written)
         self.assertEqual(text, "move\n*.pdf 'a b*' pdfs/{parent}/{name}\n\"\" x/{name}")
-        self.assertEqual(move.rules(list(contract.read_process(text).arguments)), rules)
+        self.assertEqual(move.rules(list(contract.read_process(text).arguments)), written)
 
     def test_which_folders_it_can_put_files_in(self):
         split = ["*.pdf", "pdfs/{parent}/{name}", "*.mkv", "enc{choose:2}/{name}", "*.jpg", "{mtime:%Y/%m}/{name}"]
@@ -138,13 +126,13 @@ class MoveTests(unittest.TestCase):
         self.assertEqual(move.branches([]), [])
 
     def test_it_never_misses_a_folder_move_really_fills(self):
-        """move's own destination(), on made-up files: every folder it uses is one reaches() names."""
+        """Where the rules really put made-up files: every folder used is one reaches() names."""
         dice = random.Random(3)
         parts = ["pdfs", "enc{choose:3}", "{parent}", "{mtime:%Y/%m}", "x-{suffix}", "{stem:.2}", "b", "{{odd}}"]
         for _ in range(400):
             template = "/".join(dice.sample(parts, dice.randint(0, 3)) + ["{name}"])
             rel = "/".join(dice.sample(["pdfs", "b", "Rel [x]", "2024"], dice.randint(0, 3)) + ["file.mkv"])
-            placed = MOVE.destination(template, rel, 1_700_000_000, MOVE.datetime(2026, 1, 2))
+            placed = rules.destination(template, rel, 1_700_000_000, datetime(2026, 1, 2))
             for folder in list(placed.parents)[:-1]:
                 self.assertTrue(move.reaches(["*", template], str(folder)), (template, rel, str(folder)))
 

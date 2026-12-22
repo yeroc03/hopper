@@ -202,8 +202,10 @@ check at start (`move --check RULES`, which also prints each rule as
 ### Run by hand, and from your own processor
 
 `move` keeps a processor's one contract, `process INPUT OUTPUT RULES...`,
-so it runs on any two folders, no hopper needed (Python 3.13 or later; on
-an older system Python, `uv run process ...` fetches one):
+so it runs on any two folders from a clone of hopper's repository, with no
+hopper running or installed (Python 3.13 or later; on an older system Python,
+`uv run process ...` fetches one). The file alone isn't enough: it reads its
+rules with the clone's `hopper/spec/rules.py`.
 
 ```bash
 mkdir -p t/input t/output && cp ~/samples/* t/input/

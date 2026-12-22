@@ -8,7 +8,7 @@ step: ``cleanup; delete; notify``.
 They are one operation on two folders: remove this job's files that match
 some globs. A step's globs name what it acts on, as a shell command's
 arguments do (``rm *.nfo``), and match as globs do everywhere in hopper
-(``hopper.globs``): ``*.nfo`` is a name at any depth, ``Sample/**`` everything
+(``hopper.spec.rules``): ``*.nfo`` is a name at any depth, ``Sample/**`` everything
 in a Sample folder, a leading ``/`` anchors at the top; case is ignored.
 
 ``delete [glob ...]`` removes the **originals** of this job's inputs from the
@@ -37,10 +37,10 @@ from pathlib import Path
 from typing import Callable, List, Mapping, Optional, Sequence, Tuple
 
 from . import content, fsops
-from .globs import matching
 from .config import Config
 from .db import Database
 from .model import Job, Outcome, Pass
+from .spec.rules import matching
 
 DEFAULT_PATTERNS = ("*.nfo", "*.sfv", "*.srr", "*.url", "*.lnk", "*.exe", "*.md5", "*.par2",
                     "Thumbs.db", ".DS_Store", "*sample.*", "*sample/**")

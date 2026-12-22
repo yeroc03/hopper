@@ -98,6 +98,7 @@ class Env:
             "HOPPER_SCAN_SECONDS": "10",
             "PATH": f"{FAKE_BIN}:{os.environ.get('PATH', '/usr/bin:/bin')}",
             "DOCKER_LOG": str(self.docker_log),
+            "PYTHONPATH": str(REPO),        # a job runs its own copy of move: in the image hopper is installed
         }
         if process:
             self.env["HOPPER_PROCESS"] = process
