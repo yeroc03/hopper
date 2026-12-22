@@ -5,7 +5,7 @@ Notes for an AI agent picking up this repository. Read this first, then
 processors and postprocessors, `docs/builtins.md` for hopper's own (move,
 all, none, delete, cleanup, notify ...), `docs/parameters.md` for every setting
 and mount, `docs/spec.md` for what a hopper and a stack are as data and
-`docs/stack.md` for its JSON, `docs/web.md` for the web UI, `docs/notifications.md` for where
+`docs/stack.md` for its JSON, `docs/notifications.md` for where
 messages go (Apprise), `docs/edge-cases.md` for what's been decided and
 what's open, and `CHANGELOG.md` for what each version changed.
 
@@ -41,12 +41,14 @@ place before anything runs: `data/process` -> the processor's folder,
 does (a file at a time, tool containers, running by hand) is its own
 business, through the adapter `_hopper.sh` from `template/`.
 
-Two images from one package and one commit (`Dockerfile` targets): `hopper`,
-a hopper (`hopper run`, plus git, the docker CLI and the library), and
-`hopper-web`, a group's web UI (`hopper-web`, nothing else). They share a
-tag in `compose.yaml` (`IMAGE_TAG`); when they differ, requests carry `v`
-(`inbox.VERSION`) and `group` marks a newer hopper's database (`newer`) so
-neither guesses.
+One image, `hopper` (`hopper run`, plus git, the docker CLI and the library).
+A group's web UI is `hopper-stack`, a repository and image of its own
+(github.com/yeroc03/hopper-stack, until 0.15.0 `hopper_stack/` here and the
+`hopper-web` image), with hopper as a submodule. It reads through `view` and asks
+through `inbox`, so what those give is a promise to it: when the two run different
+versions, requests carry `v` (`inbox.VERSION`) and a UI meeting a newer database
+than it reads says so (`view.SCHEMA_VERSION`, `view.DatabaseError`) and reads
+nothing more.
 
 Owner: Douglas (GitHub `yeroc03`). Repo `github.com/yeroc03/hopper`. It was
 designed from swatch (`github.com/yeroc03/swatch`), a separate project now
@@ -82,10 +84,9 @@ are the current ones.
    *.mkv`) name what to place, `cleanup` names what to throw away, and what
    nobody named is set aside.
 4. One writer. Only the manager changes files, the database or Docker.
-   The CLI and the web UI read through `hopper.view` (and the web UI's `group`,
-   built on it) and write only request files (`hopper.inbox`);
-   `test_web.BoundaryTests` checks the web UI imports nothing else (its
-   command, `hopper_stack/cli.py`, also uses `user.wanted` and `user.become`).
+   The CLI and the web UI (hopper-stack) read through `hopper.view` and write
+   only request files (`hopper.inbox`); hopper-stack's own test checks it imports
+   nothing else of hopper but the spec and `user.wanted` and `user.become`.
 5. Files are followed by inode **and generation** (`fsops.generation`):
    ext4 reuses inode numbers immediately. Every move stays inside one
    mount, so it's a rename that keeps both (`fsops.same_mount`).
@@ -185,21 +186,6 @@ hopper/
   checks.py     hopper check (each source: hopper's own, cloned yet, a folder's
                 process or postprocess; move --check; interpreters)
   cli.py        the hopper command
-hopper_stack/   the web UI, a package of its own (on its way to yeroc03/hopper-stack): of hopper it
-                uses only spec, view, inbox and user (test_web.BoundaryTests)
-  group.py      a group's hoppers read together (on view and spec only): lanes from
-                the spec's graph, a file's trail between hoppers by path and inode, problems
-                (duplicate names, circles, old and newer schemas: Member.check,
-                NewerError, OlderError), fallbacks (who takes what one sets aside), merged history, every unprocessed file (unprocessed,
-                unprocessed_count); board reads each database once
-  cli.py, server.py, static/   the hopper-web image: cli.py (the hopper-web command: become PUID,
-                serve, --health), server.py (stdlib ThreadingHTTPServer, a JSON API,
-                App testable without sockets, security headers, SIGTERM; App.title
-                from the root folder's name) and
-                static/ (index.html, app.css, app.js, shapes.js: the board drawn
-                with hopper-yard's shapes, the processor's sleeve green or red
-                (consumes), live loops and tallies; no build step; Barlow woff2 +
-                OFL.txt in fonts/)
 library/        hopper's own, in the image at /usr/share/hopper (HOPPER_LIBRARY_DIR):
                 processors/move/process (move, copy, cp, mv, rename, all, none; reads its rules
                 with hopper.spec.rules), postprocessors/notify/postprocess
@@ -215,8 +201,8 @@ tests/          unittest; tests/bin has stand-ins for docker and apprise (logs t
                 package, for scripts that run hopper notify); tests/fixtures/schema_v1.sql
                 and schema_v2.sql for the upgrade tests; test_contract.py,
                 test_repo.py (repo, setup and the manager against file:// repositories),
-                test_revert.py, test_web.py (group, App, HTTP, the hopper-web command);
-                container/ (both images in real Docker, with an archiving processor
+                test_revert.py;
+                container/ (the image in real Docker, with an archiving processor
                 written inline)
 ```
 
@@ -267,20 +253,9 @@ shellcheck -x library/postprocessors/notify/postprocess template/*.sh template/p
   Variables hopper sets for scripts go in `SCRIPT_VARIABLES`.
 - New request actions: `inbox.ACTIONS`, a handler in `controls.py`, a CLI
   command, `docs/interface.md`.
-- `view` results are what the web UI reads: change both together
-  (`status`'s `process` and `postprocess` are objects since 0.8).
-- The web UI: `python3 -m hopper_stack --root DIR` (as a user, or root with
-  `PUID`) against any group folder. To look at it
-  for real, build a group with real managers (a few `Manager`s on a fake
-  clock, their data folders side by side) and screenshot it with Playwright
-  and `/usr/bin/google-chrome` (both are in the workspace). `node --check`
-  parses `app.js` (a test does it when node is there). The page redraws only
-  when its HTML changes, so state that must survive a refresh (picked
-  files, the filter, the whole-log toggle) lives in `state`, not the DOM.
-  Set each Env's clock near `time.time()` before its last tick, or every
-  hopper looks down and every "3 h ago" is in the future. The clipboard
-  API needs a secure context, so `copy()` falls back to `execCommand` on
-  plain http.
+- `view`, `inbox` and `tests/helpers.py` are what hopper-stack stands on (its tests drive
+  real hoppers through `helpers.Env`): change them as a promise, and say it in the
+  CHANGELOG. A `view` result only gains keys.
 - Revert: anything that moves a file records `reverting` first (with
   `final_path` the destination and `reverted_from` the place in the output
   folder) and checks what's done before doing it; see `Reverter._carry_file`.
@@ -346,11 +321,9 @@ shellcheck -x library/postprocessors/notify/postprocess template/*.sh template/p
   `tar -C /tmp/rootfs -c . | docker import - hopper-base:test`, then
   `tests/container/run.sh --base hopper-base:test /mnt/btr/ctest`: hopper in
   a real container, real tool containers through the socket, label cleanup,
-  `docker stop` mid-job, then the web UI's image hardened as compose runs it
-  (as PUID, read-only, capabilities dropped). GitHub's CI
-  (`.github/workflows/checks.yml`) runs the same test against both images
-  built from the real `Dockerfile` (`--image hopper:ci --web-image
-  hopper-web:ci`).
+  `docker stop` mid-job, Apprise. GitHub's CI
+  (`.github/workflows/checks.yml`) runs the same test against the image
+  built from the real `Dockerfile` (`--image hopper:ci`).
 - Renames, hard links and reflinks fail (EXDEV) between two bind mounts
   even of the same disk, and `st_dev` is identical for both, so
   `same_filesystem` can't tell: `same_mount` reads /proc/self/mountinfo.
@@ -361,8 +334,8 @@ shellcheck -x library/postprocessors/notify/postprocess template/*.sh template/p
 - With every capability dropped, compose's `init: true` (tini, as root) can't
   forward `docker stop`'s signal to a process that has become another user
   ("Operation not permitted"), and the container is killed after the grace
-  period. The web UI starts no processes, so it runs without an init, as PID
-  1, with its own SIGTERM handler.
+  period. That's why hopper-stack runs without an init, as PID 1, with its own
+  SIGTERM handler.
 - Step settings are shell command lines (`contract.split_commands`):
   `notify cleanup` is notify with an argument, `notify; cleanup` is two
   steps. The tests themselves fell for the old space-separated form, so
@@ -432,15 +405,14 @@ shellcheck -x library/postprocessors/notify/postprocess template/*.sh template/p
   (the project's `claude/hopper/refactor.md`, "Content identity").
 - 0.14.0: `hopper/spec/rules.py`, `{num:}` and `{repeat:}`, and the `clash` step (the
   project's `claude/hopper/clash.md`). A step of the owner's changes no files: what does is
-  hopper's own. Next: hop in a repository of its own, then the
-  web UI as `hopper-stack`; hopper-yard writing each hopper's config.json and comparing digests.
+  hopper's own.
+- 0.15.0: the web UI is hopper-stack, a repository of its own. Next: hopper-yard writing
+  each hopper's config.json and comparing digests.
 - Then: hints for
-  leftovers (design.md's open questions); building and publishing both
-  images from Gitea (`REGISTRY`, `PULL_POLICY` in `.env` are ready for it).
+  leftovers (design.md's open questions); building and publishing the
+  image from Gitea (`REGISTRY`, `PULL_POLICY` in `.env` are ready for it).
 - To confirm on the NAS: the docker CLI against DSM's Docker (`hopper
   check`), that `hopper run` as root can chown its data folder on DSM
-  (Synology ACLs), the Docker socket's group there, that DSM's Docker takes
-  the web UI's `cap_drop`, `read_only` and `no-new-privileges`, and that
-  the UI's container reads the data folders as PUID. The processors' own
+  (Synology ACLs), the Docker socket's group there. The processors' own
   open questions are in their repositories.
 - Earlier versions: `CHANGELOG.md`.

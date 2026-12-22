@@ -47,7 +47,7 @@ the next one's input, and a compose file of hoppers is a pipeline.
 - [A stack as JSON](docs/stack.md): that data as one program hands it to another, every field with its type and default, and the folders between a stack's hoppers
 - [Processors and postprocessors](docs/scripts.md): where code comes from (a source: hopper's own, a repository, a folder), `process INPUT OUTPUT [arguments]`, the template, steps, tool containers, testing by hand
 - [Design](docs/design.md): how it works and why
-- [Web UI](docs/web.md): one page per group, from its own image: its pipelines side by side, every job's changes, revert
+- [Web UI](https://github.com/yeroc03/hopper-stack/blob/main/docs/web.md): one page per group, hopper-stack, from its own repository: its pipelines side by side, every job's changes, revert
 - [Interface](docs/interface.md): reading and controlling a hopper (the web UI's side)
 - [Edge cases](docs/edge-cases.md): the odd situations, and how they're handled
 - [Changelog](CHANGELOG.md): what changed in each version, and what old settings became
@@ -91,18 +91,15 @@ it itself.
 
 ## Two images
 
-hopper is one repository and one Python package, built into two images
-from one commit, with one tag:
-
-| Image | Is | Has |
-|---|---|---|
-| `hopper` | a hopper: one per folder | the `hopper` command, git (it clones processors), the docker CLI (processors run tool containers through the NAS's Docker), hopper's own processor and steps |
-| `hopper-web` | a group's web UI: one per group | the `hopper-web` command and nothing else: no docker CLI, no git, no shares |
+| Image | Is | Has | From |
+|---|---|---|---|
+| `hopper` | a hopper: one per folder | the `hopper` command, git (it clones processors), the docker CLI (processors run tool containers through the NAS's Docker), hopper's own processor and steps | this repository |
+| `hopper-stack` | a group's web UI: one per group | the `hopper-stack` command and nothing else: no docker CLI, no git, no shares | [hopper-stack](https://github.com/yeroc03/hopper-stack) |
 
 They're separate so the part on the network is the small one, and so that
 updating the UI never restarts a hopper (a restart reruns the job it cut
-off). Built together, they always agree; if one is newer than the other,
-each says so rather than guess ([web](docs/web.md#when-the-ui-and-a-hopper-run-different-versions)).
+off). When one is newer than the other, each says so rather than guess
+([web](https://github.com/yeroc03/hopper-stack/blob/main/docs/web.md#when-the-ui-and-a-hopper-run-different-versions)).
 
 ## Installing on the NAS (the media group)
 
@@ -133,7 +130,7 @@ it names.
    `APPRISE_URLS`, and any other service is a line of its own
    ([notifications](docs/notifications.md)).
 
-3. **Build the images** (both, `hopper` and `hopper-web`):
+3. **Build the images**: `hopper` here, and `hopper-stack` from its own clone the same way:
 
    ```bash
    sudo docker compose -f build.yaml build
@@ -147,7 +144,7 @@ it names.
    `REGISTRY` and `PULL_POLICY` in `.env` (`.env.example` says how).
    Gitea builds and pushes both itself when it has a runner:
    `.gitea/workflows/image.yml` (its top says what to set up) pushes
-   `<registry>/<owner>/hopper` and `.../hopper-web`, `:latest` from `main`
+   `<registry>/<owner>/hopper` (and hopper-stack's, `.../hopper-stack`), `:latest` from `main`
    and `:v0.9.0` from a tag. With the repository in Gitea's `hopper`
    organization, that's `REGISTRY=gitea.home.lan/hopper/` and
    `PULL_POLICY=missing`, then `sudo docker compose pull` instead of building.
@@ -231,7 +228,7 @@ and waits raw in `_unsorted/movies-0017/`, why.txt saying where it was. Sort
 it by hand (hopper notices within five minutes that it's gone, and records
 it as cleared), or fix the processor's arguments and `hopper movies retry 17`.
 
-**The web UI**: `http://<nas>:8380` ([web](docs/web.md)), titled after the
+**The web UI**: `http://<nas>:8380` ([web](https://github.com/yeroc03/hopper-stack/blob/main/docs/web.md)), titled after the
 group ("hopper (media)"): the group's pipelines side by side, every hopper
 in one table, every job's changes, revert and retry with a click, and an
 **Unprocessed** tab listing every file waiting for you across the group, with
@@ -265,7 +262,7 @@ restarts. To update only the web UI (a fix to the page, say),
 ```bash
 cd /volume1/docker/hopper/repo
 sudo docker compose down                       # stops and removes the containers
-sudo docker image rm hopper:latest hopper-web:latest
+sudo docker image rm hopper:latest hopper-stack:latest
 sudo docker image rm rednoah/filebot lscr.io/linuxserver/beets ghcr.io/yeroc03/ebook-tools   # the tools, if nothing else uses them
 ```
 
@@ -295,15 +292,13 @@ btrfs to run them with real reflinks. Processors are tested in their own
 repositories.
 
 ```bash
-docker build --target hopper -t hopper:test .
-docker build --target web -t hopper-web:test .
-sudo tests/container/run.sh --image hopper:test --web-image hopper-web:test
+docker build -t hopper:test .
+sudo tests/container/run.sh --image hopper:test
 ```
 
-runs both images in real containers against your Docker: a hopper starting
+runs the image in a real container against your Docker: a hopper starting
 as root with PUID, tool containers, label cleanup, a `docker stop` mid-job,
-then the web UI hardened as `compose.yaml` runs it, reading the hopper and
-asking it something.
+and Apprise. hopper-stack's own test runs its web UI against this image.
 
 GitHub runs all of this on every push to `main` and every pull request
 (`.github/workflows/checks.yml`), including building both images from the

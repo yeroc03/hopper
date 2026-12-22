@@ -1,7 +1,8 @@
 # hopper-media: the media group, one hopper per share, and the group's web UI.
 # A model to copy.
 #
-#   docker compose -f build.yaml build      # both images, hopper and hopper-web: no .env needed
+#   docker compose -f build.yaml build      # hopper's image: no .env needed (the web UI's,
+#                                           # hopper-stack, from github.com/yeroc03/hopper-stack)
 #   cp .env.example .env                    # then fill it in
 #   docker compose up -d
 #
@@ -9,10 +10,10 @@
 # first. Each starts as root, makes its folders and the links /input,
 # /output, /unprocessed and /workspace, then runs as PUID:PGID.
 #
-# The two images come from one commit and carry one tag (IMAGE_TAG), so the
-# hoppers and the UI always agree. They're separate so that updating the UI
-# never restarts a hopper (a restart reruns the job it cut off): to update
-# only the UI, `docker compose up -d ui`.
+# The web UI is an image of its own, with a tag of its own (STACK_TAG), so that
+# updating it never restarts a hopper (a restart reruns the job it cut off): to
+# update only the UI, `docker compose up -d ui`. When the two don't match, the UI
+# says so: a hopper with a newer database than it reads is drawn, not read.
 #
 # Every setting is in docs/parameters.md; docs/examples.md has more hoppers
 # to copy (a date-stamping inbox, an encode chain, a splitter ...).
@@ -135,9 +136,9 @@ services:
 
   # -- the group's web UI ------------------------------------------------------------------
   # Its own image. Finds every hopper under the group's folder and draws its pipelines;
-  # no Docker socket, no shares, writes nothing but requests (docs/web.md).
+  # no Docker socket, no shares, writes nothing but requests (hopper-stack's docs/web.md).
   ui:
-    image: ${REGISTRY:-}hopper-web:${IMAGE_TAG:-latest}
+    image: ${REGISTRY:-}hopper-stack:${STACK_TAG:-latest}
     pull_policy: ${PULL_POLICY:-never}
     container_name: hopper-media-ui
     restart: unless-stopped         # no init: it starts no processes, and stops on SIGTERM itself

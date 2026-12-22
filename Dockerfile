@@ -1,11 +1,10 @@
-# hopper's two images, from one package:
+# hopper's image:
 #
-#   docker build --target hopper -t hopper:latest .       a hopper (the default target)
-#   docker build --target web    -t hopper-web:latest .   a group's web UI
+#   docker build -t hopper:latest .
 #
-# Both hold the same Python package, so a hopper and the web UI built from one
-# commit always agree on the database and on requests. They differ in what's
-# around it:
+# A stack's web UI is an image of its own, hopper-stack, from its own repository
+# (github.com/yeroc03/hopper-stack). It reads the hoppers' databases and asks them
+# for things through files, so updating it never restarts a hopper.
 #
 #   hopper      the `hopper` command, git (code from repositories), the docker
 #               CLI (no daemon: processors run tool containers through the NAS's
@@ -17,40 +16,22 @@
 #               HOPPER_PROCESS and HOPPER_POSTPROCESS say. It starts as root:
 #               `hopper run` makes its links, takes over its data folder, then
 #               runs as PUID:PGID with the Docker socket's group (hopper/user.py).
-#
-#   web         the `hopper-web` command and nothing else: no docker CLI, no
-#               git, no Apprise, no library, no shares. It's the part on the network, so
-#               it's the small one. It starts as root only to become PUID:PGID,
-#               and won't serve as root.
-#
-# Updating the web UI's image never restarts a hopper (a restart reruns the
-# job it cut off).
 
 # The Debian release is named so a base update can't change it underneath.
 ARG PYTHON_IMAGE=python:3.13-slim-trixie
 
-# -- what both have: Python and the package -------------------------------------------------
+# -- Python and the package -------------------------------------------------------------------
 FROM ${PYTHON_IMAGE} AS base
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 WORKDIR /src
 COPY pyproject.toml README.md LICENSE ./
 COPY hopper ./hopper
-COPY hopper_stack ./hopper_stack
 RUN pip install --no-cache-dir . && rm -rf /src
 WORKDIR /
 LABEL org.opencontainers.image.source="https://github.com/yeroc03/hopper" \
       org.opencontainers.image.licenses="MIT"
 
-# -- the web UI -------------------------------------------------------------------------------
-FROM base AS web
-LABEL org.opencontainers.image.title="hopper-web" \
-      org.opencontainers.image.description="hopper's web UI: one page for a group of hoppers"
-EXPOSE 8380
-HEALTHCHECK --interval=1m --timeout=15s --start-period=20s CMD ["hopper-web", "--health"]
-ENTRYPOINT ["hopper-web"]
-CMD ["--root", "/hoppers"]
-
-# -- a hopper (last: the default target) ------------------------------------------------------
+# -- a hopper -----------------------------------------------------------------------------------
 FROM base AS hopper
 
 # The docker CLI talks to the NAS's Docker through the mounted socket and

@@ -457,7 +457,7 @@ Docker's own settings, not hopper's, but a hopper expects them:
 
 Changed while the hopper runs, without recreating it, with the `hopper`
 command inside the container (`docker exec hopper-movies hopper pause`) or
-the [web UI](web.md). They're kept in the database, so they last across
+the [web UI](https://github.com/yeroc03/hopper-stack/blob/main/docs/web.md). They're kept in the database, so they last across
 restarts.
 
 | Command | Does |
@@ -501,16 +501,16 @@ The container's own: `run` (the manager; the default command) and
 
 ## 11. The web UI
 
-The group's web UI is its own image, `hopper-web`, with the hoppers' tag
-([web](web.md) has the whole service).
+The group's web UI is its own image, `hopper-stack`, from its own repository
+([web](https://github.com/yeroc03/hopper-stack/blob/main/docs/web.md) has the whole service).
 
 | Where | What | |
 |---|---|---|
-| `image:` | `hopper-web:<the hoppers' tag>` | built with them (`docker compose -f build.yaml build`), so the two agree |
+| `image:` | `hopper-stack:<its tag>` | built from [hopper-stack](https://github.com/yeroc03/hopper-stack) (`docker compose -f build.yaml build` there). It reads its own database schema: take up a new one with the hopper that brings it |
 | `environment:` | `PUID`, `PGID` | required: the hoppers' user, so its requests are theirs. It won't serve as root |
 | `volumes:` | the group's folder, at the path it has on the NAS | `${HOPPERS}/media:${HOPPERS}/media`: each hopper's data folder is `<name>/data` inside. The same path in and out means the paths the page shows (and copies) are the NAS's |
 | `ports:` | `"8380:8380"` | another port outside: `"9000:8380"`; the port inside stays 8380 (the healthcheck asks it) |
-| `command:` | `["--root", "${HOPPERS}/media"]` | where the group's folder is mounted; its name names the group, so the page is titled "hopper (media)" (at the default `/hoppers`, just "hopper"). Add `"--read-only"` to look and never change anything; `--port`, `--bind` as in [web](web.md) |
+| `command:` | `["--root", "${HOPPERS}/media"]` | where the group's folder is mounted; its name names the group, so the page is titled "hopper (media)" (at the default `/hoppers`, just "hopper"). Add `"--read-only"` to look and never change anything; `--port`, `--bind` as in [web](https://github.com/yeroc03/hopper-stack/blob/main/docs/web.md) |
 | `read_only`, `tmpfs`, `cap_drop`, `cap_add`, `security_opt` | as in `compose.yaml` | it writes nothing in its own container, and needs only `SETUID` and `SETGID`, once |
 
 It needs no Docker socket, no share and no processor.

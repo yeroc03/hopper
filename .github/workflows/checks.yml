@@ -3,9 +3,9 @@
 # Gitea runs instead of this file).
 #
 #   tests   lint, then the test suite on ext4 and again on btrfs (reflinks)
-#   images  builds both of the real Dockerfile's images, hopper and hopper-web,
-#           then runs them against Docker: tool containers, label cleanup,
-#           `docker stop` mid-job, the web UI hardened as compose runs it
+#   images  builds the real Dockerfile's image, then runs it against Docker: tool
+#           containers, label cleanup, `docker stop` mid-job, Apprise. The web
+#           UI's image is hopper-stack's, tested in its own repository
 name: checks
 
 on:
@@ -55,10 +55,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Build the images
+      - name: Build the image
         run: |
-          docker build --pull --target hopper -t hopper:ci .
-          docker build --target web -t hopper-web:ci .
+          docker build --pull -t hopper:ci .
           docker image ls --format '{{.Repository}}:{{.Tag}} {{.Size}}' | grep ':ci '
 
       - name: Look inside
@@ -68,12 +67,7 @@ jobs:
           docker run --rm --entrypoint apprise hopper:ci --version
           docker run --rm --entrypoint ls hopper:ci -l \
               /usr/share/hopper/processors/move /usr/share/hopper/postprocessors/notify
-          docker run --rm hopper-web:ci --version
-          # The web UI's image has no docker CLI, git, Apprise or library
-          docker run --rm --entrypoint sh hopper-web:ci -c \
-              '! command -v docker && ! command -v git && ! command -v apprise && ! test -e /usr/share/hopper'
 
-      - name: Run hopper and the web UI in containers
+      - name: Run hopper in a container
         run: |
-          sudo tests/container/run.sh --image hopper:ci --web-image hopper-web:ci \
-              --base python:3.13-slim-trixie "$RUNNER_TEMP/ctest"
+          sudo tests/container/run.sh --image hopper:ci --base python:3.13-slim-trixie "$RUNNER_TEMP/ctest"
