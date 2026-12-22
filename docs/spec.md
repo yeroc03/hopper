@@ -237,7 +237,8 @@ written). Rules that can't be used raise `rules.RuleError`, which says why.
 | `rules.split(tokens)` | the rules, in order, unchecked: they may still be being typed |
 | `rules.parse(tokens, default)` | the rules, checked, each with its destination: `default` (`{parent}/{name}`) where none is written |
 | `rules.match(path, glob)` | whether a glob names a file. `rules.matching(path, globs)`: the first that does |
-| `rules.destination(template, path, mtime, started)` | where a template puts one file, as a path inside the output |
+| `rules.destination(template, path, mtime, started, number)` | where a template puts one file, as a path inside the output; `number` is what `{num}` or `{repeat}` is, 0 (nothing) unless you say |
+| `rules.Numbered(template, path, mtime, started)` | for a template with one of those: the `folder` its numbered names are in, and `number_of(name)` |
 
 ```python
 >>> from hopper.spec import rules
@@ -247,7 +248,7 @@ written). Rules that can't be used raise `rules.RuleError`, which says why.
 'CD1/*.jpg'
 >>> rules.parse(["{parent}/{nmae}"])
 Traceback (most recent call last):
-hopper.spec.rules.RuleError: '{parent}/{nmae}': no field {nmae}; the fields are {parent} {name} {stem} {suffix} {date} {mtime} {choose}
+hopper.spec.rules.RuleError: '{parent}/{nmae}': no field {nmae}; the fields are {parent} {name} {stem} {suffix} {date} {mtime} {choose} {num} {repeat}
 ```
 
 ### `move`

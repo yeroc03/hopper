@@ -111,6 +111,14 @@ that can be revisited.
 - *A file standing where a folder is needed* (or the reverse) is a clash.
 - *A clashing extra* (a file the processor made) goes to `_extras/` in the
   job's unprocessed folder, never dropped.
+- *The `clash` step can't cure a folder in the way* (a file where a folder is
+  needed, or a folder differing only in case): no number changes that, so the
+  file stays set aside.
+- *A power cut while `clash` places a file*: it's a second link first, then
+  recorded, then let go of in the unprocessed folder. Placed and not recorded,
+  it's found by its identity, and isn't placed twice.
+- *A power cut while an original is copied back* for a file that clashed: the
+  copy has its name only once it's whole.
 - *Identical bytes already in the output folder*: a duplicate, nothing
   placed. Comparing reads both files when their sizes match, which takes a
   while for two 50 GB files, so it's done for the whole job before

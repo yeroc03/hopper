@@ -24,7 +24,19 @@ class CheckTests(unittest.TestCase):
         env = Env(self, process="move {nmae}")
         findings = checks.run(env.config(), use_docker=False)
         self.assertIn((checks.ERROR, "move: '{nmae}': no field {nmae}; the fields are {parent} "
-                       "{name} {stem} {suffix} {date} {mtime} {choose}"), levels(findings, "process"))
+                       "{name} {stem} {suffix} {date} {mtime} {choose} {num} {repeat}"), levels(findings, "process"))
+
+    def test_clash_s_rules_and_its_place(self):
+        env = Env(self, process="copy", postprocess="clash *.mkv; notify")
+        found = levels(checks.run(env.config(), use_docker=False), "postprocess")
+        self.assertIn((checks.OK, "clash: *.mkv -> {parent}/{stem}{num}{suffix}"), found)
+        self.assertNotIn(checks.WARN, [level for level, _ in found])
+        env.env["HOPPER_POSTPROCESS"] = "cleanup; notify; clash {nmae}"
+        found = levels(checks.run(env.config(), use_docker=False), "postprocess")
+        self.assertTrue(any(level == checks.ERROR and "no field {nmae}" in message for level, message in found))
+        env.env["HOPPER_POSTPROCESS"] = "cleanup; notify; clash"
+        self.assertIn((checks.WARN, "clash comes after notify, which won't see the files it places: put it first"),
+                      levels(checks.run(env.config(), use_docker=False), "postprocess"))
 
     def test_process_none(self):
         env = Env(self, process="none")

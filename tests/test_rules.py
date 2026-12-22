@@ -1,6 +1,7 @@
 """The rules: globs, the same as pathlib's, and destinations. One reading for move, delete,
 cleanup, the graph and hop."""
 import os
+import re
 import subprocess
 import unittest
 from datetime import datetime
@@ -9,6 +10,8 @@ from pathlib import PurePosixPath
 from helpers import MOVE
 
 from hopper.spec import move, rules
+
+WHEN = datetime(2026, 12, 21)
 
 # (path, glob, matches?)
 CASES = [
@@ -82,6 +85,48 @@ class RuleTests(unittest.TestCase):
                                ("{{x}}/{name}", "{x}/w2.pdf"), ("./{parent}//{name}", "Taxes/w2.pdf")):
             self.assertEqual(rules.destination(template, rel, 0, when), PurePosixPath(path))
         self.assertIsNone(rules.destination("{parent}", "w2.pdf", 0, when))
+
+    def test_the_names_a_number_gives(self):
+        """Empty for 0, one space around it, and each name read back as its number."""
+        for template, names in {
+            "{stem}{num}{suffix}": ["Film.mkv", "Film (1).mkv", "Film (2).mkv"],
+            "{stem} {num}{suffix}": ["Film.mkv", "Film (1).mkv", "Film (2).mkv"],
+            "{stem}{num:%d}{suffix}": ["Film.mkv", "Film1.mkv", "Film2.mkv"],
+            "{stem}{num: v%02d}{suffix}": ["Film.mkv", "Film v01.mkv", "Film v02.mkv"],
+            "{stem} {date} {num}{suffix}": ["Film 2026-12-21.mkv", "Film 2026-12-21 (1).mkv",
+                                            "Film 2026-12-21 (2).mkv"],
+            "{stem}{repeat}{suffix}": ["Film.mkv", "Film (copy).mkv", "Film (copy) (copy).mkv"],
+            "{stem} {repeat}{suffix}": ["Film.mkv", "Film (copy).mkv", "Film (copy) (copy).mkv"],
+            "{stem}{repeat:_}{suffix}": ["Film.mkv", "Film_.mkv", "Film__.mkv"],
+            "{stem}{{num}}{num}{suffix}": ["Film{num}.mkv", "Film{num} (1).mkv", "Film{num} (2).mkv"],
+        }.items():
+            rules.parse([template])
+            read = rules.Numbered(template, "Film.mkv", 0, WHEN)
+            for number, name in enumerate(names):
+                self.assertEqual(str(rules.destination(template, "Film.mkv", 0, WHEN, number)), name, template)
+                self.assertEqual(read.number_of(name), number or None, (template, name))
+            self.assertIsNone(read.number_of("Another film (1).mkv"))
+
+    def test_numbers_among_brackets(self):
+        read = rules.Numbered("{parent}/{stem}{num}{suffix}", "Film (2020) [1080p]/a [x].mkv", 0, WHEN)
+        self.assertEqual(read.folder, PurePosixPath("Film (2020) [1080p]"))
+        self.assertEqual([read.number_of(name) for name in ("a [x] (17).mkv", "a x (7).mkv", "a [x].mkv")],
+                         [17, None, None])
+
+    def test_a_number_in_a_folder_s_name(self):
+        read = rules.Numbered("dupes{num}/{parent}/{name}", "Film/a.mkv", 0, WHEN)
+        self.assertEqual((read.folder, read.number_of("dupes (3)")), (PurePosixPath("."), 3))
+        self.assertEqual([str(rules.destination("{parent}/{num}/{name}", "Film/a.mkv", 0, WHEN, n)) for n in (0, 1)],
+                         ["Film/a.mkv", "Film/(1)/a.mkv"])
+
+    def test_what_a_number_refuses(self):
+        for template, why in (("{stem}{num:02}", "{num} needs one %d for the number: {num: (%d)}"),
+                              ("{stem}{num: %s}", "{num} needs one %d for the number: {num: (%d)}"),
+                              ("{stem}{num: %d of %d}", "{num} needs one %d for the number: {num: (%d)}"),
+                              ("{stem}{repeat:/x}", "{repeat}'s text can't have a / in it"),
+                              ("{stem}{num}{repeat}", "one {num} or {repeat} is enough")):
+            with self.assertRaisesRegex(rules.RuleError, re.escape(why)):
+                rules.parse([template])
 
     def test_move_reads_them_here_too(self):
         self.assertIs(move.rules, rules.split)

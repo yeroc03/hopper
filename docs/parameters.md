@@ -25,7 +25,7 @@ say) never needs a `HOPPER_` prefix, and must not have one: see the note
 under [section 1](#unknown-settings).
 
 [builtins.md](builtins.md) describes what ships with hopper (`move`,
-`delete`, `cleanup`, `notify` ...), [notifications.md](notifications.md)
+`delete`, `cleanup`, `clash`, `notify` ...), [notifications.md](notifications.md)
 where a hopper's messages go, and [examples.md](examples.md) puts it all
 together.
 
@@ -43,7 +43,7 @@ service).
 |---|---|---|---|
 | `HOPPER_NAME` | **required** | | The hopper's name: lower-case letters, digits, `-` and `_`, at most 32 (not `job` or `dry`, nor ending in `-dry`). It names its jobs (`movies-0017`), its workspace (`.hopper/movies`), its tool containers (`hopper-movies-0017-filebot`) and its alerts. Keep it unique within a group: two hoppers with one name would share a workspace (the second is locked out). |
 | `HOPPER_INPUT` | **required** | `/input` | The folder it watches, as an absolute path on the NAS. hopper only reads it, except that the `delete` step removes originals and `retry` puts leftovers back. |
-| `HOPPER_OUTPUT` | `processed` | `/output` | Where finished files go. Never overwritten: a taken name is a duplicate (same bytes) or a clash (goes to unprocessed). |
+| `HOPPER_OUTPUT` | `processed` | `/output` | Where finished files go. Never overwritten: a taken name is a duplicate (same bytes) or a clash (goes to unprocessed, or under another name with the [`clash`](builtins.md#clash) step). |
 | `HOPPER_UNPROCESSED` | `_unprocessed` | `/unprocessed` | Where what a job couldn't place goes, raw, in a folder per job (`_unprocessed/movies-0017`), with a `why.txt`. |
 | `HOPPER_WORKSPACE` | `.hopper/<name>` | `/workspace` | Job folders while they run, the lock, and anything a processor keeps between jobs (FileBot's cache and license). |
 
@@ -74,7 +74,7 @@ Docker reads them on the NAS.
 | Variable | Default | Meaning |
 |---|---|---|
 | `HOPPER_PROCESS` | `move` | The processor, by its source, then its arguments: `${PROCESSORS}/filebot.git@v1.0 TheMovieDB "{ny} {vf}"`, `copy *.mkv`, `/volume1/docker/hopper/dev/tv TheTVDB`. The first word is hopper's own `move` (also `copy`, `cp`, `mv`, `rename`; `all` is `move *`, which places every file as it arrived; `none` is `move ""`, which places nothing, so every file is kept raw in the unprocessed folder), a repository's address and `@` a tag, branch or commit, which hopper clones, or the path of a folder mounted at its own path ([scripts.md](scripts.md#where-code-comes-from-sources)). Unset, every file is placed as it arrived. One command: new lines in it are only spaces, so a long one can be laid out on lines. |
-| `HOPPER_POSTPROCESS` | no steps | The steps after each job, in order, separated by `;` or new lines, each by its source with its arguments: `cleanup *.nfo; ${POSTPROCESSORS}/print.git@v1; delete`. A bare word is one of hopper's own steps (`delete`, `cleanup`, `notify`), an address a repository, a path a folder: the executable `postprocess` at its top runs. `none`, alone, is no steps. |
+| `HOPPER_POSTPROCESS` | no steps | The steps after each job, in order, separated by `;` or new lines, each by its source with its arguments: `cleanup *.nfo; ${POSTPROCESSORS}/print.git@v1; delete`. A bare word is one of hopper's own steps (`delete`, `cleanup`, `clash`, `notify`), an address a repository, a path a folder: the executable `postprocess` at its top runs. `none`, alone, is no steps. |
 | `HOPPER_GIT_TOKEN` | (none) | A read-only token for private repositories, the token itself: put it in the stack's env file with the group's other secrets. Every hopper of the group gets it; only one with a repository uses it, so it's never an error elsewhere. A secret, not a setting: it's not in the hopper's config snapshot, `hopper check` or the web UI, and scripts don't get it. Sent as an HTTP header, never in the address. |
 | `HOPPER_GIT_TOKEN_FILE` | (none) | Or a file holding the token (a compose secret: `/run/secrets/gitea_ro`). Not with `HOPPER_GIT_TOKEN`. |
 

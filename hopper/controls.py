@@ -23,7 +23,7 @@ from .db import Database
 from .inventory import Inventory
 from .lifecycle import Lifecycle
 from .model import KIND_DRY, KIND_JOB, FileState, Job, JobState, Outcome, job_ref
-from .publisher import write_why
+from .publisher import FINISHED, write_why
 
 log = logging.getLogger("hopper")
 
@@ -164,6 +164,7 @@ class Controls:
                 stuck.append(p.path)
         folder = self.lifecycle.post.unprocessed_folder(job)
         if folder.is_dir():
+            fsops.remove_tree(folder / FINISHED)        # there only if the steps were stopped before clash
             write_why(folder, job, self.db)
             fsops.remove_empty_dirs(folder, keep_root=False)
         if not queued and not put_back and not stuck:

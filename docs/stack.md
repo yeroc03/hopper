@@ -216,7 +216,7 @@ more than that yet.
 
 | `kind` | Is | Found by |
 |---|---|---|
-| `standard` | hopper's own | `name`. A processor: `move`. A step: `delete`, `cleanup`, `notify` ([what they do](builtins.md)) |
+| `standard` | hopper's own | `name`. A processor: `move`. A step: `delete`, `cleanup`, `clash`, `notify` ([what they do](builtins.md)) |
 | `git` | a repository, which hopper clones | `location`: its address, then `@` and a tag, branch or commit (without one, its default branch) |
 | `path` | a folder on the NAS | `location`: its absolute path |
 

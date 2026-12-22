@@ -20,7 +20,7 @@ a hopper's folders are by default, ``settings`` what its settings are.
 source, written as the first word of its command:
 
     move  (copy, cp, mv, rename)        hopper's own processor; all is move *, none is move ""
-    delete, cleanup                     hopper's own postprocessors, built in
+    delete, cleanup, clash              hopper's own postprocessors, built in
     notify                              hopper's own postprocessor, in its library
     https://gitea.lan/org/x.git@v1.0    a repository, at a tag, branch or commit
     file:///volume1/git/x.git@v1.0      a repository on the NAS (any address git clones)
@@ -64,7 +64,7 @@ ALL = "all"                             # process: move * (every file placed, as
 NONE = "none"                           # process: move "" (every file set aside); postprocess: no steps
 # A whole command in one word, and the arguments it gives move.
 WHOLE = {ALL: ("*",), NONE: ("",)}
-BUILT_IN_STEPS = ("delete", "cleanup")  # hopper does these itself
+BUILT_IN_STEPS = ("delete", "cleanup", "clash")     # hopper does these itself
 LIBRARY_STEPS = ("notify",)            # in hopper's library (a test checks the folder)
 # Once hopper's own, now postprocessors of their own (0.9.0): what to write instead.
 MOVED_OUT = {"jellyfin": "${POSTPROCESSORS}/jellyfin.git@v2.0",

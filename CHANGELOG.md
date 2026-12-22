@@ -3,6 +3,40 @@
 What changed in each version, and what to do when upgrading. The docs
 describe the current version only; this is where the older names live.
 
+## 0.14.0: clash, and one reading of the rules
+
+**`clash`, a step of hopper's own** ([clash](docs/builtins.md#clash)), for a file whose name is
+already taken in the output folder by a different one. Such a file is set aside; with this step
+it's placed under another, free name, by rules like `move`'s:
+
+```yaml
+HOPPER_POSTPROCESS: clash *.mkv "{parent}/{stem}{num: - alt%d}{suffix}"; cleanup; notify
+```
+
+On its own, `clash` gives `Film (1).mkv`. Nothing is overwritten, and without the step nothing
+changes. `{num}` and `{repeat}` are the fields for it: empty at first, then a number, or a text
+repeated. `move` takes them too, and there they're always empty.
+
+**A step of yours changes no files.** The rule was that it may delete leftovers. What changes
+files is one of hopper's own (`delete`, `cleanup`, `clash`), so that hopper knows. A leftover a
+step deletes is still noted as `trashed`.
+
+**Globs and templates are read in one place**, `hopper/spec/rules.py`, by `move`, the steps and,
+from its next version, hop.
+
+**Fixed, all three after a power cut or a kill** while a job is finished whose processor changes
+files (beets), and one of its files clashes:
+- an original copied back could be left half written, or empty;
+- what the processor made of the file could be taken for a new one, in `_extras/`;
+- the job could be stuck on "Directory not empty" for good.
+
+When upgrading:
+- a step of yours called `clash` has to be renamed;
+- `move`'s script, run by hand, needs the clone of hopper it's in: copied out alone it no longer
+  runs;
+- for a job from before 0.14.0, `hopper post` with `clash` places a file as it arrived, also if the
+  processor had changed it: hopper kept no note of that until now.
+
 ## 0.13.0: each fact in one place, a hopper's own JSON, and hashes
 
 **The database is laid out afresh** (schema 4), so that each fact is in one place

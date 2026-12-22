@@ -27,7 +27,7 @@ and hop (a hopper: `contract.py`, where `read(env)` and `environment(hopper)`
 undo each other; a stack of them as JSON: `stack.py`, `docs/stack.md`). The first word of `HOPPER_PROCESS`,
 and of each step of `HOPPER_POSTPROCESS`, is a **source**: a bare word is
 hopper's own (`move`, also `copy`/`cp`/`mv`/`rename`, `all` = `move *` and
-`none` = `move ""`; steps `delete`, `cleanup` built in, `notify` in the library;
+`none` = `move ""`; steps `delete`, `cleanup`, `clash` built in, `notify` in the library;
 `jellyfin` and `webhook` are repositories of their own since 0.9.0), an
 address (`https://`, `ssh://`, `file://`, `git@`) a repository `@ref`, a path a folder. Nothing is
 searched for. Both kinds are a folder named for what it does, with one
@@ -67,7 +67,8 @@ are the current ones.
    special case for Syncthing folders: `delete` is opt-in. (`revert` only
    reads originals from it.)
 2. The output folder is never overwritten. A taken name is a duplicate (same
-   bytes) or a clash (goes to unprocessed); nothing is ever replaced. Files
+   bytes) or a clash (goes to unprocessed, or under another name when the
+   `clash` step says so); nothing is ever replaced, and no step will. Files
    leave it only by `revert`, and only files still the job's own (inode and
    generation), into the job's unprocessed folder.
 3. Nothing is lost that wasn't asked to be. Every input ends up processed,
@@ -114,7 +115,8 @@ hopper/
     folders.py    resolve(hopper): its four folders; base(input): what they're beside;
                   chain_folder, chain: .hopperstack/<stack>/<the hopper fed>
     rules.py      globs and templates: Rule, split (forgives), parse (checks: RuleError),
-                  match, matching, destination. move, delete, cleanup and hop read here
+                  match, matching, destination(..., number), Numbered (reads numbers off
+                  names). move, delete, cleanup, clash and hop read here
     move.py       move's rules without running it: rules, write, branches (folders they
                   name), reaches(arguments, folder): can a file land there
     manifest.py   hopper.toml: read -> (what it says, what's wrong with it)
@@ -159,7 +161,9 @@ hopper/
   hasher.py     greedy's work, a slice at the end of each turn: arrivals, then what greedy jobs
                 placed unhashed
   publisher.py  outcomes for a finished job (compare first); dry runs; why.txt
-  builtins.py   the delete and cleanup postprocess steps
+  builtins.py   the delete and cleanup postprocess steps; runs clash
+  clash.py      the clash step: a job's clashes under another name, by move's rules (link,
+                record, let go). publisher keeps what the processor made in _finished/ for it
   post.py       CHANGES; trashed detection after each postprocess step; cleared: what's
                 gone from the unprocessed folder by hand (the manager asks every 5 min)
   lifecycle.py  a job from start to finish, step by step; recover (again: a job's own
@@ -423,8 +427,10 @@ shellcheck -x library/postprocessors/notify/postprocess template/*.sh template/p
   since 0.10.0.
 - 0.13.0: schema 4, a hopper's `config.json`, `HOPPER_HASH`. Recorded and not used yet: the
   fingerprint, for a breaker that stops a file going round for ever, and "seen before"
-  (the project's `claude/hopper/refactor.md`, "Content identity"); `wanted_path` of a clash,
-  for a step that places it under a free name. Next: hop in a repository of its own, then the
+  (the project's `claude/hopper/refactor.md`, "Content identity").
+- 0.14.0: `hopper/spec/rules.py`, `{num:}` and `{repeat:}`, and the `clash` step (the
+  project's `claude/hopper/clash.md`). A step of the owner's changes no files: what does is
+  hopper's own. Next: hop in a repository of its own, then the
   web UI as `hopper-stack`; hopper-yard writing each hopper's config.json and comparing digests.
 - Then: hints for
   leftovers (design.md's open questions); building and publishing both

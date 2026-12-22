@@ -27,6 +27,10 @@ published: every input goes to <unprocessed>/movies-0017, raw.
 "Raw" means as it arrived: the job's own copy if the script left it as it
 was, else a fresh copy of the original from the input folder.
 
+An input that clashes goes back raw like any other, so that retry has it. When the
+hopper has the ``clash`` step, what the script made of it goes along, under
+_finished/: that's the file to place, and the step removes the folder.
+
 The leftovers gather in the job folder's .unprocessed/ first, and move to
 the unprocessed folder with one rename, so a folder in unprocessed_dir is always
 complete. Everything here can be run again after an interruption: each step
@@ -46,12 +50,14 @@ from . import content, fsops, jobs
 from .config import Config
 from .db import Database
 from .model import Job, Outcome, DryStatus, Pass
-from .spec.contract import NONE
+from .spec.contract import NONE, STANDARD, Source
 from .spec.settings import NO_HASH
 
 WHY = "why.txt"
 WHY_SPARE = "why.hopper.txt"     # if an input is itself called why.txt
 EXTRAS = "_extras"               # clashing files the script made, in the unprocessed folder
+FINISHED = "_finished"           # beside them, until clash has run: what the script made of an input that clashed
+ARRIVED = "as it arrived: the processor had changed it"      # why a clash set aside isn't what it made
 
 
 class Publisher:
@@ -69,7 +75,8 @@ class Publisher:
         t = jobs.trace(folder) if folder.root.exists() else jobs.Trace()
         failure = None if job.ok else (job.reason or f"{job.script} failed")
         reasons = folder.read_reasons() if folder.root.exists() else {}
-        made = [] if failure else jobs.extras([p.copy for p in self.db.passes.taken(job.id)], t)
+        made = [] if failure or self._was_gathering(job, folder) else \
+            jobs.extras([p.copy for p in self.db.passes.taken(job.id)], t)
         compared = {} if failure else self._compare_first(cfg, job, made, t, folder)
         names = fsops.CaseIndex()
 
@@ -135,6 +142,14 @@ class Publisher:
         folder.remove()
         return self.db.passes.counts(job)
 
+    def _was_gathering(self, job: Job, folder: jobs.Folder) -> bool:
+        """Whether an earlier attempt was cut off while it gathered the leftovers, or just after.
+        Everything was decided before that, and an input taken afresh is followed by its new copy
+        since, so what the script made of it would look like a new file."""
+        passes = self.db.passes.for_job(job.id)
+        started = folder.building.exists() or any(p.outcome == Outcome.UNPROCESSED and p.current_path for p in passes)
+        return started and all(p.outcome for p in passes)
+
     def _already_placed(self, cfg: Config, p: Pass) -> bool:
         return jobs.same_identity(jobs.identity(cfg.output_dir / p.wanted_path), p.copy)
 
@@ -186,12 +201,21 @@ class Publisher:
             if src is None:
                 self.db.passes.moved(p.id, Outcome.LOST, None, how)
                 continue
+            if how == jobs.FRESH and p.wanted_path is not None:     # a clash: what it finished isn't what goes back
+                self.db.passes.moved(p.id, Outcome.UNPROCESSED, None, ARRIVED)
             jobs.take(src, how, dst, cfg.staging)
             if how == jobs.FRESH:                    # another copy than the job's: this is the one to follow
                 self.db.passes.staged(p.id, *jobs.identity(dst))
             elif how == jobs.CHANGED_COPY:
                 self.db.passes.moved(p.id, Outcome.UNPROCESSED, None,
                                      "the original has left the input folder, so this is the script's changed copy")
+        if self._keeps_finished():
+            for p in leftovers:                      # still in output/: it isn't the leftover itself
+                finished = folder.output / p.wanted_path if p.wanted_path and not p.made else None
+                if finished is not None and finished.is_file():
+                    dst = folder.building / FINISHED / p.wanted_path
+                    dst.parent.mkdir(parents=True, exist_ok=True)
+                    os.rename(finished, dst)
         kept = [p for p in self.db.passes.for_job(job.id) if p.outcome == Outcome.UNPROCESSED]
         if not kept:
             fsops.remove_tree(folder.building)
@@ -203,6 +227,10 @@ class Publisher:
         cfg.unprocessed_dir.mkdir(parents=True, exist_ok=True)
         os.rename(folder.building, target)
         self.db.history.add("unprocessed", job.name, f"{len(kept)} files in {target}")
+
+    def _keeps_finished(self) -> bool:
+        """Whether a step of this hopper's places clashes, and so needs what the script made."""
+        return any(step.source == Source(STANDARD, "clash") for step in self.cfg.postprocess)
 
     # -- dry runs ----------------------------------------------------------------------------
 

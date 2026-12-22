@@ -115,7 +115,7 @@ only through `db.py`.
 
 | Module | Responsible for |
 |---|---|
-| `spec` | what a hopper and a stack are ([the spec](spec.md)), shared with hopper-yard and hop; no disk, no Docker, nothing else of hopper's. `contract`: a hopper, read from its environment and written back. `settings`: what tunes it, and every default. `folders`: where its folders are. `move`: move's rules. `manifest`: `hopper.toml`. `graph`: how hoppers join. `stack`: a stack as JSON ([stack](stack.md)) |
+| `spec` | what a hopper and a stack are ([the spec](spec.md)), shared with hopper-yard and hop; no disk, no Docker, nothing else of hopper's. `contract`: a hopper, read from its environment and written back. `settings`: what tunes it, and every default. `folders`: where its folders are. `rules`: globs and templates. `move`: where move's rules can put files. `manifest`: `hopper.toml`. `graph`: how hoppers join. `stack`: a stack as JSON ([stack](stack.md)) |
 | `given` | what a hopper is told: its `config.json`, if it has one, under the container's variables; and what's kept of that, with no secret in it |
 | `config` | the environment into one `Config`, the spec's hopper as it runs; unknown `HOPPER_` variables are errors |
 | `user` | starting as root: the links, the data folder, then becoming PUID:PGID |
@@ -272,6 +272,10 @@ goes to unprocessed raw, "already in the library as ...". Names differing
 only in case clash too (SMB clients can't tell them apart). Folders merge.
 A file the processor made (an extra) that clashes is kept in the job's
 unprocessed folder under `_extras/`, never dropped: it may be an encode.
+What to do with a clash is a decision, so it's yours: by hand, or by rule with
+the `clash` step, which places it under a free name. There's no step that
+overwrites. That always destroys something, by itself, and which of two files
+is better is nothing hopper can know.
 
 **Compare first, place after.** Comparing two 50 GB files takes minutes.
 All of a job's taken names are compared before anything is placed, so the
@@ -318,8 +322,8 @@ originals are still in the input folder. Together they're the one
 combination that removes files for good, which is asked for and recorded,
 so nothing is lost that wasn't asked to be. There's no special case for
 Syncthing folders: `delete` is opt-in, and a deleted download can be
-fetched again. Postprocess scripts act around files and may delete
-leftovers, nothing else. Postprocess runs after failed jobs too: it's how
+fetched again. Postprocess scripts read and tell, and change no files: whatever
+does is one of hopper's own steps, so that hopper knows. Postprocess runs after failed jobs too: it's how
 failures are heard about.
 
 **A processor can be sloppy with `input/`, and must be careful with
