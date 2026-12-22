@@ -15,8 +15,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Mapping, Optional, Set
 
-from . import docker, fsops, notify, repo, scripts
-from .spec import contract
+from . import clash, docker, fsops, notify, repo, scripts
+from .spec import contract, rules
 from .config import Config
 from .given import FILE, Given
 from .spec.contract import Command
@@ -173,6 +173,8 @@ def check_postprocess(cfg: Config) -> List[Finding]:
         source = step.source
         if source.kind == contract.STANDARD and step.name in contract.BUILT_IN_STEPS:
             out.append(Finding(OK, "postprocess", f"{step.shown} (built in)"))
+            if step.name == "clash":
+                out += check_clash(cfg, step)
             continue
         if source.kind == contract.STANDARD:
             folder = scripts.step_folder(cfg.library_dir, step.name)
@@ -194,6 +196,22 @@ def check_postprocess(cfg: Config) -> List[Finding]:
     if {"delete", "cleanup"} <= built_in:
         out.append(Finding(OK, "postprocess", "delete with cleanup: a leftover cleanup throws "
                            "away is removed for good (its original goes too)"))
+    return out
+
+
+def check_clash(cfg: Config, step: Command) -> List[Finding]:
+    """Its rules, and that the steps that report what was placed come after it."""
+    try:
+        found = rules.parse(step.arguments, clash.TEMPLATE)
+    except rules.RuleError as exc:
+        return [Finding(ERROR, "postprocess", f"clash: {exc}")]
+    out = [Finding(OK, "postprocess", f"clash: {' '.join(rule.globs) or '(every clash left)'} -> {rule.destination}")
+           for rule in found]
+    before = [other.name for other in cfg.postprocess[:cfg.postprocess.index(step)]
+              if not (other.source.kind == contract.STANDARD and other.name in contract.BUILT_IN_STEPS)]
+    if before:
+        out.append(Finding(WARN, "postprocess", f"clash comes after {', '.join(before)}, which won't see the "
+                           "files it places: put it first"))
     return out
 
 

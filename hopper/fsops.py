@@ -200,6 +200,15 @@ def publish(src: Path, dst: Path) -> None:
     file, and two publishers can't overwrite each other. The file keeps its
     inode. Raises FileExistsError if dst exists.
     """
+    link(src, dst)
+    if os.path.lexists(src):
+        os.unlink(src)
+
+
+def link(src: Path, dst: Path) -> None:
+    """The first half of publish: the file is at dst as well, and src is still there for
+    whoever wants to write down where it went before letting go of it. (On a filesystem
+    without hard links it's moved, and src is gone.)"""
     dst.parent.mkdir(parents=True, exist_ok=True)
     try:
         os.link(src, dst)
@@ -214,8 +223,6 @@ def publish(src: Path, dst: Path) -> None:
         if os.path.lexists(dst):
             raise FileExistsError(errno.EEXIST, "exists", str(dst)) from None
         os.rename(src, dst)
-        return
-    os.unlink(src)
 
 
 def move(src: Path, dst: Path) -> None:

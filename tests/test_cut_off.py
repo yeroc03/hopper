@@ -57,8 +57,8 @@ class Cutter:
 
 
 class CutOffTests(unittest.TestCase):
-    def hopper(self):
-        env = Env(self, postprocess="none")
+    def hopper(self, postprocess="none"):
+        env = Env(self, postprocess=postprocess)
         env.script("process", "process", PROCESS)
         env.processed.mkdir()
         (env.processed / "clash.mkv").write_text("another film")
@@ -136,6 +136,78 @@ class CutOffTests(unittest.TestCase):
             "output": env.files(env.processed), "unprocessed": unprocessed,
             "input": sorted(env.files(env.watch)), "jobs left": sorted(p.name for p in env.scratch.iterdir()),
         }
+
+    def test_while_clash_places_files(self):
+        clean = self.hopper("clash")
+        clean.process()
+        expected = self.state(clean)
+        self.assertEqual({name: text for name, text in expected["output"].items() if "(" in name},
+                         {"clash (1).mkv": "clash.mkv", "poster (1).jpg": "new\n"})
+        self.assertEqual(sorted(name.split("/", 1)[1] for name in expected["unprocessed"]),
+                         ["left.txt", "odd.mkv", "why.txt"])
+        for at in range(1, 100):
+            env = self.hopper("clash")
+            cut = self.run_cut(env, Cutter(at), env.process, env.manager.lifecycle, "builtin_step")
+            if cut:
+                self.power_off(env)
+                env.start()
+                env.finish()
+            with self.subTest(cut_at=at):
+                self.assertEqual(self.state(env), expected)
+            env.close()
+            if not cut:
+                break
+        self.assertGreater(at, 10)
+        self.assertLess(at, 99)
+
+    def test_a_clash_the_processor_changed(self):
+        """What it made of the file is placed, wherever it's cut off: while publishing keeps it, or
+        while clash places it. The only file, so the job's folder goes too."""
+        def tagged(postprocess="clash"):
+            env = Env(self, postprocess=postprocess)
+            env.script("process", "process", 'printf TAG >>"$1/a.mp3"; mv "$1/a.mp3" "$2"/')
+            env.processed.mkdir()
+            (env.processed / "a.mp3").write_text("another song")
+            env.start()
+            env.tick()
+            env.drop("a.mp3", "song")
+            return env
+        for what, least in (("publish", 12), ("builtin_step", 8)):
+            for at in range(1, 100):
+                env = tagged()
+                cut = self.run_cut(env, Cutter(at), env.process, env.manager.lifecycle, what)
+                if cut:
+                    self.power_off(env)
+                    env.start()
+                    env.finish()
+                with self.subTest(cutting=what, cut_at=at):
+                    self.assertEqual(env.files(env.processed), {"a.mp3": "another song", "a (1).mp3": "songTAG"})
+                    self.assertEqual(sorted(env.unprocessed.rglob("*")), [])
+                    self.assertEqual(env.db.passes.for_job(1)[0].outcome, "processed")
+                env.close()
+                if not cut:
+                    break
+            self.assertGreater(at, least, what)
+            self.assertLess(at, 99)
+
+        # Without clash it goes back as it arrived, whole, and what was made of it isn't kept.
+        for at in range(1, 100):
+            env = tagged("none")
+            cut = self.run_cut(env, Cutter(at), env.process, env.manager.lifecycle, "publish")
+            if cut:
+                self.power_off(env)
+                env.start()
+                env.finish()
+            with self.subTest(cutting="publish, without clash", cut_at=at):
+                left = env.files(env.unprocessed)
+                self.assertEqual(sorted(left), ["movies-0001/a.mp3", "movies-0001/why.txt"])
+                self.assertEqual(left["movies-0001/a.mp3"], "song")
+                self.assertEqual(env.files(env.processed), {"a.mp3": "another song"})
+                self.assertEqual(len(env.db.passes.for_job(1)), 1)
+            env.close()
+            if not cut:
+                break
+        self.assertGreater(at, 10)
 
     def reverted(self, env):
         """What matters after a revert. (Cut off after its last file, the note beside them can be

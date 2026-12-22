@@ -41,7 +41,7 @@ the next one's input, and a compose file of hoppers is a pipeline.
 
 - [Examples](docs/examples.md): hoppers to copy, from the smallest to pipelines of several
 - [Parameters](docs/parameters.md): every setting and mount, and where it's set
-- [What ships with hopper](docs/builtins.md): `move` (`copy`, `rename`), `all`, `none`, `delete`, `cleanup`, `notify` ...
+- [What ships with hopper](docs/builtins.md): `move` (`copy`, `rename`), `all`, `none`, `delete`, `cleanup`, `clash`, `notify` ...
 - [Notifications](docs/notifications.md): every message a hopper sends, to Gotify, ntfy, Discord, email ... through Apprise: one line in `APPRISE_URLS`
 - [The spec](docs/spec.md): what a hopper and a stack are as data, and the library (`hopper/spec`) that hopper, hopper-yard and hop share
 - [A stack as JSON](docs/stack.md): that data as one program hands it to another, every field with its type and default, and the folders between a stack's hoppers

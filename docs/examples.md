@@ -661,8 +661,8 @@ named by its path (the step is called by the folder's name):
 Steps run in the order written, mixed with hopper's own. `notify cleanup`
 is notify with the argument "cleanup": two steps need a `;`.
 
-A step may delete leftovers in its first argument (the job's unprocessed
-folder) and nothing else; hopper notes them as `trashed`.
+A step of yours changes no files, not even leftovers: what does is one of
+hopper's own (`cleanup`, `delete`, `clash`).
 
 ---
 

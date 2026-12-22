@@ -1,11 +1,12 @@
 """Built-ins: the postprocess steps hopper does itself.
 
-Deleting is hopper's job, never a script's: hopper knows each input's identity
-and outcome, and it is the only thing that changes files. So the two steps
-that delete are built in, and named in ``HOPPER_POSTPROCESS`` like any other
-step: ``cleanup; delete; notify``.
+Changing files is hopper's job, never a script's: hopper knows each input's identity
+and outcome, and it is the only thing that changes files. So the steps that change
+them are built in, and named in ``HOPPER_POSTPROCESS`` like any other step: ``clash;
+cleanup; delete; notify``. ``clash`` places a file whose name was taken under another
+one (``hopper.clash``); the other two delete.
 
-They are one operation on two folders: remove this job's files that match
+Those two are one operation on two folders: remove this job's files that match
 some globs. A step's globs name what it acts on, as a shell command's
 arguments do (``rm *.nfo``), and match as globs do everywhere in hopper
 (``hopper.spec.rules``): ``*.nfo`` is a name at any depth, ``Sample/**`` everything
@@ -36,11 +37,11 @@ import os
 from pathlib import Path
 from typing import Callable, List, Mapping, Optional, Sequence, Tuple
 
-from . import content, fsops
+from . import clash, content, fsops
 from .config import Config
 from .db import Database
 from .model import Job, Outcome, Pass
-from .spec.rules import matching
+from .spec.rules import RuleError, matching
 
 DEFAULT_PATTERNS = ("*.nfo", "*.sfv", "*.srr", "*.url", "*.lnk", "*.exe", "*.md5", "*.par2",
                     "Thumbs.db", ".DS_Store", "*sample.*", "*sample/**")
@@ -69,6 +70,11 @@ class Builtins:
             return self.delete(job, args)
         if name == "cleanup":
             return self.cleanup(job, args)
+        if name == "clash":
+            try:
+                return clash.place(self.db, self.cfg, job, args)
+            except RuleError as exc:
+                raise BuiltinError(str(exc)) from None
         raise BuiltinError(f"no built-in called {name!r}")
 
     # -- delete ----------------------------------------------------------------------------------

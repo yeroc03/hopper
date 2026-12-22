@@ -29,7 +29,7 @@ code comes from:
 
 | First word | Is | Example |
 |---|---|---|
-| a bare word | hopper's own: `move` (also `copy`, `cp`, `mv`, `rename`; `all` is `move *`, `none` is `move ""`), the steps `delete`, `cleanup`, `notify` | `copy *.mkv {parent}/{name}` |
+| a bare word | hopper's own: `move` (also `copy`, `cp`, `mv`, `rename`; `all` is `move *`, `none` is `move ""`), the steps `delete`, `cleanup`, `clash`, `notify` | `copy *.mkv {parent}/{name}` |
 | an address | a repository, at `@` a tag, branch or commit (without `@`, its default branch): hopper clones it | `https://gitea.home.lan/hopper-processor/filebot.git@v1.0 TheMovieDB` |
 | a path | a folder, mounted into the hopper at its own path: run as it is | `/volume1/docker/hopper/dev/filebot TheMovieDB` |
 
@@ -127,7 +127,7 @@ What setup does with each source:
 
 | Source | Processor | Step |
 |---|---|---|
-| hopper's own | `move`, in the image's library | `delete` and `cleanup` are done by hopper itself; `notify` is in the library |
+| hopper's own | `move`, in the image's library | `delete`, `cleanup` and `clash` are done by hopper itself; `notify` is in the library |
 | a repository | hopper's clone, `data/sources/NAME-ID`: the folder | the same |
 | a path | the folder | the folder |
 
@@ -448,8 +448,9 @@ carries no steps: what belongs after it is a postprocessor of its own,
 named where it's wanted.
 
 **hopper's own**, `delete [globs]` (this job's originals, from the input
-folder) and `cleanup [globs]` (this job's junk leftovers, from the
-unprocessed folder), are done by hopper itself, because only hopper knows
+folder), `cleanup [globs]` (this job's junk leftovers, from the
+unprocessed folder) and `clash [rules]` (places a file whose name was
+taken, under another), are done by hopper itself, because only hopper knows
 each file's identity. With the library's `notify`, they're in
 [builtins.md](builtins.md). `delete` is what makes a
 hopper consume its input: a hopper fed by another hopper usually has it,
@@ -490,10 +491,13 @@ Its environment: as for `process` (without `HOPPER_JOB_DIR` and `TMPDIR`),
 plus `HOPPER_RESULT` (`ok` or `failed`) and `HOPPER_REASON` (why it
 failed). Don't rely on the working directory.
 
-**The rules.** A step may delete files from `UNPROCESSED` and nothing
-else: hopper notes each one as `trashed`, rewrites `why.txt` and `CHANGES`
-for the next step, and removes the folder once it's empty. Deleting
-anywhere else is hopper's job (`delete`).
+**A step of yours changes no files.** It reads the two folders and `CHANGES`,
+and tells something else about them. Whatever changes a file after a job is
+one of hopper's own steps, so that hopper knows about it: that's what `retry`
+and `revert` go by. More work on a leftover is a processor's, or another
+hopper's, watching the unprocessed folder. hopper sees only part of what a step
+does by itself: a leftover it deletes, moves or renames is noted as `trashed`,
+one it edits isn't noticed.
 
 **Sending a message**: `hopper notify [--type TYPE] TITLE [BODY]` goes where
 all the hopper's messages go (`APPRISE_URLS`); `TYPE` is `info`, `success`,
@@ -512,7 +516,7 @@ setup is noted and skipped, with an alert.
 ## What ships in the image
 
 [builtins.md](builtins.md): the processor `move` (also `copy`, `cp`, `mv`,
-`rename`, `all` and `none`), and the steps `delete`, `cleanup` and `notify`.
+`rename`, `all` and `none`), and the steps `delete`, `cleanup`, `clash` and `notify`.
 
 **The owner's processors** are repositories of their own, in
 `hopper-processor` (and on GitHub as `hopper-NAME`), each with a README, a

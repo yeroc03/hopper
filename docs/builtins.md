@@ -14,11 +14,13 @@ processor or step is named by its source ([scripts.md](scripts.md)).
 | [`none`](#all-and-none) | processor, postprocess | `none`, alone | process: `move ""`, every file set aside raw; postprocess: no steps |
 | [`delete`](#delete-and-cleanup) | step, built in | `delete [GLOB...]` | removes this job's originals from the input folder |
 | [`cleanup`](#delete-and-cleanup) | step, built in | `cleanup [GLOB...]` | throws away this job's matching leftovers |
+| [`clash`](#clash) | step, built in | `clash [GLOB...] [TEMPLATE] [GLOB... TEMPLATE]...` | places a file whose name was taken, under another |
 | [`notify`](#notify) | step | `notify [problems] [success] [--urls NAME]` | a message per job, wherever the hopper sends its messages |
 
 In the image they're the library, `/usr/share/hopper` (`HOPPER_LIBRARY_DIR`):
-`processors/move/process` and `postprocessors/notify/postprocess`. `delete` and
-`cleanup` are hopper's code, since only hopper knows each file's identity.
+`processors/move/process` and `postprocessors/notify/postprocess`. `delete`,
+`cleanup` and `clash` are hopper's code: they change files, and only hopper
+knows each file's identity.
 
 `jellyfin` and `webhook` were here until 0.9.0: they're postprocessors of
 their own now, in `hopper-postprocessor` (on GitHub, `hopper-jellyfin` and
@@ -94,7 +96,7 @@ that ran on 25 November 2026:
 | `{date}` | when the job ran, the same for every file of the job | `2026-11-25` |
 | `{mtime}` | when the file was last modified (cameras, scanners and most copy tools keep it) | `2024-07-04` |
 | `{choose:N}` | one of `0` to `N-1`, the same every time for the same release | `{choose:3}`: `0`, `1` or `2` |
-| `{num}`, `{repeat}` | for a name that's taken. In `move` they're always empty | |
+| `{num}`, `{repeat}` | for a name that's taken: [`clash`](#clash) fills them in. In `move` they're always empty | |
 
 So `{parent}/{name}` is always where the file arrived, and
 `{stem}{suffix}` is always `{name}`. The parts are pathlib's: only the
@@ -305,12 +307,81 @@ taken in the library) and files a processor couldn't handle.
 
 `delete` is what makes a hopper consume its input, so a hopper fed by
 another hopper usually ends with it: the hand-off folder works like a
-queue. A step from a repository or a file can't be called `delete` or
-`cleanup`.
+queue. A step from a repository or a folder can't be called `delete`,
+`cleanup` or `clash`.
 
 | Variable | Default | |
 |---|---|---|
 | `CLEANUP_PATTERNS` | the junk list | globs separated by spaces, for a `cleanup` given none |
+
+---
+
+## clash
+
+```
+clash [GLOB...] [TEMPLATE] [GLOB... TEMPLATE]...
+```
+
+A clash is a file whose name is already taken in the output folder, by a
+different file. hopper can't know which of the two you want, so it sets the new
+one aside and leaves the choice to you. `clash` makes that choice: keep both. The
+new file is placed under another, free name; the file that has the name isn't
+touched. There's no way to overwrite: that always destroys something, and which
+file is better can't be known by rule.
+
+```yaml
+HOPPER_POSTPROCESS: |
+  clash *.mkv *.mp4 "{parent}/{stem}{num: - alt%d}{suffix}"
+  cleanup
+  notify
+```
+
+Its rules are [`move`'s](#rules), with the same [fields](#fields), and two
+differences:
+
+- **The fields describe the name the file wanted** in the output folder, not the
+  one it arrived with.
+- **Without a template** it's `{parent}/{stem}{num}{suffix}`: `Film (1).mkv`.
+
+A clash no rule names stays set aside, as without the step.
+
+### The number
+
+Two fields are for this. They're empty at first, since the rest of the template
+may be enough (`{stem} {date}{suffix}`), and count up when the name is taken:
+
+| Field | Is | A second and a third `Film.mkv` |
+|---|---|---|
+| `{num}` | a number: `{num: (%d)}` | `Film (1).mkv`, `Film (2).mkv` |
+| `{num:TEXT}` | your text, the number where `%d` is | `{num: - alt%d}`: `Film - alt1.mkv`, `Film - alt2.mkv`. `{num: v%02d}`: `Film v01.mkv` |
+| `{repeat}` | `{repeat: (copy)}` | `Film (copy).mkv`, `Film (copy) (copy).mkv` |
+| `{repeat:TEXT}` | your text, that many times | `{repeat:_}`: `Film_.mkv`, `Film__.mkv` |
+
+- **It's one more than the highest there**, so a higher number is always a newer
+  file, also when you've deleted one in between.
+- **Text that belongs to the number goes inside its braces**, so that it comes
+  and goes with it: `({num:%d})` would first give `Film ().mkv`. There's always
+  one space around it, never two: `{stem}{num}` and `{stem} {num}` are the same.
+- **It can be in a folder's name**, and counts as taken only when the whole path
+  is. With `dupes{num}/{name}`, `a.jpg` goes to `dupes/`, `b.jpg` too, and the
+  next `a.jpg` to `dupes (1)/`.
+- One of the two, once, in a template. With neither, a name that's taken as well
+  leaves the file set aside.
+
+### When, and which file
+
+- **Put it first.** The steps after it (`notify`, `jellyfin`) see the file as
+  placed. It runs right after the job is placed, so a hopper that watches the
+  unprocessed folder, and waits for `HOPPER_QUIET_SECONDS` of quiet, never sees
+  the file. After slow steps, give that hopper more.
+- **What's placed is what the processor made of the file.** For one that changes
+  files, like beets with its tags, that isn't the leftover, which is the file as
+  it arrived: it waits beside it in `_finished/`, until `clash` has run.
+- **On a job from before you used it**, `hopper post movies-0017` places its
+  clashes too. If the processor had changed a file, only the original was kept:
+  it stays, and the log says to `hopper retry` the job.
+- `hopper revert` takes what it placed back, as anything else. Running the steps
+  again doesn't undo that.
 
 ---
 

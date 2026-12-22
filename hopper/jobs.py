@@ -372,8 +372,11 @@ def take(src: Path, how: str, dst: Path, staging: str) -> bool:
     """Put an input at dst: move the job's copy there, or copy the original afresh.
     True if that took a real copy rather than a reflink."""
     dst.parent.mkdir(parents=True, exist_ok=True)
-    if how == FRESH:
-        return fsops.stage(src, dst, staging)[1]
+    if how == FRESH:                         # under its name only once it's whole: a copy can be cut off
+        part = dst.with_name(f".{dst.name}.part")
+        copied = fsops.stage(src, part, staging)[1]
+        os.rename(part, dst)
+        return copied
     os.rename(src, dst)
     return False
 
