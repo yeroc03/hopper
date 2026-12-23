@@ -29,11 +29,10 @@ jobs:
       - name: Lint
         run: |
           pip install -q pyflakes
-          python -m pyflakes hopper tests tests/bin/apprise library/processors/move/process \
-              template/_each.py
+          python -m pyflakes hopper tests tests/bin/apprise library/processors/move/process
           command -v shellcheck > /dev/null || sudo apt-get install -y -q shellcheck
-          shellcheck -x library/postprocessors/notify/postprocess template/*.sh \
-              template/process tools/hopper.bash tools/adapter tests/bin/docker tests/bin/hopper \
+          shellcheck -x library/postprocessors/notify/postprocess \
+              tools/hopper.bash tests/bin/docker tests/bin/hopper \
               tests/container/run.sh
 
       - name: Tests on ext4

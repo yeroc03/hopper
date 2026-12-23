@@ -356,7 +356,7 @@ settings, plus:
 
 | Variable | Process | Postprocess | Meaning |
 |---|---|---|---|
-| `HOPPER_ENABLED` | ✓ | ✓ | `1`: the script is running under hopper (by hand it isn't set, and a processor's `_hopper.sh` reads its `test.sh` instead) |
+| `HOPPER_ENABLED` | ✓ | ✓ | `1`: the script is running under hopper (by hand it isn't set, and a processor's `_simulate.sh` plays hopper) |
 | `HOPPER_NAME` | ✓ | ✓ | the hopper's name |
 | `HOPPER_JOB` | ✓ | ✓ | the job: `movies-0017` (a dry run: `movies-dry-0003`) |
 | `HOPPER_JOB_DIR` | ✓ | | the job folder, as a NAS path: give this to `docker run -v` |
@@ -372,12 +372,10 @@ settings, plus:
 | `HOPPER_REASON` | | ✓ | why the job failed (empty if it didn't) |
 | `EACH_STARTED` | scripts run by `each_file` | | when the job's run began, in seconds since the epoch: scripts that stamp a time give every file of a job the same one (set by `each_file`, not hopper) |
 
-**By hand.** A `process` that sources the template's `_hopper.sh` (every
-one of the owner's processors does) runs without hopper too: when
-`HOPPER_ENABLED` isn't 1, `_hopper.sh` sources the processor's `test.sh`
-(beside it), which sets `HOPPER_USER`, `HOPPER_LABEL`, `HOPPER_CONTAINER`,
-`HOPPER_WORKSPACE` and the processor's own settings to stand-ins, and takes
-the job folder to be the one both arguments are in. [scripts.md](scripts.md#testing-a-processor-by-hand)
+**By hand.** A `process` that loads the template's `_simulate.sh` (every one of
+the owner's processors does) runs without hopper too: when `HOPPER_ENABLED`
+isn't 1, `_simulate.sh` lays out a job folder, sets these same variables, and
+runs `process` in it. [scripts.md](scripts.md#testing-a-processor-by-hand)
 shows how.
 
 The `<id>` in the label is the hopper's own, made once and kept in its
@@ -424,8 +422,8 @@ And their arguments:
 
 Each is a repository of its own (in Gitea's `hopper-processor` and
 `hopper-postprocessor`, and on GitHub as `hopper-NAME`); its README lists
-its environment variables and arguments, its `hopper.toml` what it is, and
-its `test.sh` the stand-ins for running it by hand.
+its environment variables and arguments, its `hopper.toml` what it is,
+and `./process SAMPLES OUTPUT` runs it by hand.
 
 | Name | Does | Reads |
 |---|---|---|

@@ -11,8 +11,8 @@ executable at the top of the processor's folder, which setup has put in place
 Each job runs from its own copy of that folder (``jobs.snapshot``).
 
 How a processor does its work (all at once, one file at a time through
-``each_file``, in a tool container) is its own business: the adapter in
-hopper's ``template/`` gives it the means.
+``each_file``, in a tool container) is its own business: the processor
+template (hopper-processor-template) gives it the means.
 
 **The steps.** ``HOPPER_POSTPROCESS`` lists them, in order, each with its
 arguments. ``delete`` and ``cleanup`` hopper does itself (``hopper.builtins``);

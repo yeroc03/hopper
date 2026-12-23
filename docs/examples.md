@@ -671,26 +671,15 @@ hopper's own (`cleanup`, `delete`, `clash`).
 Write one when a template isn't enough: when a file has to be looked
 inside, looked up, or changed.
 
-**Start from the template.** Copy `template/` from hopper's repository; it
-works as it is, placing every file as it arrived:
+**Start from the template**,
+[hopper-processor-template](https://github.com/yeroc03/hopper-processor-template): make a
+repository from it (**Use this template**, on GitHub or Gitea) and clone it. It
+works as it is, placing every file as it arrived.
 
-```bash
-cp -r /volume1/docker/hopper/repo/template /volume1/docker/hopper/dev/sha256
-```
-
-```
-sha256/
-  process        what hopper runs: process INPUT OUTPUT [arguments]
-  test.sh        stand-ins for hopper, for running by hand
-  _hopper.sh     the adapter (never edit it)
-  _each.py       for each_file (never edit it)
-  README.md      replace it with what yours does
-```
-
-`process` begins by sourcing `_hopper.sh`, which sets `input`, `output`,
-`job` and the rest ([scripts.md](scripts.md#the-template)), and shifts the
-two folders off, so `"$@"` is the processor's own arguments. Replace the work
-at the bottom with yours, in one of three shapes.
+`process` begins by loading `_simulate.sh` and setting `input` and `output`
+([scripts.md](scripts.md#the-template)); after that `"$@"` is the processor's
+own arguments. Replace the work at the bottom with yours, in one of three
+shapes.
 
 **One file at a time.** Write a script that handles one file, `FILE OUTDIR
 [arguments]`, and end `process` with `each_file`. This one keeps each
@@ -698,7 +687,7 @@ file and adds a checksum beside it:
 
 ```bash
 # the end of process
-each_file "$here/sha256.sh" "$@"
+each_file sha256.sh "$@"
 ```
 
 ```bash
@@ -727,7 +716,7 @@ find . -type f -print0 | while IFS= read -r -d '' f; do
         mkdir -p "$output/$(dirname "$f")"
         mv "$f" "$output/$f"
     else
-        printf '%s\t%s\n' "$f" "not a PDF" >> "$job/.reasons"
+        printf '%s\t%s\n' "$f" "not a PDF" >> "$HOPPER_JOB_DIR/.reasons"
     fi
 done
 ```
@@ -746,30 +735,21 @@ done
 "${HOPPER_LIBRARY_DIR:?}/processors/move/process" "$input" "$output" "{mtime:%Y/%m}/{name}"
 ```
 
-**A tool container**, for anything the image doesn't have. `_hopper.sh`
-supplies the job folder, user and label (hopper's, or `test.sh`'s
-stand-ins by hand), and `in_job` says where the container sees a path. An
-OCR processor, a PDF at a time, with an image whose entrypoint is `ocrmypdf`:
-`process` ends with `each_file "$here/ocr.sh" "$@"`, and
+**A tool container**, for anything the image doesn't have. Give it the job
+folder at its own path, so every path means the same inside and out. An OCR
+processor, a PDF at a time, with an image whose entrypoint is `ocrmypdf`:
+`process` ends with `each_file ocr.sh "$@"`, and
 
 ```bash
 #!/bin/bash
 # ocr.sh: make one PDF searchable.
 set -euo pipefail
-here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-source "$here/_hopper.sh" "$1" "$2"     # input is the PDF, output its OUTDIR
-inside=$(in_job "$input")               # the PDF, as the container sees it
-outdir=$(in_job "$output")
-docker run --rm --label "$label" --name "$container-ocr" --user "$user" \
-    -v "$job:/scratch/job" \
-    "${OCR_IMAGE:?set OCR_IMAGE}" --skip-text "$inside" "$outdir/$(basename "$input")"
-touch -r "$input" "$output/$(basename "$input")"     # keep the scan's date
-```
-
-with the processor's own setting added to its `test.sh`:
-
-```bash
-export OCR_IMAGE=${OCR_IMAGE:-jbarlow83/ocrmypdf:latest}
+name=$(basename "$1")
+docker run --rm --user "$HOPPER_USER" \
+    --name "$HOPPER_CONTAINER-ocr" --label "$HOPPER_LABEL" \
+    -v "$HOPPER_JOB_DIR:$HOPPER_JOB_DIR" \
+    "${OCR_IMAGE:-jbarlow83/ocrmypdf:latest}" --skip-text "$1" "$2/$name"
+touch -r "$1" "$2/$name"            # keep the scan's date
 ```
 
 (and mount `/var/run/docker.sock` in that hopper; say so in its
@@ -791,20 +771,17 @@ While you work on it, name its folder, mounted at its own path:
 
 ## 11. Testing a processor, and working on one
 
-**By hand**, before any hopper sees it: two folders side by side, samples
-in the first, the processor run on them.
+**By hand**, before any hopper sees it, on samples of your own (copied, never
+changed):
 
 ```bash
-mkdir -p /volume1/tmp/t/input /volume1/tmp/t/output
-cp ~/samples/scans/*.pdf /volume1/tmp/t/input/
-sudo ./process /volume1/tmp/t/input /volume1/tmp/t/output
-sudo ./ocr.sh /volume1/tmp/t/input/scan.pdf /volume1/tmp/t/output     # or one file
-ls -R /volume1/tmp/t        # output/: what hopper would place; input/: what it would set aside
+sudo ./process ~/samples/scans ~/out            # a folder of samples
+sudo ./process ~/samples/scans/scan.pdf ~/out   # or one file
 ```
 
-`_hopper.sh` sees that `HOPPER_ENABLED` isn't set, and reads the processor's
-`test.sh` for hopper's variables. Give a real secret on the command line
-after `sudo`: `sudo FILEBOT_LICENSE=/path/to.psm ./process ...`.
+What hopper would place is in `~/out`, and it says what became of each file.
+Give a real secret on the command line after `sudo`:
+`sudo FILEBOT_LICENSE=... ./process ...`.
 
 **Through a hopper, from a folder.** A hopper whose `HOPPER_PROCESS` names
 the folder runs it as it is: edit, `hopper dry-run --wait`, repeat. A

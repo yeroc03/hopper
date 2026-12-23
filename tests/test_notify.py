@@ -16,7 +16,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from helpers import FAKE_BIN, TEMPLATE, Env, temp_root
+from helpers import FAKE_BIN, Env, temp_root
 
 from hopper import alerts, cli, fsops, notify
 
@@ -299,66 +299,26 @@ class JobNotifyTests(unittest.TestCase):
                       .get(f"{job.name}.log", ""))
 
 
-class ProcessorNotifyTests(unittest.TestCase):
-    """notify in _hopper.sh: under hopper it's hopper notify, by hand it's printed, and a
-    message that can't be sent never stops the script."""
+class ScriptNotifyTests(unittest.TestCase):
+    """hopper notify as a job's script calls it: a command, with a script's environment."""
 
-    def setUp(self):
-        self.fake = Fake(self)
-        self.processor = self.fake.root / "processor"
-        self.processor.mkdir()
-        for name in ("_hopper.sh", "test.sh"):
-            shutil.copy(TEMPLATE / name, self.processor / name)
-        script = self.processor / "process"
-        script.write_text('#!/bin/bash\nset -euo pipefail\nhere=$(dirname "$0")\n'
-                          'source "$here/_hopper.sh" "$1" "$2"\n'
-                          'notify --type warning "two candidates" "for The Thing"\n'
-                          'notify "a line"\n'
-                          'notify --urls EMAIL_URLS --type failure "by email"\necho finished\n')
-        script.chmod(0o755)
-        job = self.fake.root / "job"
-        for name in ("input", "output"):
-            (job / name).mkdir(parents=True)
-        self.args = [str(script), str(job / "input"), str(job / "output")]
-        self.under_hopper = {"HOPPER_ENABLED": "1", "HOPPER_JOB_DIR": str(job),
-                             "HOPPER_USER": "1000:1000", "HOPPER_LABEL": "hopper.job=x/movies-0001",
-                             "HOPPER_CONTAINER": "hopper-movies-0001",
-                             "HOPPER_WORKSPACE": str(self.fake.root)}
-
-    def run_processor(self, **env):
-        return subprocess.run(self.args, env=self.fake.env(**env), capture_output=True,
-                              text=True, timeout=30)
-
-    def test_by_hand_it_s_printed(self):
-        done = self.run_processor()
+    def test_sent_from_a_script(self):
+        fake = Fake(self)
+        script = fake.root / "process"
+        script.write_text('hopper notify --type warning "two candidates" "for The Thing"\n'
+                          'hopper notify --urls EMAIL_URLS --type failure "by email"\n')
+        done = subprocess.run(["bash", str(script)], capture_output=True, text=True, timeout=30,
+                              env=fake.env(HOPPER_ENABLED="1", EMAIL_URLS="mailto://me:pw@gmail.com"))
         self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertIn("notify (warning): two candidates for The Thing", done.stderr)
-        self.assertIn("notify (info): a line", done.stderr)
-        self.assertIn("notify (failure): by email", done.stderr)
-        self.assertEqual(self.fake.calls(), [])
+        first, second = fake.calls()
+        self.assertEqual(fake.option(first, "--title"), "hopper movies: two candidates")
+        self.assertEqual(fake.option(first, "--body"), "for The Thing")
+        self.assertEqual(fake.option(first, "--notification-type"), "warning")
+        self.assertEqual(first["urls"], URLS)
+        self.assertEqual(second["urls"], "mailto://me:pw@gmail.com")
+        self.assertEqual(fake.option(second, "--notification-type"), "failure")
 
-    def test_under_hopper_it_s_sent(self):
-        done = self.run_processor(**self.under_hopper)
-        self.assertEqual(done.returncode, 0, done.stderr)
-        first, second = self.fake.calls()
-        self.assertEqual(self.fake.option(first, "--title"), "hopper movies: two candidates")
-        self.assertEqual(self.fake.option(first, "--body"), "for The Thing")
-        self.assertEqual(self.fake.option(first, "--notification-type"), "warning")
-        self.assertEqual(self.fake.option(second, "--title"), "hopper movies")
-        self.assertEqual(self.fake.option(second, "--body"), "a line")
 
-    def test_under_hopper_to_a_variable_of_its_own(self):
-        done = self.run_processor(EMAIL_URLS="mailto://me:pw@gmail.com", **self.under_hopper)
-        self.assertEqual(done.returncode, 0, done.stderr)
-        third = self.fake.calls()[2]
-        self.assertEqual(third["urls"], "mailto://me:pw@gmail.com")
-        self.assertEqual(self.fake.option(third, "--notification-type"), "failure")
-
-    def test_one_that_can_t_be_sent_doesn_t_stop_the_processor(self):
-        done = self.run_processor(APPRISE_FAKE="refused", **self.under_hopper)
-        self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertIn("finished", done.stdout)
-        self.assertIn("that message wasn't sent", done.stderr)
 
 
 def real_apprise():

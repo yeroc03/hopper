@@ -146,8 +146,7 @@ only through `db.py`.
 | `group` | a group's hoppers read together: lanes, a file's trail between hoppers, problems |
 | `checks`, `cli` | `hopper check`, and the command |
 
-The library (`library/`: `move`, `notify` ...) and the processor template
-(`template/`) are outside the core: hopper only knows to ask `move
+The library (`library/`: `move`, `notify` ...) is outside the core: hopper only knows to ask `move
 --check` about its rules in `hopper check`.
 
 ## Decisions, and why
@@ -192,20 +191,18 @@ it. No database, no hopper API. A processor can be written, tested and
 reused without hopper, and hopper can't be broken by one: it decides what
 happened by looking. So a processor is often ten lines: the guarantees
 (never overwrite, nothing lost, every step can run twice) are hopper's.
-Testing one is running it: two folders side by side, samples in the first.
-Its `test.sh` stands in for hopper's variables, read by `_hopper.sh` only
-when `HOPPER_ENABLED` isn't 1, so `process` is the same file under hopper
-and by hand.
+Testing one is running it: `./process SAMPLES OUTPUT`. When `HOPPER_ENABLED`
+isn't 1, the `_simulate.sh` it carries plays hopper, so `process` is the same
+file under hopper and by hand.
 
 **One contract: `process INPUT OUTPUT [arguments]`.** A processor is a
 folder with one executable, `process`, at its top, and that's all hopper
 runs. Drafts had two contracts (one script for the whole job, another run
 per file) and named entries inside a processor; hopper had to find the
 entry, pick the contract and loop over the files itself. Now that's the
-processor's business, done by an adapter (`_hopper.sh`, from `template/`)
-that every processor carries: `each_file SCRIPT` hands each file to a
-single-file script, and the same adapter supplies `test.sh`'s stand-ins
-when there's no hopper. hopper gets simpler, a processor reads top to
+processor's business, done by a file every processor carries (`_simulate.sh`,
+from the processor template): `each_file SCRIPT` hands each file to a
+single-file script, and the same file plays hopper when there isn't one. hopper gets simpler, a processor reads top to
 bottom from the one file hopper runs, and a single-file tool from
 elsewhere fits unchanged behind `each_file`.
 

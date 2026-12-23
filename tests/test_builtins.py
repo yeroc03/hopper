@@ -1,5 +1,5 @@
-"""The built-in postprocess steps (delete, cleanup), processors working a file at a time
-through each_file, and .reasons."""
+"""The built-in postprocess steps (delete, cleanup), a processor's own copy of
+itself, and .reasons."""
 import os
 import unittest
 
@@ -135,78 +135,29 @@ class CleanupTests(unittest.TestCase):
         self.assertEqual(env.files(env.watch), {"a.mkv": "a"})
 
 
-class FileModuleTests(unittest.TestCase):
-    """A processor that works a file at a time: its process hands each file to a script
-    through the template's each_file."""
+class OwnCopyTests(unittest.TestCase):
+    """A job runs its own copy of the processor's folder, helpers and all."""
 
-    def test_each_runs_the_entry_once_per_file(self):
-        env = Env(self)
-        env.script("file", "upper.sh", '''
-case $1 in *.bad) echo "can't read $(basename "$1")"; exit 3 ;; esac
-case $1 in *.skip) echo "not mine"; exit 0 ;; esac
-tr a-z A-Z < "$1" > "$2/$(basename "$1").up"
-''')
-        env.start()
-        env.tick()
-        env.drop("Rel/a.txt", "a")
-        env.drop("Rel/b.bad", "b")
-        env.drop("c.skip", "c")
-        job = env.process()
-        self.assertEqual(job.state, "done", env.log(job))
-        self.assertEqual(env.files(env.processed), {"Rel/a.txt.up": "A"})
-        out = env.outcomes(job)
-        self.assertEqual(out["Rel/a.txt"][0], Outcome.CONSUMED)        # made into something new
-        self.assertEqual(out["Rel/b.bad"][0], Outcome.UNPROCESSED)
-        self.assertEqual(out["c.skip"][0], Outcome.UNPROCESSED)
-        why = (env.unprocessed / job.name / "why.txt").read_text()
-        self.assertIn("processor: upper.sh exited with 3: can't read b.bad", why)
-        self.assertIn("upper.sh made nothing from it: not mine", why)
-        self.assertEqual(env.db.jobs.get(job.id).script, "processor")   # its folder's name
-        self.assertIn("each_file: 1 of 3 files done with upper.sh", env.log(job))
-
-    def test_an_entry_that_renames_its_file_places_it(self):
-        env = Env(self)
-        env.script("file", "rename.sh", 'mv "$1" "$2/renamed-$(basename "$1")"')
-        env.start()
-        env.tick()
-        env.drop("Rel/a.txt", "a")
-        job = env.process()
-        self.assertEqual(env.files(env.processed), {"Rel/renamed-a.txt": "a"})
-        self.assertEqual(env.outcomes(job)["Rel/a.txt"], (Outcome.PROCESSED, "Rel/renamed-a.txt"))
-
-    def test_two_files_made_into_one_name(self):
-        env = Env(self)
-        env.script("file", "same.sh", 'echo x > "$2/same.txt"')
-        env.start()
-        env.tick()
-        env.drop("a", "a")
-        env.drop("b", "b")
-        job = env.process()
-        out = env.outcomes(job)
-        self.assertEqual(sorted(o for o, _ in out.values()), [Outcome.CONSUMED, Outcome.UNPROCESSED])
-        self.assertIn("already taken in output/", (env.unprocessed / job.name / "why.txt").read_text())
-
-    def test_arguments_and_a_job_wide_time(self):
-        env = Env(self)
-        env.env["HOPPER_PROCESS"] += ' "%Y %%"'
-        env.script("file", "stamp.sh", 'echo "$3|$EACH_STARTED" > "$2/$(basename "$1")"')
-        env.start()
-        env.tick()
-        for name in ("a", "b", "c"):
-            env.drop(name)
-        env.process()
-        values = set(env.files(env.processed).values())
-        self.assertEqual(len(values), 1)                             # one time for the whole job
-        self.assertTrue(values.pop().startswith("%Y %%|"))
+    def script(self, env, body):
+        """A processor whose process hands each file to slow.sh, beside it. Returns slow.sh."""
+        env.script("process", "process", '''
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+for file in "$1"/*; do
+    bash "$here/slow.sh" "$file" "$2"
+    rm "$file"
+done''')
+        helper = env.processor / "slow.sh"
+        helper.write_text(body + "\n")
+        return helper
 
     def test_the_job_runs_its_own_copy_of_the_processor(self):
         env = Env(self)
-        entry = env.script("file", "slow.sh", 'sleep 1; echo first > "$2/$(basename "$1")"')
+        helper = self.script(env, 'sleep 1; echo first > "$2/$(basename "$1")"')
         env.start()
         env.tick()
         env.drop("a", "a")
         env.settle()                                             # running, from its snapshot
-        entry.write_text('#!/bin/bash\necho changed > "$2/$(basename "$1")"\n')
+        helper.write_text('echo changed > "$2/$(basename "$1")"\n')
         env.finish()
         self.assertEqual(env.files(env.processed), {"a": "first\n"})
         job = env.db.jobs.recent()[0]
@@ -216,8 +167,7 @@ tr a-z A-Z < "$1" > "$2/$(basename "$1").up"
     def test_after_a_crash_the_job_runs_again_from_its_copy(self):
         env = Env(self)
         marker = env.root / "started"
-        entry = env.script("file", "slow.sh",
-                           f'touch "{marker}"; sleep 30; echo first > "$2/$(basename "$1")"')
+        helper = self.script(env, f'touch "{marker}"; sleep 30; echo first > "$2/$(basename "$1")"')
         env.start()
         env.tick()
         env.drop("a", "a")
@@ -230,7 +180,7 @@ tr a-z A-Z < "$1" > "$2/$(basename "$1").up"
         os.close(env.manager.lock_fd)
         env.manager = None
         # The processor changes meanwhile: the job keeps its own copy.
-        entry.unlink()
+        helper.unlink()
         env.script("process", "process", "exit 1")
         job_dir = next(env.scratch.glob("movies-*"))
         copy = job_dir / ".control" / "processor" / "slow.sh"

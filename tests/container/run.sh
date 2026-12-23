@@ -114,26 +114,22 @@ mkdir -p "$work/share/_download" "$work/archive" "$work/steps/count"
 # The processor: each arrival packed into a .tar.gz by a tool container, as
 # hopper-archive does, after misbehaving if asked: leak leaves a container
 # running, slow takes a while.
-cp "$repo/template/_hopper.sh" "$repo/template/test.sh" "$work/archive/"
 cat > "$work/archive/process" <<'SCRIPT'
 #!/bin/bash
 set -euo pipefail
-here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-# shellcheck source=/dev/null
-source "$here/_hopper.sh" "$1" "$2"
+input=$1
+output=$2
 if [[ -e $input/leak ]]; then
-    docker run -d --label "$label" "$ARCHIVE_IMAGE" sleep 300 > /dev/null
+    docker run -d --label "$HOPPER_LABEL" "$ARCHIVE_IMAGE" sleep 300 > /dev/null
 fi
 if [[ -e $input/slow ]]; then
     sleep 20
 fi
-inside=$(in_job "$input")
-outside=$(in_job "$output")
 cd "$input"
 for entry in *; do
     [[ -e $entry ]] || continue
-    docker run --rm --label "$label" --name "$container-archive" --user "$user" \
-        -v "$job:/scratch/job" -w "$inside" "$ARCHIVE_IMAGE" tar -czf "$outside/$entry.tar.gz" "$entry"
+    docker run --rm --label "$HOPPER_LABEL" --name "$HOPPER_CONTAINER-archive" --user "$HOPPER_USER" \
+        -v "$HOPPER_JOB_DIR:$HOPPER_JOB_DIR" -w "$input" "$ARCHIVE_IMAGE" tar -czf "$output/$entry.tar.gz" "$entry"
     rm -rf -- "$entry"
 done
 SCRIPT

@@ -19,7 +19,7 @@ for everyone:
 - hopper's own alerts (``alerts``), in the manager;
 - ``hopper notify TITLE [BODY]``, the command, which is how scripts send:
   the library's ``notify`` postprocess step, a processor's ``notify`` (from
-  ``_hopper.sh``), a script of yours, or you, to try it.
+  ``_simulate.sh``), a script of yours, or you, to try it.
 
 Apprise does the sending. It's in the image, in its own venv, and hopper
 runs it as the ``apprise`` command rather than importing it, so hopper's

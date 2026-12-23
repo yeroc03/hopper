@@ -365,7 +365,7 @@ pwd >> "$2/env.txt"
         self.assertIn("HOPPER_NAME=movies", text)
         self.assertIn(f"HOPPER_CONTAINER=hopper-{job.name}", text)
         self.assertIn(f"HOPPER_WORKSPACE={env.scratch}", text)
-        self.assertIn("HOPPER_ENABLED=1", text)             # a processor's test.sh isn't read
+        self.assertIn("HOPPER_ENABLED=1", text)             # so a processor doesn't simulate
         self.assertIn(f"HOPPER_LIBRARY_DIR={LIBRARY}", text)
         self.assertIn(f"HOPPER_SCRIPT_DIR={env.scratch / job.name / '.control' / 'processor'}", text)
         self.assertNotIn("HOPPER_INPUT", text)          # hopper's own settings stay hopper's

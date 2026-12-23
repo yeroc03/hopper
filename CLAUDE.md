@@ -39,7 +39,8 @@ place before anything runs: `data/process` -> the processor's folder,
 `data/postprocess/NAME` -> each step's folder, clones in `data/sources/`;
 `/process` and `/postprocess` link there. Everything else a processor
 does (a file at a time, tool containers, running by hand) is its own
-business, through the adapter `_hopper.sh` from `template/`.
+business, with `_simulate.sh` from the processor template
+(github.com/yeroc03/hopper-processor-template).
 
 One image, `hopper` (`hopper run`, plus git, the docker CLI and the library).
 A group's web UI is `hopper-stack`, a repository and image of its own
@@ -189,13 +190,7 @@ hopper/
 library/        hopper's own, in the image at /usr/share/hopper (HOPPER_LIBRARY_DIR):
                 processors/move/process (move, copy, cp, mv, rename, all, none; reads its rules
                 with hopper.spec.rules), postprocessors/notify/postprocess
-template/       a processor that works as it is (places everything): process,
-                test.sh, README.md, and the adapter _hopper.sh (hopper's variables, or
-                test.sh's stand-ins by hand; in_job; each_file; notify) with _each.py
-                (runs a script once per file). Not in the image.
-tools/          hopper.bash (host-side helper: hopper-NAME or hopper-STACK-NAME);
-                adapter (copies the template's _hopper.sh, and _each.py where used,
-                into processors' clones)
+tools/          hopper.bash (host-side helper: hopper-NAME or hopper-STACK-NAME)
 tests/          unittest; tests/bin has stand-ins for docker and apprise (logs to
                 APPRISE_LOG, acts as APPRISE_FAKE says) and hopper (this repo's
                 package, for scripts that run hopper notify); tests/fixtures/schema_v1.sql
@@ -211,15 +206,14 @@ tests/          unittest; tests/bin has stand-ins for docker and apprise (logs t
 ```
 cd tests && python3 -m unittest              # ~440 tests, under a minute
 TEST_ROOT=/mnt/btr python3 -m unittest # on btrfs: real reflinks
-python3 -m pyflakes hopper tests tests/bin/apprise library/processors/move/process template/_each.py
-shellcheck -x library/postprocessors/notify/postprocess template/*.sh template/process tools/* tests/bin/docker tests/bin/hopper tests/container/run.sh
+python3 -m pyflakes hopper tests tests/bin/apprise library/processors/move/process
+shellcheck -x library/postprocessors/notify/postprocess tools/* tests/bin/docker tests/bin/hopper tests/container/run.sh
 ```
 
 - `tests/helpers.py` `Env` builds a share, a processor folder
   (`env.processor`, a folder source: `HOPPER_PROCESS` unless a test names
   another; `env.script("process", "process", body)` writes its `process`,
-  `env.script("file", "x.sh", body)` a per-file script plus a `process`
-  calling `each_file` and the template's adapter, `"postprocess"` a step,
+  `"postprocess"` a step,
   `env.steps/NAME/postprocess`, named in `HOPPER_POSTPROCESS` by
   `env.postprocess("@NAME; notify")`), and data in a temp folder, and drives the real `Manager` with
   a fake clock: `drop`, `settle`, `process`, `finish`, `run_until`, `tick`,
@@ -259,11 +253,12 @@ shellcheck -x library/postprocessors/notify/postprocess template/*.sh template/p
 - Revert: anything that moves a file records `reverting` first (with
   `final_path` the destination and `reverted_from` the place in the output
   folder) and checks what's done before doing it; see `Reverter._carry_file`.
-- Processors must run by hand as well as under hopper: take paths from the
-  two arguments (`in_job`), hopper's variables through `_hopper.sh` (which
-  sources the processor's `test.sh` when `HOPPER_ENABLED` isn't 1), helpers
-  from the script's own folder. They're tested in their own repositories;
-  `tools/adapter` refreshes their `_hopper.sh` (and `_each.py`).
+- Processors must run by hand as well as under hopper: they take paths from the
+  two arguments and helpers from the script's own folder, and carry the template's
+  `_simulate.sh`, which plays hopper when `HOPPER_ENABLED` isn't 1. What hopper
+  sets for a script (`SCRIPT_VARIABLES`), `_simulate.sh` sets by hand: a change
+  to one is a change to both templates'. They're tested in their own
+  repositories, and `_each.py` in the processor template's.
 - A source's kind is decided in one place, `contract.source`: a path is a
   folder, an address a repository, a bare word hopper's own. `read_process`
   and `read_postprocess` say which bare words are hopper's; a step can't
@@ -395,9 +390,9 @@ shellcheck -x library/postprocessors/notify/postprocess template/*.sh template/p
   sleeve for a consuming processor. hopper-yard and hop move to the
   contract in the same change (hopper is a submodule of hopper-yard).
 - 0.11.0: a postprocessor is a folder with a `postprocess` in it. Part of a
-  larger plan (the project's `claude/hopper/repositories.md`): next, the two
-  template repositories, which replace `template/` and `tools/adapter`
-  (`simulate.md`).
+  larger plan (the project's `claude/hopper/repositories.md`): the two template
+  repositories came next, and replaced `template/` and `tools/adapter`
+  (`simulate.md`; both gone since 0.15.1).
 - 0.12.0: `hopper/spec`, the stack's JSON, `.hopperstack`. hopper-yard uses it
   since 0.10.0.
 - 0.13.0: schema 4, a hopper's `config.json`, `HOPPER_HASH`. Recorded and not used yet: the

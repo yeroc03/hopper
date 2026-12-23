@@ -83,9 +83,9 @@ folder, name, extension and dates, and routes files by kind with several
 rules.
 
 For your own work, write a processor: a repository with an executable
-`process` that hopper runs as `process INPUT OUTPUT [arguments]`. Copy
-`template/` (it works as it is), push it to your Gitea's
-`hopper-processor`, and name it as `HOPPER_PROCESS`'s first word, its
+`process` that hopper runs as `process INPUT OUTPUT [arguments]`. Start
+one from [hopper-processor-template](https://github.com/yeroc03/hopper-processor-template)
+(it works as it is), push it to your Gitea's `hopper-processor`, and name it as `HOPPER_PROCESS`'s first word, its
 arguments after: `${PROCESSORS}/sha256.git@v1.0`. hopper clones
 it itself.
 
@@ -245,12 +245,10 @@ running is stopped cleanly and runs again when the container is back.
 A new pin for a processor is a setting like any other: each job uses the
 copy it started with.
 
-**Trying a processor first**: run its `process` by hand on two folders side
-by side, with samples in the first. What it moves to the second is what
-hopper would place; what it leaves, what hopper would set aside. The
-processor's `test.sh` stands in for hopper's variables
-([details](docs/scripts.md#testing-a-processor-by-hand)):
-`sudo ./process /volume1/tmp/t/input /volume1/tmp/t/output`, in its folder.
+**Trying a processor first**: run its `process` by hand, in its folder:
+`sudo ./process SAMPLES OUTPUT [arguments]`. Your samples are copied, never
+changed; what hopper would place ends up in `OUTPUT`, and it says what became
+of each file ([details](docs/scripts.md#testing-a-processor-by-hand)).
 
 **Upgrading**: `git pull`, `sudo docker compose -f build.yaml build`,
 `sudo docker compose up -d`. Each database upgrades itself when its hopper
@@ -281,8 +279,8 @@ Any tool container still running (there shouldn't be one) carries a
 
 ```bash
 cd tests && python3 -m unittest          # everything; no Docker, no NAS needed
-python3 -m pyflakes hopper tests tests/bin/apprise library/processors/move/process template/_each.py
-shellcheck -x library/postprocessors/notify/postprocess template/*.sh template/process tools/* tests/bin/docker tests/bin/hopper
+python3 -m pyflakes hopper tests tests/bin/apprise library/processors/move/process
+shellcheck -x library/postprocessors/notify/postprocess tools/* tests/bin/docker tests/bin/hopper
 ```
 
 The tests drive the real manager loop with a fake clock, real scripts,

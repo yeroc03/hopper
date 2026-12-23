@@ -45,7 +45,6 @@ from hopper.model import JobState  # noqa: E402
 
 LIBRARY = REPO / "library"
 MOVE = LIBRARY / "processors" / "move" / "process"
-TEMPLATE = REPO / "template"
 FAKE_BIN = HERE / "bin"
 
 # hopper logs warnings and errors as it works; tests provoke plenty on purpose.
@@ -147,22 +146,11 @@ class Env:
 
     def script(self, kind: str, name: str, body: str, shebang: str = "#!/bin/bash") -> Path:
         """A script of "yours". kind "process": the processor's entry point, process (name
-        is only a label); "file": a script run once per file, which the processor's process
-        hands each file to through the template's each_file (the template's _hopper.sh and
-        _each.py are copied in); "postprocess": a step, the folder steps/NAME with its
-        entry point, postprocess, in it, named in HOPPER_POSTPROCESS by the folder's path
+        is only a label); "postprocess": a step, the folder steps/NAME with its entry
+        point, postprocess, in it, named in HOPPER_POSTPROCESS by the folder's path
         (env.postprocess)."""
         if kind == "process":
             path = self.processor / "process"
-        elif kind == "file":
-            path = self.processor / name
-            for helper in ("_hopper.sh", "_each.py"):
-                shutil.copy(TEMPLATE / helper, self.processor / helper)
-            (self.processor / "process").write_text(
-                "#!/bin/bash\nset -euo pipefail\n"
-                'here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)\n'
-                'source "$here/_hopper.sh" "$1" "$2"\nshift 2\n'
-                f'each_file "$here/{name}" "$@"\n')
         else:
             path = self.steps / name / "postprocess"
         path.parent.mkdir(parents=True, exist_ok=True)
