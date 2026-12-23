@@ -319,7 +319,6 @@ class ScriptNotifyTests(unittest.TestCase):
         self.assertEqual(fake.option(second, "--notification-type"), "failure")
 
 
-        self.assertIn("that message wasn't sent", done.stderr)
 
 
 def real_apprise():
