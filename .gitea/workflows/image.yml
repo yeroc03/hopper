@@ -67,8 +67,12 @@ jobs:
         run: |
           set -- $TAGS
           image=$PREFIX/hopper
+          # its version as a label: hopper-yard reads it from a pulled image, starting nothing
+          version=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' hopper/__init__.py)
+          [ -n "$version" ] || { echo "no __version__ in hopper/__init__.py"; exit 1; }
           docker build --pull -t "$image:$1" \
               --label org.opencontainers.image.source="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+              --label org.opencontainers.image.version="$version" \
               --label org.opencontainers.image.revision="$GITHUB_SHA" .
           for i in "$@"; do
               docker tag "$image:$1" "$image:$i"
