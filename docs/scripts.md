@@ -87,21 +87,17 @@ folder; everything beside it is the processor's own business:
 
 ```
 filebot/                         ffmpeg/
-  process      (what hopper runs)  process       (what hopper runs)
-  test.sh      (stand-ins)         ffmpeg.sh     (one video)
-  _hopper.sh   (the adapter)       test.sh
-  hopper.toml  (what it is)        _hopper.sh, _each.py
-  README.md                        README.md
+  process       (what hopper runs) process       (what hopper runs)
+  _simulate.sh  (runs it by hand)  ffmpeg.sh     (one video)
+  hopper.toml   (what it is)       _simulate.sh, _each.py
+  README.md                        hopper.toml, README.md
 ```
 
-**Start from the template.** `template/` in hopper's repository is a
-processor that works as it is (it places every file as it arrived): copy
-it, make it a repository in `hopper-processor`, then replace the work at
-the bottom of `process` with yours. Its `_hopper.sh` is the adapter that
-lets the same `process` run under hopper and by hand, run tool containers,
-and hand files one at a time to a script that only knows about one file.
-See [The template](#the-template). `tools/adapter PROCESSOR...` copies
-hopper's current adapter into your processors' clones.
+**Start from the template**, a repository of its own,
+[hopper-processor-template](https://github.com/yeroc03/hopper-processor-template): it works
+as it is (it places every file as it arrived). Make a repository in
+`hopper-processor` from it, then replace the work at the bottom of `process`
+with yours. See [The template](#the-template).
 
 **Any language.** hopper reads the `#!` line itself and runs that
 interpreter, so a script copied over SMB without its execute bit still
@@ -250,52 +246,41 @@ the job's: `HOPPER_ENABLED` (1), `HOPPER_NAME`, `HOPPER_JOB`,
 `HOPPER_WORKSPACE`, `HOPPER_LIBRARY_DIR`, `HOPPER_DRY_RUN`,
 `HOPPER_SCRIPT_DIR` (the job's copy of the processor) and `TMPDIR`.
 [parameters.md](parameters.md#5-what-hopper-sets-for-scripts) says what
-each is. A processor reads them through `_hopper.sh` (next), so it runs by
-hand too.
+each is. By hand, `_simulate.sh` sets them too (`HOPPER_LIBRARY_DIR` only when you give it).
 
 ## The template
 
-`template/` holds five files:
+[hopper-processor-template](https://github.com/yeroc03/hopper-processor-template) says
+what each of its files is, and every key of `hopper.toml`. What matters here:
 
-| File | |
-|---|---|
-| `process` | what hopper runs: yours to change. As it comes, it places every file as it arrived |
-| `test.sh` | stand-ins for hopper's variables, for running by hand; your processor's own settings go here too |
-| `_hopper.sh` | the adapter. Never edit it: it's the same file in every processor (`tools/adapter` copies it in) |
-| `_each.py` | runs a script once per file, for `each_file`. Never edit it either |
-| `README.md` | what a processor is and does; replace it with yours |
-
-`process` starts by sourcing the adapter, then shifts INPUT and OUTPUT
-away, so `"$@"` is the processor's arguments:
+`process` loads `_simulate.sh`, then takes INPUT and OUTPUT off its arguments,
+so `"$@"` is the processor's own:
 
 ```bash
-here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-source "$here/_hopper.sh" "$1" "$2"
+source "$(dirname "$0")/_simulate.sh"
+input=$1
+output=$2
 shift 2
 ```
 
-`_hopper.sh` gives it:
+Under hopper that only adds two functions:
 
 | Name | |
 |---|---|
-| `input`, `output` | the two folders, as absolute paths |
-| `job` | the job folder: `HOPPER_JOB_DIR`, or by hand the folder `input` and `output` sit in |
-| `user`, `label`, `container` | for `docker run --user`, `--label`, `--name` |
-| `workspace` | `HOPPER_WORKSPACE`: what the processor keeps between jobs (FileBot's cache) |
-| `in_job PATH` | where a tool container sees `PATH`, with the job folder mounted at `/scratch/job` |
-| `each_file SCRIPT [args]` | runs `SCRIPT FILE OUTDIR [args]` once per file (below) |
+| `each_file SCRIPT [args]` | runs `SCRIPT FILE OUTDIR [args]` once per file (below); `SCRIPT` is a file beside `process` |
 | `notify [--type TYPE] TITLE [BODY]` | a message, where the hopper sends its own; by hand it's printed (below) |
 
-Under hopper, `HOPPER_ENABLED` is 1 and these come from hopper's variables.
-By hand they come from `test.sh` (see [Testing a processor by
-hand](#testing-a-processor-by-hand)). Helpers live beside `process`
-(`$here`): under hopper that's the job's copy of the processor.
+By hand it plays hopper (see [Testing a processor by
+hand](#testing-a-processor-by-hand)). Never change `_simulate.sh` or `_each.py`
+in a processor: they're the same in every one, and a newer one is copied over
+from the template. Other helpers live beside `process`: under hopper that's the
+job's copy of the processor (`HOPPER_SCRIPT_DIR`).
 
 Then the work, in one of three shapes.
 
 ### Right in process
 
-As the template does, or anything else in bash. Using `move` from your own
+As the template comes, or anything else in bash. Using `move` from your own
 processor: `HOPPER_LIBRARY_DIR` is hopper's library, so a processor can do
 its own work and leave the filing to `move`
 ([builtins.md](builtins.md#move-copy-rename)), with the same rules a
@@ -310,8 +295,7 @@ done
 "${HOPPER_LIBRARY_DIR:?}/processors/move/process" "$input" "$output" "{mtime:%Y/%m}/{name}"
 ```
 
-(Its `test.sh` sets `HOPPER_LIBRARY_DIR` to a checkout of hopper's
-`library/` folder for runs by hand.)
+(By hand, set `HOPPER_LIBRARY_DIR` to the `library/` folder of a clone of hopper.)
 
 ### One file at a time: each_file
 
@@ -326,7 +310,7 @@ SCRIPT FILE OUTDIR [arguments]
 its own. `process` hands every file to it, in name order:
 
 ```bash
-each_file "$here/ffmpeg.sh" "$@"
+each_file ffmpeg.sh "$@"
 ```
 
 Per file:
@@ -346,7 +330,7 @@ returns 0 unless something went wrong beyond a single file.
 
 A single-file tool from another repository fits here as it is. A minimal
 one, a whole processor with the template's `process` ending in
-`each_file "$here/upper.sh"`:
+`each_file upper.sh`:
 
 ```bash
 #!/bin/bash
@@ -366,26 +350,26 @@ hopper's image has no FileBot, no encoder, no tagger, and doesn't need them:
 a processor borrows a tool from Docker for the length of the job.
 
 ```bash
-inside=$(in_job "$input")               # where the container sees INPUT and OUTPUT
-outside=$(in_job "$output")
-docker run --rm --label "$label" --name "$container-tool" --user "$user" \
-    -v "$job:/scratch/job" \
-    IMAGE tool "$inside" "$outside" "$@"
+docker run --rm --user "$HOPPER_USER" \
+    --name "$HOPPER_CONTAINER-tool" --label "$HOPPER_LABEL" \
+    -v "$HOPPER_JOB_DIR:$HOPPER_JOB_DIR" \
+    IMAGE tool "$input" "$output" "$@"
 ```
 
 - `--rm`: gone when it's done.
-- `--label "$label"`: when a job is stopped, times out, or is cut off by a
+- `--label "$HOPPER_LABEL"`: when a job is stopped, times out, or is cut off by a
   restart, hopper removes the containers carrying it. The container runs
   beside hopper, not inside it, so this label is hopper's only handle on it.
-- `--name "$container-tool"`: so `docker ps` shows which hopper's job it
+- `--name "$HOPPER_CONTAINER-tool"`: so `docker ps` shows which hopper's job it
   belongs to (`hopper-movies-0017-filebot`).
-- `--user "$user"`: what it creates belongs to the hopper's user. A
+- `--user "$HOPPER_USER"`: what it creates belongs to the hopper's user. A
   container that writes as root leaves files hopper may not be able to
   move. (Images that switch users themselves, like FileBot's, take
   `-e PUID=... -e PGID=...` instead.)
-- `-v "$job:/scratch/job"`: the job folder, once, and the two folders as
-  the container sees them (`in_job`), never assumed. Docker reads the job
-  folder's path on the NAS, which is why the share is mounted into hopper
+- `-v "$HOPPER_JOB_DIR:$HOPPER_JOB_DIR"`: the job folder, once, at its own
+  path, so every path means the same inside and out. Never input and output
+  separately: a move between two mounts is a copy, and hopper follows files by
+  inode. Docker reads the job folder's path on the NAS, which is why the share is mounted into hopper
   at the path it has on the NAS.
 - **Pin the image version.** A tool that changes under you changes your
   library.
@@ -401,7 +385,7 @@ shape, the one to copy.
 ### Saying something: notify
 
 A processor that wants to tell you something (two candidates and no way to
-choose, a license about to run out) uses `notify`, from `_hopper.sh`:
+choose, a license about to run out) uses `notify`, from `_simulate.sh`:
 
 ```bash
 notify --type warning "$release" "two TVDB matches: put the right one in choices and retry"
@@ -519,8 +503,8 @@ setup is noted and skipped, with an alert.
 `rename`, `all` and `none`), and the steps `delete`, `cleanup`, `clash` and `notify`.
 
 **The owner's processors** are repositories of their own, in
-`hopper-processor` (and on GitHub as `hopper-NAME`), each with a README, a
-`test.sh` and a `hopper.toml`: `filebot` (movies and TV), `beets` (music),
+`hopper-processor` (and on GitHub as `hopper-NAME`), each with a README, its
+tests and a `hopper.toml`: `filebot` (movies and TV), `beets` (music),
 `wrtag` (music, stricter), `ebooks` (books), `ffmpeg` (re-encoding, a file
 at a time) and `archive` (a `.tar.gz` per arrival: the smallest tool
 container). Postprocessors, in `hopper-postprocessor`: `calibre-add` (books
@@ -530,48 +514,28 @@ Each is tested in its own repository.
 
 ## Testing a processor by hand
 
-A processor runs without hopper: give it two folders side by side, and look
-at what it did. That's all a test needs, because a processor's whole job is
-to move what it finished from one folder to the other.
+A processor runs without hopper: give it some samples and a folder for the
+results, as hopper gives it two folders.
 
 ```bash
-mkdir -p /volume1/tmp/t/input /volume1/tmp/t/output
-cp ~/samples/movies/* /volume1/tmp/t/input/
-sudo FILEBOT_LICENSE=/volume1/docker/hopper/filebot.psm \
-    ./process /volume1/tmp/t/input /volume1/tmp/t/output TheMovieDB "{ny} {vf}"
-ls -R /volume1/tmp/t
+sudo FILEBOT_LICENSE=... ./process ~/samples/movies ~/out TheMovieDB "{ny} {vf}"
 ```
 
-- What's in `output/` is what hopper would place; what's still in
-  `input/` is what hopper would set aside, with any reasons the processor
-  gave in `/volume1/tmp/t/.reasons`. The processor moves your samples, so
-  copy them in again for each try.
-- A script run by `each_file` can be tried on one file the same way:
-  `sudo ./ffmpeg.sh /volume1/tmp/t/input/clip.mkv /volume1/tmp/t/output`.
-- The two folders sit side by side because a tool container mounts the
-  folder they're both in once (as hopper mounts a job folder), so a move
-  between them stays a rename.
-- `sudo` because DSM's `docker` needs it. Tool containers still run as
-  you: `test.sh` takes the user who ran `sudo`.
-
-**`test.sh`** is how this works. Under hopper, `HOPPER_ENABLED` is 1 and
-hopper's variables are set. Run by hand, `_hopper.sh` sources the
-processor's `test.sh`, which sets the same variables to stand-ins:
-
-```bash
-# test.sh (excerpt)
-export HOPPER_USER=${HOPPER_USER:-${SUDO_UID:-$(id -u)}:${SUDO_GID:-$(id -g)}}
-export HOPPER_LABEL=${HOPPER_LABEL:-hopper.job=test}
-export HOPPER_CONTAINER=${HOPPER_CONTAINER:-hopper-test}
-export HOPPER_WORKSPACE=${HOPPER_WORKSPACE:-/tmp/hopper-test-workspace}
-export FILEBOT_LICENSE=${FILEBOT_LICENSE:-}
+```
+== what hopper would do
+  placed      Some Film (2020)/Some Film.mkv (was film.mkv)
+  set aside   sample.mkv: left in the job folder
 ```
 
-Every processor has one, beside its `process`, with the processor's own
-settings in it. Each line keeps a value you give on the command line, so a
-real license or a test image goes there, after `sudo` (which drops your
-environment): `test.sh` is committed, so it never holds a secret. A
-processor run by hand without a `test.sh` says so and stops.
+- Your samples are copied, never changed. One file will do, too.
+- What it finished ends up in the results folder, never over a file that's
+  there. If `process` fails, nothing does.
+- In between, `_simulate.sh` runs `process` in a job folder like hopper's,
+  `.hoppertest`, beside it. It stays until the next run, to look at.
+- `sudo` because DSM's `docker` needs it. `process` still runs as you, as under
+  hopper. Secrets go after `sudo` (which drops your environment), never in a file.
+- A `process` that isn't bash can't load `_simulate.sh`: run
+  `./_simulate.sh SAMPLES OUTPUT [arguments]` instead.
 
 Then try it through a real hopper without placing anything: `hopper dry-run
 --process 'filebot TheMovieDB "{ny} {vf}"' --wait` (the hopper's processor,

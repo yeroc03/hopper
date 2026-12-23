@@ -3,6 +3,20 @@
 What changed in each version, and what to do when upgrading. The docs
 describe the current version only; this is where the older names live.
 
+## 0.15.1: the processor template is a repository
+
+`template/` and `tools/adapter` are gone. A new processor starts from
+[hopper-processor-template](https://github.com/yeroc03/hopper-processor-template) (a step from
+[hopper-postprocessor-template](https://github.com/yeroc03/hopper-postprocessor-template)), whose
+`_simulate.sh` replaces `_hopper.sh` and `test.sh`: `./process SAMPLES OUTPUT` runs one by hand.
+hopper itself runs as before.
+
+When upgrading: nothing. A processor of your own that still carries `_hopper.sh` has its own copy and
+keeps working. `tools/hopper.bash` stays where it is.
+
+For hopper-stack, whose tests stand on `tests/helpers.py`: `TEMPLATE` and `Env.script`'s `"file"`
+kind are gone. It uses neither.
+
 ## 0.15.0: the web UI is hopper-stack
 
 **The web UI has a repository of its own**, [hopper-stack](https://github.com/yeroc03/hopper-stack),

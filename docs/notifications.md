@@ -174,7 +174,7 @@ logged.
 |---|---|---|---|
 | hopper itself: an **alert** | something's wrong with the hopper, not a job: its code can't be put in place (a repository it can't clone, a folder that isn't there), the input folder unreadable or a folder unavailable, another hopper holding the lock, a step gone since, an error in its loop | `hopper movies: can't put the code in place` | warning; an error is a failure |
 | the **notify step** | after each job it's in the steps of, failed ones too | `hopper movies: movies-0017` | success, warning (files left over) or failure |
-| a **processor** | whenever it has something to say (`notify` in `_hopper.sh`) | `hopper movies: what it says` | what it says |
+| a **processor** | whenever it has something to say (`notify` in `_simulate.sh`) | `hopper movies: what it says` | what it says |
 | **you**, or a script of yours | `hopper notify` | `hopper movies: TITLE` | what you say |
 
 Each alert is sent once while its condition lasts, and again if it ends and
@@ -260,7 +260,7 @@ hopper notify --type warning "$HOPPER_JOB" "calibre didn't take 2 books"
 
 ## From a processor
 
-Every processor's `_hopper.sh` (from hopper's `template/`) has a `notify`
+Every processor's `_simulate.sh` (from [hopper-processor-template](https://github.com/yeroc03/hopper-processor-template)) has a `notify`
 that takes the same arguments:
 
 ```bash
@@ -269,14 +269,9 @@ notify --type warning "$release" "two TVDB matches: put the right one in choices
 
 - **Under hopper** it's `hopper notify`: the message goes where the
   hopper's go.
-- **By hand** it's printed instead (`notify (warning): ...`), so a
-  processor still runs on two folders side by side.
+- **By hand** it's printed instead (`notify (warning): ...`).
 - A message that can't be sent never stops the script: it says so in the
   job's log and carries on.
-
-A processor gets `notify` when its `_hopper.sh` is refreshed:
-`tools/adapter PROCESSOR...` copies hopper's into its clone. An older copy
-still works; it just has no `notify`.
 
 ## Secrets
 
@@ -348,7 +343,7 @@ nothing on disk) unless `APPRISE_STORAGE_PATH` is set: `APPRISE_STORAGE_PATH:
   `HOPPER_NAME` and the job's variables).
 - `alerts.py`: hopper's alerts, through `send`.
 - `library/postprocessors/notify/postprocess`: the step, which ends in `hopper notify`.
-- `template/_hopper.sh`: `notify` for processors.
+- The processor template's `_simulate.sh`: `notify` for processors.
 - `Dockerfile`: Apprise in its own venv at `/opt/apprise`, `apprise` on the
   path, the version pinned by `APPRISE_VERSION`. Only in the `hopper`
   image: the web UI sends nothing, and its image has no Apprise.
