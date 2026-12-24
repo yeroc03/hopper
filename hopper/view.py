@@ -32,7 +32,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from . import old
-from .spec import contract, folders, stack
+from .spec import contract, folders, resolved
 from .db import SCHEMA_VERSION, Database, DatabaseError     # a reader says what it can't read with these two
 from .jobs import unescape
 from .model import KIND_DRY, Event, FileState, Job, JobState, Outcome, Pass, job_ref
@@ -168,10 +168,10 @@ def status(h: Hopper, now: Optional[float] = None) -> Data:
 
 
 def config(h: Hopper) -> Optional[Data]:
-    """What it runs with: since when, and the digest (``stack.digest``) that says whether it's
+    """What it runs with: since when, and the digest (``resolved.digest``) that says whether it's
     what somebody meant to deploy. The whole of it is config.json in the data folder."""
     ran = h.db.configs.current()
-    return {"digest": stack.digest(json.loads(ran.item)), "format": ran.format,
+    return {"digest": resolved.digest(json.loads(ran.item)), "format": ran.format,
             "first_used": ran.first_used} if ran else None
 
 

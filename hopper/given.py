@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Dict, List, Mapping, Optional, Set, Tuple
 
 from .config import ConfigError
-from .spec import contract, settings, stack
+from .spec import contract, resolved, settings
 from .spec.contract import ContractError, Hopper
 
 FILE = "config.json"
@@ -56,7 +56,7 @@ def read(env: Mapping[str, str]) -> Given:
     except (OSError, UnicodeDecodeError) as exc:
         raise ConfigError(f"can't read {path}: {exc}") from None
     try:
-        found = stack.read(text)
+        found = resolved.read(text)
         said = _this_one(found, env.get(contract.NAME, "").strip())
     except ContractError as exc:
         raise ConfigError(f"{path}: {exc}") from None
@@ -89,7 +89,7 @@ def apply(given: Given) -> None:
         time.tzset()
 
 
-def _this_one(found: stack.Stack, name: str) -> Hopper:
+def _this_one(found: resolved.Resolved, name: str) -> Hopper:
     """Which of a stack's hoppers this is."""
     if not found.hoppers:
         raise ContractError("there's no hopper in it")

@@ -8,7 +8,7 @@ import unittest
 from helpers import MOVE, Env
 
 from hopper import cli, inbox, view
-from hopper.spec import contract, stack
+from hopper.spec import contract, resolved
 
 
 def run_cli(*argv):
@@ -50,7 +50,7 @@ class ViewTests(unittest.TestCase):
         hopper = contract.read({**{k: v for k, v in self.env.env.items() if k in contract.SHAPE},
                                 "HOPPER_PROCESS": written,
                                 "HOPPER_POSTPROCESS": "cleanup; https://gitea.lan/hopper-postprocessor/print.git x"})
-        self.env.db.configs.started_with(stack.line(stack.item(hopper)), "9.9.9", "")
+        self.env.db.configs.started_with(resolved.line(resolved.item(hopper)), "9.9.9", "")
         self.env.db.configs.in_place("c0de", {"consumes": True, "needs_docker": True, "commits": {
             "https://gitea.lan/hopper-processor/ffmpeg.git@v1": "3f9c2a1"}})
         with view.Hopper(self.env.data) as h:

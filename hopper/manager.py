@@ -52,7 +52,7 @@ from .hasher import Hasher
 from .inventory import Inventory
 from .lifecycle import Lifecycle
 from .model import FileState, JobState
-from .spec import stack
+from .spec import resolved
 
 log = logging.getLogger("hopper")
 
@@ -121,8 +121,8 @@ class Manager:
     def start(self) -> None:
         """Record who we are: for status and the web UI, and for the jobs that run from here on."""
         hopper = given.record(self.told)
-        item = {key: value for key, value in stack.item(hopper).items() if key != "docker"}
-        self.db.configs.started_with(stack.line(item), __version__, self.cfg.process.written)
+        item = {key: value for key, value in resolved.item(hopper).items() if key != "docker"}
+        self.db.configs.started_with(resolved.line(item), __version__, self.cfg.process.written)
         self.db.kv.set("started_at", self.db.now())
         self.db.history.add("started", None, f"hopper {__version__}, {self.cfg.name} watching "
                             f"{self.cfg.input_dir}")
@@ -132,7 +132,7 @@ class Manager:
         # The same, for people and for whoever wants to compare it with what they deployed.
         path = self.cfg.data_dir / given.FILE
         tmp = path.with_name(path.name + ".tmp")
-        tmp.write_text(stack.write(stack.Stack(self.told.stack or self.cfg.name, (hopper,))))
+        tmp.write_text(resolved.write(resolved.Resolved(self.told.stack or self.cfg.name, (hopper,))))
         os.replace(tmp, path)
         log.info("hopper %s (%s) started, watching %s", __version__, self.cfg.name,
                  self.cfg.input_dir)

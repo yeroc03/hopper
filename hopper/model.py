@@ -11,7 +11,7 @@ from dataclasses import dataclass, field, fields, replace
 from functools import cached_property
 from typing import Any, Dict, List, Optional, Tuple
 
-from .spec import contract, stack
+from .spec import contract, resolved
 
 
 class FileState:
@@ -140,7 +140,7 @@ class Ran(Row):
 def hopper_of(item: str, written: str = "") -> contract.Hopper:
     """A hopper from its JSON; written: the word its processor was asked for by. The JSON says
     move whichever of its names was used, and people like to read back what they wrote."""
-    found = stack.hopper(json.loads(item))
+    found = resolved.hopper(json.loads(item))
     if written and found.process is not None:
         runs = contract.Command(found.process.source, found.process.arguments, written)
         found = replace(found, process=runs)

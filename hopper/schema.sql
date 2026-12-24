@@ -23,7 +23,7 @@ CREATE TABLE kv (
 -- job knows for good what it ran with, and which folders it worked in.
 CREATE TABLE configs (
     id         INTEGER PRIMARY KEY,
-    format     INTEGER NOT NULL,                 -- of item: hopper.spec.stack.FORMAT when it was written
+    format     INTEGER NOT NULL,                 -- of item: hopper.spec.resolved.FORMAT when it was written
     item       TEXT NOT NULL,                    -- the hopper, as JSON (docs/stack.md)
     version    TEXT,                             -- hopper's own (NULL: from before schema 4, not known)
     code       TEXT,                             -- the checksum of its processor's folder (NULL: not in place yet)

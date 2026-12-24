@@ -24,7 +24,8 @@ repositories of their own.
 
 What a hopper is lives in `hopper/spec/`, a library shared with hopper-yard
 and hop (a hopper: `contract.py`, where `read(env)` and `environment(hopper)`
-undo each other; a stack of them as JSON: `stack.py`, `docs/stack.md`). The first word of `HOPPER_PROCESS`,
+undo each other; a stack of them as JSON, `docs/stack.md`: `design.py`,
+a `.stack`, and `resolved.py`, a `.json`). The first word of `HOPPER_PROCESS`,
 and of each step of `HOPPER_POSTPROCESS`, is a **source**: a bare word is
 hopper's own (`move`, also `copy`/`cp`/`mv`/`rename`, `all` = `move *` and
 `none` = `move ""`; steps `delete`, `cleanup`, `clash` built in, `notify` in the library;
@@ -123,8 +124,12 @@ hopper/
                   name), reaches(arguments, folder): can a file land there
     manifest.py   hopper.toml: read -> (what it says, what's wrong with it)
     graph.py      Graph(nodes): folders, edges (output, unprocessed), circles, lanes
-    stack.py      Stack <-> JSON: write (canonical), read (strict, says where); item <-> hopper
-                  (one hopper), digest (what two programs compare)
+    resolved.py   Resolved <-> a .json: write (canonical), read (strict, says where); item <-> hopper
+                  (one hopper), digest (what two programs compare); outside and each_hopper, which
+                  design reads with too
+    design.py     Design <-> a .stack: the same JSON as it was designed (variables, unattached_folders,
+                  a hopper with no input, no defaults); a hopper is its dict. resolve(design, an env
+                  file's values) -> Resolved
   given.py      what a hopper is told, once, before anything else looks: read (config.json,
                 references filled in, under the container's variables), apply (to
                 os.environ), record (the hopper as kept: no secret's value)
@@ -401,8 +406,11 @@ shellcheck -x library/postprocessors/notify/postprocess tools/* tests/bin/docker
 - 0.14.0: `hopper/spec/rules.py`, `{num:}` and `{repeat:}`, and the `clash` step (the
   project's `claude/hopper/clash.md`). A step of the owner's changes no files: what does is
   hopper's own.
-- 0.15.0: the web UI is hopper-stack, a repository of its own. Next: hopper-yard writing
-  each hopper's config.json and comparing digests.
+- 0.15.0: the web UI is hopper-stack, a repository of its own.
+- 0.16.0: the `.stack`, a stack as it's designed (`spec/design.py`); `spec/stack.py` is
+  `spec/resolved.py`. The first step of a redesign in which hop reads and writes everything
+  through a `.stack` (the project's `claude/hopper/redesign.md`). Next there: `spec/graph.py`
+  on networkx, the one file that may import it.
 - Then: hints for
   leftovers (design.md's open questions); building and publishing the
   image from Gitea (`REGISTRY`, `PULL_POLICY` in `.env` are ready for it).

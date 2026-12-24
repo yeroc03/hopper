@@ -6,7 +6,7 @@ import helpers
 
 from hopper import config, fsops, given
 from hopper.config import ConfigError
-from hopper.spec import stack
+from hopper.spec import resolved
 
 FILE = {"format": 1, "stack": "media", "hoppers": [{
     "name": "movies", "input": "/volume2/movies/_download", "output": "/volume2/movies/sorted",
@@ -78,12 +78,12 @@ class RecordTests(Case):
     """What a hopper keeps of what it was told: enough to run it again, and no secret."""
 
     def record(self, found):
-        return stack.item(given.record(found))
+        return resolved.item(given.record(found))
 
     def test_what_the_file_said_as_it_said_it(self):
         found = self.read(LICENSE="secret-1", TOKEN="secret-2", HOPPER_GIT_TOKEN="secret-3")
         item = self.record(found)
-        self.assertEqual(item, stack.item(stack.hopper(FILE["hoppers"][0])))
+        self.assertEqual(item, resolved.item(resolved.hopper(FILE["hoppers"][0])))
         self.assertNotIn("secret", json.dumps(item))
 
     def test_a_variable_over_the_file_s_is_kept_by_name(self):

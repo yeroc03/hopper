@@ -3,6 +3,22 @@
 What changed in each version, and what to do when upgrading. The docs
 describe the current version only; this is where the older names live.
 
+## 0.16.0: a stack as it's designed
+
+**A stack's JSON comes in two forms** ([stack](docs/stack.md)). The one there was is a `.json`:
+resolved, with every folder and every default written in. The new one is a `.stack`: the same
+fields, saying only what somebody chose. It can hold variables (`${BOOKS}/sorted`), a hopper that
+has no input yet, and folders nothing uses yet. `hopper.spec.design` reads and writes it, and
+resolves it with an env file's values.
+
+A hopper runs from a `.json`, as before, and refuses a `.stack` by name.
+
+`docker` can hold any key of a hopper's container (`mem_limit`, `labels`), in both forms. It had
+three, and refused the rest.
+
+When upgrading: nothing, for a hopper. For a program that uses the library, `hopper.spec.stack` is
+`hopper.spec.resolved` now, and its `Stack` is `Resolved`; what they do hasn't changed.
+
 ## 0.15.1: the processor template is a repository
 
 `template/` and `tools/adapter` are gone. A new processor starts from

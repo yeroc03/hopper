@@ -1,7 +1,7 @@
 """settings: what tunes a hopper, beside what it is (``contract.SHAPE``).
 
 One table, SETTINGS: each setting's variable, its default, how its value is
-read, and where it sits in a stack's JSON (``stack``). hopper's ``config``
+read, and where it sits in a stack's JSON (``resolved``). hopper's ``config``
 fills its Config from it; hop's ``^base(--quiet 10m)`` is the same table by
 its options; ``docs/parameters.md`` explains each.
 
@@ -116,6 +116,7 @@ SETTINGS = (
 # for repositories, itself, so it can sit in the stack's env file with the other secrets.
 GIT_TOKEN = "HOPPER_GIT_TOKEN"
 SECRETS = (GIT_TOKEN,)
+NO_SECRET = ("PUID", "PGID", "TZ")      # and what's plainly none: who a hopper runs as, and where
 
 BY_VARIABLE: Dict[str, Setting] = {setting.variable: setting for setting in SETTINGS}
 DEFAULTS: Dict[str, Any] = {setting.field: setting.default for setting in SETTINGS}

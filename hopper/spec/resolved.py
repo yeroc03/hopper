@@ -1,11 +1,12 @@
-"""stack: a stack of hoppers as JSON, to hand from one program to another.
+"""resolved: a stack with nothing left to fill in, the form a .json file holds.
 
     {"format": 1, "stack": "media", "hoppers": [{"name": "movies", ...}, ...]}
 
-A stack is its format, its name and its hoppers, and each hopper is all there:
-its folders as absolute paths, every default written in, times in seconds. So
-one can be lifted out and stand alone, and a single hopper's file is the same
-thing with one hopper in it. ``docs/stack.md`` describes each field.
+It's its format, its name and its hoppers, and each hopper is all there: its
+folders as absolute paths, every default written in, times in seconds. So one
+can be lifted out and stand alone, and a single hopper's file, the one it runs
+from, is the same thing with one hopper in it. ``docs/stack.md`` describes each
+field.
 
 ``write`` says the same stack in the same words every time, however it was
 written before: hoppers by name, fields in a fixed order. ``read`` undoes it.
@@ -13,9 +14,9 @@ Read by hand-made JSON's standards, too: only a hopper's name and input are
 needed, the rest is hopper's defaults; anything misspelt or misplaced is an
 error that says where.
 
-What isn't here: how the stack is drawn, its comments, its variables. Those
-belong to the .hop or compose file it's written in. The values of secrets
-aren't either, only references to them (${TOKEN}).
+What isn't here: how the stack was designed, which a .stack says (``design``):
+its variables, what was left to hopper, what isn't finished. The values of
+secrets aren't either, only references to them (${TOKEN}).
 """
 from __future__ import annotations
 
@@ -25,7 +26,7 @@ import json
 import re
 from dataclasses import astuple, dataclass
 from pathlib import PurePosixPath
-from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 from . import contract, folders, settings
 from .contract import Command, ContractError, Hopper
@@ -36,22 +37,23 @@ REFERENCE = re.compile(r"\$\{[^}]*\}")
 
 HOPPER_KEYS = ("name", "input", "output", "unprocessed", "workspace", "preprocess", "process", "postprocess",
                "environment", "docker")
-DOCKER_KEYS = ("image", "data", "env_file")                 # for whoever starts the container
+DOCKER_KEYS = ("image", "data", "env_file")                 # for whoever starts the container, who may add their own
+DESIGNED = ("variables", "unattached_folders")              # what only a .stack has
 
 
 @dataclass(frozen=True)
-class Stack:
+class Resolved:
     name: str
     hoppers: Tuple[Hopper, ...] = ()
 
 
 # -- writing -----------------------------------------------------------------------------------
 
-def write(stack: Stack) -> str:
+def write(stack: Resolved) -> str:
     """The stack as JSON. Raises ContractError if a hopper can't be one."""
     _check_names(stack.name, [hopper.name for hopper in stack.hoppers])
     items = [item(hopper) for hopper in sorted(stack.hoppers, key=lambda hopper: hopper.name)]
-    return _text({"format": FORMAT, "stack": stack.name, "hoppers": items}) + "\n"
+    return as_text({"format": FORMAT, "stack": stack.name, "hoppers": items}) + "\n"
 
 
 def item(hopper: Hopper) -> Dict[str, Any]:
@@ -89,8 +91,13 @@ def _item(hopper: Hopper) -> Dict[str, Any]:
     found["postprocess"] = [{**_command(step), **part(settings.POSTPROCESS)} for step in hopper.postprocess]
     found["environment"] = dict(sorted(environment.items()))
     if hopper.docker:
-        found["docker"] = {key: hopper.docker[key] for key in DOCKER_KEYS if key in hopper.docker}
+        found["docker"] = docker_in_order(hopper.docker)
     return found
+
+
+def docker_in_order(docker: Mapping[str, Any]) -> Dict[str, Any]:
+    """The docker part: hopper's own keys, then the others by name."""
+    return {key: docker[key] for key in [*DOCKER_KEYS, *sorted(set(docker) - set(DOCKER_KEYS))] if key in docker}
 
 
 def line(item: Mapping[str, Any]) -> str:
@@ -127,24 +134,30 @@ def _to_json(setting: settings.Setting, value: Any) -> Any:
     return value * setting.seconds if setting.seconds else value
 
 
-def _text(value: Any, indent: str = "") -> str:
+def as_text(value: Any, indent: str = "") -> str:
     """JSON with a line for each field, and a list of plain values on one line."""
     def plain(one: Any) -> str:
         return json.dumps(one, ensure_ascii=False)
     inside = indent + "  "
     if isinstance(value, dict) and value:
-        lines = [f"{inside}{plain(key)}: {_text(one, inside)}" for key, one in value.items()]
+        lines = [f"{inside}{plain(key)}: {as_text(one, inside)}" for key, one in value.items()]
         return "{\n" + ",\n".join(lines) + f"\n{indent}}}"
     if isinstance(value, list) and any(isinstance(one, (dict, list)) for one in value):
-        return "[\n" + ",\n".join(inside + _text(one, inside) for one in value) + f"\n{indent}]"
+        return "[\n" + ",\n".join(inside + as_text(one, inside) for one in value) + f"\n{indent}]"
     return plain(value)
 
 
 # -- reading -----------------------------------------------------------------------------------
 
-def read(text: str) -> Stack:
+def read(text: str) -> Resolved:
     """A stack from its JSON. Raises ContractError, saying where, for anything that isn't
     one: a misspelt field, a value of the wrong type, one hopper wouldn't take."""
+    content = outside(text, ("format", "stack", "hoppers"))
+    return Resolved(content["stack"], tuple(each_hopper(content, hopper)))
+
+
+def outside(text: str, keys: Sequence[str]) -> Dict[str, Any]:
+    """What a stack's JSON says, all but its hoppers checked. keys are the ones it can have."""
     try:
         content = json.loads(text, object_pairs_hook=_once)
     except json.JSONDecodeError as error:
@@ -156,20 +169,29 @@ def read(text: str) -> Stack:
         raise ContractError(f"format is needed first: {FORMAT} for this one")
     if said != FORMAT:
         raise ContractError(f"it's in format {said}, and this reads format {FORMAT}: use a newer hopper")
-    _check_keys(content, ("format", "stack", "hoppers"))
+    for key in DESIGNED:
+        if key in content and key not in keys:
+            raise ContractError(f"it has {key}, so it's a .stack, as it was designed: a .json is one that's been "
+                                "resolved, with nothing left to fill in")
+    _check_keys(content, keys)
     if not isinstance(content.get("stack"), str):
         raise ContractError("stack is needed: the stack's name")
     if not isinstance(content.get("hoppers"), list):
         raise ContractError("hoppers is a list, of an object for each hopper")
+    return content
+
+
+def each_hopper(content: Mapping[str, Any], read_one: Callable[[Any], Any]) -> List[Any]:
+    """What read_one makes of each hopper's item. An error says which hopper it's in."""
     found = []
     for number, one in enumerate(content["hoppers"], 1):
         called = one.get("name") if isinstance(one, dict) and isinstance(one.get("name"), str) else None
         try:
-            found.append(hopper(one))
+            found.append(read_one(one))
         except ContractError as error:
             raise ContractError(f"{called or f'hopper {number}'}: {error}") from None
-    _check_names(content["stack"], [hopper.name for hopper in found])
-    return Stack(content["stack"], tuple(found))
+    _check_names(content["stack"], [one["name"] for one in content["hoppers"]])
+    return found
 
 
 def _once(pairs: Sequence[Tuple[str, Any]]) -> Dict[str, Any]:
@@ -226,9 +248,12 @@ def hopper(one: Any) -> Hopper:
         _check_variable(name, value, "environment: ")
         given[name] = value
     docker = _object(one, "docker")
-    _check_keys(docker, DOCKER_KEYS, "docker: ")
+    for key in docker:                                      # any key of the container's will do, but not a slip of the pen
+        if key not in DOCKER_KEYS and difflib.get_close_matches(key, DOCKER_KEYS, n=1, cutoff=0.8):
+            _check_keys({key: None}, DOCKER_KEYS, "docker: ")
     return Hopper(paths["name"], paths["input"], paths["output"], paths["unprocessed"], paths["workspace"],
-                  process, steps, given, {key: _string(docker, key, "docker: ") or "" for key in docker})
+                  process, steps, given, {key: (_string(docker, key, "docker: ") or "") if key in DOCKER_KEYS else value
+                                          for key, value in docker.items()})
 
 
 WORDS = ("kind", "location", "name", "arguments")           # a processor's or a step's, beside its limits

@@ -7,9 +7,9 @@ import unittest
 import helpers
 
 from hopper import config
-from hopper.spec import contract, settings, stack
+from hopper.spec import contract, resolved, settings
 from hopper.spec.contract import Command, ContractError, Hopper, Source
-from hopper.spec.stack import Stack
+from hopper.spec.resolved import Resolved
 
 assert helpers.REPO.is_dir()            # importing it puts the repository on the path
 FILEBOT = "https://gitea.home.lan/hopper-processor/filebot.git"
@@ -84,7 +84,7 @@ WRITTEN = """{
 
 class WriteTests(unittest.TestCase):
     def test_the_whole_of_it(self):
-        text = stack.write(Stack("media", (TAKE, MOVIES)))              # by name, whatever the order
+        text = resolved.write(Resolved("media", (TAKE, MOVIES)))              # by name, whatever the order
         self.assertTrue(text.startswith(WRITTEN), text)
         take = json.loads(text)["hoppers"][1]
         self.assertEqual(take["process"], {"kind": "standard", "name": "move", "arguments": [],
@@ -96,7 +96,7 @@ class WriteTests(unittest.TestCase):
 
     def test_other_spellings_of_the_same_hopper_are_the_same_json(self):
         def text(**more):
-            return stack.write(Stack("s", (Hopper("a", "/v/in", **more),)))
+            return resolved.write(Resolved("s", (Hopper("a", "/v/in", **more),)))
         plain = text()
         self.assertEqual(text(output="processed", process=contract.read_process("copy")), plain)
         self.assertEqual(text(output="/v/processed", workspace="/v/.hopper/a"), plain)
@@ -107,19 +107,19 @@ class WriteTests(unittest.TestCase):
 
     def test_a_path_is_the_same_path_with_a_slash_after_it(self):
         def text(**more):
-            return stack.write(Stack("s", (Hopper("a", **more),)))
+            return resolved.write(Resolved("s", (Hopper("a", **more),)))
         plain = text(input="/v/in", output="/v/out", unprocessed="/v/rest", workspace="/v/.hopper/a")
         self.assertEqual(text(input="/v/in/", output="/v//out/", unprocessed="rest/", workspace="/v/.hopper/a/"), plain)
         self.assertNotIn("workspace", plain)
 
     def test_a_workspace_is_said_only_when_it_s_somewhere_else(self):
-        item = json.loads(stack.write(Stack("s", (Hopper("a", "/v/in", workspace="/v/work/a"),))))["hoppers"][0]
+        item = json.loads(resolved.write(Resolved("s", (Hopper("a", "/v/in", workspace="/v/work/a"),))))["hoppers"][0]
         self.assertEqual(item["workspace"], "/v/work/a")
         self.assertEqual(list(item)[:5], ["name", "input", "output", "unprocessed", "workspace"])
-        self.assertNotIn("workspace", json.loads(stack.write(Stack("s", (TAKE,))))["hoppers"][0])
+        self.assertNotIn("workspace", json.loads(resolved.write(Resolved("s", (TAKE,))))["hoppers"][0])
 
     def test_where_things_are_in_the_container_is_environment(self):
-        item = json.loads(stack.write(Stack("s", (Hopper("a", "/v/in", settings={"HOPPER_DATA_DIR": "/d"}),))))
+        item = json.loads(resolved.write(Resolved("s", (Hopper("a", "/v/in", settings={"HOPPER_DATA_DIR": "/d"}),))))
         self.assertEqual(item["hoppers"][0]["environment"], {"HOPPER_DATA_DIR": "/d"})
 
     def test_what_can_t_be_written(self):
@@ -129,13 +129,13 @@ class WriteTests(unittest.TestCase):
                              ((Hopper("a", "/in", settings={"HOPPER_QUIET": "1"}),), "a: HOPPER_QUIET "),
                              ((Hopper("a", "/in", settings={"HOPPER_GIT_TOKEN": "abc"}),), "secret")):
             with self.assertRaisesRegex(ContractError, why):
-                stack.write(Stack("s", hoppers))
+                resolved.write(Resolved("s", hoppers))
 
     def test_a_digest_is_the_hopper_s_not_its_container_s(self):
         """Two programs that write the same hopper get the same digest; the image it runs from,
         and how it was spelt, don't change it."""
         def digest(**more):
-            return stack.digest(stack.item(Hopper("a", "/v/in", **more)))
+            return resolved.digest(resolved.item(Hopper("a", "/v/in", **more)))
         plain = digest()
         self.assertRegex(plain, "^[0-9a-f]{64}$")
         self.assertEqual(digest(docker={"image": "hopper:9", "env_file": "x.env"}), plain)
@@ -154,12 +154,12 @@ class ReadTests(unittest.TestCase):
         return {"name": "a", "input": "/v/in", **more}
 
     def read(self, *items, **top):
-        return stack.read(json.dumps({"format": 1, "stack": "s", "hoppers": list(items), **top}))
+        return resolved.read(json.dumps({"format": 1, "stack": "s", "hoppers": list(items), **top}))
 
     def test_what_s_written_reads_back_and_writes_the_same(self):
-        text = stack.write(Stack("media", (TAKE, MOVIES)))
-        back = stack.read(text)
-        self.assertEqual(stack.write(back), text)
+        text = resolved.write(Resolved("media", (TAKE, MOVIES)))
+        back = resolved.read(text)
+        self.assertEqual(resolved.write(back), text)
         movies, take = back.hoppers
         self.assertEqual((movies.process, movies.postprocess), (MOVIES.process, MOVIES.postprocess))
         self.assertEqual(movies.docker, MOVIES.docker)
@@ -168,7 +168,7 @@ class ReadTests(unittest.TestCase):
         """Through JSON and back, hopper's own Config is the same."""
         for given in (MOVIES, TAKE, Hopper("a", "/v/in", process=contract.read_process("none"), workspace="w",
                                            settings={"HOPPER_FIRST_SCAN": "all", "HOPPER_PROCESS_TIMEOUT_MINUTES": "0"})):
-            back, = stack.read(stack.write(Stack("s", (given,)))).hoppers
+            back, = resolved.read(resolved.write(Resolved("s", (given,)))).hoppers
             def runs(h):
                 env = {k: v for k, v in contract.environment(h).items() if k.startswith("HOPPER_")}
                 found = vars(config.load(env)).copy()
@@ -179,7 +179,7 @@ class ReadTests(unittest.TestCase):
 
     def test_a_hopper_by_hand_needs_only_a_name_and_an_input(self):
         found = self.read(self.item())
-        self.assertEqual(stack.write(found), stack.write(Stack("s", (Hopper("a", "/v/in"),))))
+        self.assertEqual(resolved.write(found), resolved.write(Resolved("s", (Hopper("a", "/v/in"),))))
         self.assertEqual(self.read(self.item(output="sorted")).hoppers[0].output, "sorted")
 
     def test_a_standard_one_by_name_the_others_by_location(self):
@@ -214,7 +214,7 @@ class ReadTests(unittest.TestCase):
                 ([self.item(postprocess=step)], "postprocess is a list"),
                 ([self.item(environment={"HOPPER_MAX_FILES": "5"})], "environment: HOPPER_MAX_FILES.*preprocess"),
                 ([self.item(environment={"TZ": 5})], "environment: TZ is text"),
-                ([self.item(docker={"ports": "x"})], "docker: 'ports'"),
+                ([self.item(docker={"imgae": "x"})], "docker: 'imgae'.*did you mean image"),
                 ([self.item(input=5)], "a: input is text"), ([{"name": "a"}], "a: .*input"), ([{"input": "/x"}], "hopper 1: .*name"),
                 ([self.item(), self.item()], "two hoppers are called a"), (["a"], "hopper 1: a hopper is an object")):
             with self.assertRaisesRegex(ContractError, why, msg=items):
@@ -228,11 +228,11 @@ class ReadTests(unittest.TestCase):
                           ('{"format": 1, "stack": "s", "hoppers": [], "x": 1}', "'x'"),
                           ('{"format": true, "stack": "s", "hoppers": []}', "format")):
             with self.assertRaisesRegex(ContractError, why, msg=text):
-                stack.read(text)
+                resolved.read(text)
 
     def test_a_damaged_one_is_refused_or_runs_never_a_crash(self):
         dice = random.Random(7)
-        good = json.loads(stack.write(Stack("media", (TAKE, MOVIES))))
+        good = json.loads(resolved.write(Resolved("media", (TAKE, MOVIES))))
         junk = [None, True, 0, -1, 7, 1.5, "", "x", "/x", "$X", [], ["x"], [1], [[]], {}, {"kind": "git"}]
 
         def places(value):
@@ -253,15 +253,15 @@ class ReadTests(unittest.TestCase):
                 else:
                     holder[key] = dice.choice(junk)
             try:
-                found = stack.read(json.dumps(damaged))
+                found = resolved.read(json.dumps(damaged))
             except ContractError:
                 refused += 1
                 continue
             try:
-                again = stack.write(found)
+                again = resolved.write(found)
             except ContractError:                           # a path that isn't absolute: said when written
                 continue
-            self.assertEqual(stack.write(stack.read(again)), again)
+            self.assertEqual(resolved.write(resolved.read(again)), again)
             for hopper in found.hoppers:
                 config.load({k: v for k, v in contract.environment(hopper).items() if k.startswith("HOPPER_")})
         self.assertGreater(refused, 1000)

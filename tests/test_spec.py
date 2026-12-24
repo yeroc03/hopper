@@ -1,5 +1,5 @@
 """The spec library: that it stands on its own, and its small parts (settings, folders,
-move's rules, hopper.toml). The graph is in test_graph.py, the JSON in test_stack.py."""
+move's rules, hopper.toml). The graph is in test_graph.py, the JSON in test_resolved.py."""
 import ast
 import random
 import sys
