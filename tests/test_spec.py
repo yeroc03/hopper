@@ -95,6 +95,11 @@ class FolderTests(unittest.TestCase):
         fed = folders.chain_folder(share, "media", "movies")
         self.assertEqual(folders.resolve(hopper(fed)).workspace, f"{share}/.hopper/movies")
 
+    def test_the_share_it_s_in(self):
+        for path, share in {"/volume2/movies/_download": "/volume2/movies", "/volume2/movies": "/volume2/movies", "/volume2": "/volume2",
+                            "/srv/media/in": "/srv", "//srv/x": "/srv", "/": "/", "${MOVIES}/in": None, "in": None}.items():
+            self.assertEqual(folders.share(path), share, path)
+
     def test_whose_chain_folder_it_is(self):
         self.assertEqual(folders.chain("/volume2/tv/.hopperstack/media/anime"), ("media", "anime"))
         self.assertEqual(folders.chain("/volume2/tv/.hopperstack/media"), ("media", None))   # a splitter's output

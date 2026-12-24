@@ -146,6 +146,21 @@ class AskTests(unittest.TestCase):
         self.assertEqual(graph.filling(found, "/volume2/books/sorted"), ["pdfs", "epubs"])
         self.assertEqual(graph.setting_aside(found, "/volume2/books/_unsorted"), ["sort", "pdfs"])
 
+    def test_a_hopper_s_folders(self):
+        """A splitter has a line to each folder it fills, and one output."""
+        found = graph.to_graph(BOOKS)
+        self.assertEqual([graph.input_of(found, "sort"), graph.exit_of(found, "sort", graph.OUTPUT), graph.exit_of(found, "sort", graph.UNPROCESSED)],
+                         ["/volume2/books/_download", "/volume2/books/.hopperstack/books", "/volume2/books/_unsorted"])
+        bare = opened(item("a"))
+        self.assertEqual([graph.input_of(bare, "a"), graph.exit_of(bare, "a", graph.OUTPUT)], [None, None])
+
+    def test_what_a_hopper_runs(self):
+        found = graph.to_graph(BOOKS)
+        self.assertEqual([graph.runs(found, name).name for name in ("sort", "pdfs", "epubs")], ["move", "move", "topdf"])
+        self.assertEqual(graph.runs(found, "sort").arguments[:2], ("*.pdf", "pdfs/{name}"))
+        odd = opened(item("a", process={"kind": "git", "location": "${WHERE}"}), item("b", process={"kind": "path", "location": "/dev/x@y"}))
+        self.assertEqual([graph.runs(odd, name).source.kind for name in "ab"], ["git", "path"])
+
     def test_circles_once_each_from_the_first_name(self):
         found = opened(item("b", "/v/2", "/v/1"), item("a", "/v/1", "/v/2"), item("c", "/v/3", "/v/3"), item("d", "/v/4", "/v/5"))
         self.assertEqual(graph.circles(found), [["a", "b"], ["c"]])

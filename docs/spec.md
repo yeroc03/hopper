@@ -210,6 +210,7 @@ Where a hopper's folders are. Paths are only text here: nothing looks them up.
 |---|---|
 | `folders.resolve(hopper)` | its four folders with every default filled in: a `Folders`, with `input`, `output`, `unprocessed` and `workspace` |
 | `folders.base(input)` | the folder its relative ones are in |
+| `folders.share(path)` | the share a path is in: `/volume2/movies` on a Synology, anywhere else its first folder, as a path can't say where a disk is mounted. `None` for one that begins with a variable |
 | `folders.chain_folder(where, stack, taker)` | the folder between two hoppers, by the rule in [stack.md](stack.md#the-folders-between-hoppers). Without a taker, a splitter's output |
 | `folders.chain(path)` | the other way: whose folder a path is, or `None` |
 
@@ -312,6 +313,8 @@ True
 | `graph.write(found)` | the text of a [`.graph`](#a-graphs-file) |
 | `graph.hopper_id(name)` | a hopper's node: `#pdfs`. A folder's is its path |
 | `graph.hoppers(found)` | the hoppers' names |
+| `graph.runs(found, name)` | what a hopper runs, as a `Command` |
+| `graph.input_of(found, name)`, `graph.exit_of(found, name, exit)` | the folder a hopper watches, and the one that is its `output` or its `unprocessed` |
 | `graph.watching(found, folder)`, `graph.filling(found, folder)`, `graph.setting_aside(found, folder)` | the hoppers that watch a folder, that put what they made in it, and that put there what they couldn't place |
 | `graph.feeds(found)` | which hopper feeds which, as a networkx `DiGraph` of their names |
 | `graph.circles(found)` | hoppers that feed each other in a ring, where a file could go round for ever |

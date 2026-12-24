@@ -24,6 +24,7 @@ Paths are text here, never looked up. One can begin with a compose variable
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import Optional, Tuple
@@ -32,6 +33,8 @@ from .contract import Hopper
 
 STACK_FOLDER = ".hopperstack"           # in each share: the folders between hoppers, by stack
 WORKSPACE_FOLDER = ".hopper"            # in each share: hoppers' workspaces, by name
+
+VOLUME = re.compile(r"volume\d+")       # a Synology's disks: the folders in one are its shares
 
 OUTPUT = "processed"                    # what they're called when they aren't given
 UNPROCESSED = "_unprocessed"
@@ -76,6 +79,16 @@ def base(watched: str) -> str:
 
 def is_absolute(path: str) -> bool:
     return path.startswith(("/", "$"))
+
+
+def share(path: str) -> Optional[str]:
+    """The share a path is in, as far as a path can say: /volume2/movies on a Synology. Anywhere else
+    there's no telling where a disk is mounted, so it's the first folder (/srv). None when even
+    that can't be told: it begins with a variable."""
+    if not path.startswith("/"):
+        return None
+    parts = [part for part in path.split("/") if part]
+    return "/" + "/".join(parts[:2 if parts and VOLUME.fullmatch(parts[0]) else 1])
 
 
 def chain_folder(where: str, stack: str, taker: Optional[str] = None) -> str:

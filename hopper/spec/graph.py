@@ -111,10 +111,18 @@ def _fan_out(found: Graph, known: Mapping[str, Optional[str]]) -> None:
 
 def _routes(item: Mapping[str, Any], known: Mapping[str, Optional[str]]) -> Optional[Routes]:
     """Where hopper's own move puts files; None for another processor, which nobody can tell."""
-    runs = item.get("process") or {"kind": contract.STANDARD, "name": contract.MOVE}
-    if runs["kind"] != contract.STANDARD:
-        return None
-    return Routes(contract.process_command([runs["name"], *fill(runs.get("arguments", []), known)]).arguments)
+    command = _command(fill(item.get("process"), known))
+    return Routes(command.arguments) if command.source.kind == contract.STANDARD else None
+
+
+def _command(said: Optional[Mapping[str, Any]]) -> contract.Command:
+    """A process of a .stack, as hopper reads it. Without one, hopper runs move."""
+    said = said or {"kind": contract.STANDARD, "name": contract.MOVE}
+    arguments = said.get("arguments", [])
+    if said["kind"] == contract.STANDARD:
+        return contract.process_command([said["name"], *arguments])
+    where = contract.split_address(said["location"]) if said["kind"] == contract.GIT else (said["location"],)
+    return contract.Command(contract.Source(said["kind"], *where), tuple(arguments))
 
 
 def to_design(found: Graph) -> Design:
@@ -127,11 +135,10 @@ def to_design(found: Graph) -> Design:
         for folder, _, line in found.in_edges(me, data=True):
             item["input"] = written(folder, line)
         for exit in EXITS:
-            lines = [(folder, line) for _, folder, line in found.out_edges(me, data=True) if line["exit"] == exit]
-            if lines:
-                folder, line = min(lines, key=lambda one: len(PurePosixPath(one[0]).parts))     # a splitter's others are inside it
-                if not line.get("default"):
-                    item[exit] = written(folder, line)
+            folder = exit_of(found, item["name"], exit)
+            line = next((line for line in found.get_edge_data(me, folder, default={}).values() if line["exit"] == exit), {"default": True})
+            if not line.get("default"):
+                item[exit] = written(folder, line)
         hoppers.append(item)
     alone = tuple(found.nodes[node]["written"] for node in nx.isolates(found) if found.nodes[node]["kind"] == "folder")
     return Design(found.graph["stack"], tuple(hoppers), dict(found.graph["variables"]), alone)
@@ -142,6 +149,23 @@ def to_design(found: Graph) -> Design:
 def hoppers(found: Graph) -> List[str]:
     """The names of the hoppers in it."""
     return [at["hopper"]["name"] for _, at in found.nodes(data=True) if at["kind"] == "hopper"]
+
+
+def runs(found: Graph, name: str) -> contract.Command:
+    """What a hopper runs, and its arguments, as hopper reads them. Variables stay by name."""
+    return _command(found.nodes[hopper_id(name)]["hopper"].get("process"))
+
+
+def input_of(found: Graph, name: str) -> Optional[str]:
+    """The folder a hopper watches."""
+    return next(iter(found.predecessors(hopper_id(name))), None)
+
+
+def exit_of(found: Graph, name: str, exit: str) -> Optional[str]:
+    """The folder that is a hopper's output or its unprocessed folder. A splitter has a line to every
+    folder it fills; this is the one they're all in."""
+    lines = [folder for _, folder, line in found.out_edges(hopper_id(name), data=True) if line["exit"] == exit]
+    return min(lines, key=lambda folder: len(PurePosixPath(folder).parts), default=None)
 
 
 def watching(found: Graph, folder: str) -> List[str]:
