@@ -115,7 +115,7 @@ only through `db.py`.
 
 | Module | Responsible for |
 |---|---|
-| `spec` | what a hopper and a stack are ([the spec](spec.md)), shared with hopper-yard and hop; no disk, no Docker, nothing else of hopper's. `contract`: a hopper, read from its environment and written back. `settings`: what tunes it, and every default. `folders`: where its folders are. `rules`: globs and templates. `move`: where move's rules can put files. `manifest`: `hopper.toml`. `graph`: how hoppers join. `resolved`: a stack as JSON, with nothing left to fill in ([stack](stack.md)) |
+| `spec` | what a hopper and a stack are ([the spec](spec.md)), shared with hopper-yard and hop; no disk, no Docker, nothing else of hopper's. `contract`: a hopper, read from its environment and written back. `settings`: what tunes it, and every default. `folders`: where its folders are. `rules`: globs and templates. `move`: where move's rules can put files. `manifest`: `hopper.toml`. `graph`: how hoppers join. `design`: a stack as it's designed, a `.stack`, and the way from it to `resolved`: one with nothing left to fill in, a `.json` ([stack](stack.md)) |
 | `given` | what a hopper is told: its `config.json`, if it has one, under the container's variables; and what's kept of that, with no secret in it |
 | `config` | the environment into one `Config`, the spec's hopper as it runs; unknown `HOPPER_` variables are errors |
 | `user` | starting as root: the links, the data folder, then becoming PUID:PGID |

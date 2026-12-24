@@ -167,7 +167,7 @@ Rarely changed: these are the mount points of section 3.
 
 ### A file instead of variables
 
-Everything above can come from a file: a [stack as JSON](stack.md) with this
+Everything above can come from a file: a [stack as JSON](stack.md), resolved, with this
 hopper in it, at `/config/config.json`. Mount a folder that holds it:
 
 ```yaml

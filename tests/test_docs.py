@@ -9,7 +9,7 @@ from dataclasses import fields
 
 import helpers
 
-from hopper.spec import contract, folders, graph, move, resolved, settings
+from hopper.spec import contract, design, folders, graph, move, resolved, settings
 
 DOCS = helpers.REPO / "docs"
 MODULES = sorted(path.stem for path in (helpers.REPO / "hopper" / "spec").glob("*.py") if path.stem != "__init__")
@@ -46,7 +46,7 @@ class StackPageTests(unittest.TestCase):
 
     def test_every_field_has_its_row_in_order(self):
         limits = [setting.key for setting in settings.of(settings.PROCESS)]
-        for heading, known in (("The stack", ("format", "stack", "hoppers")), ("A hopper", resolved.HOPPER_KEYS),
+        for heading, known in (("The stack", design.KEYS), ("A hopper", resolved.HOPPER_KEYS),
                                ("`docker`", resolved.DOCKER_KEYS),
                                ("`process` and `postprocess`", ("kind", "name", "location", "arguments", *limits))):
             self.assertEqual(list(rows("stack.md", heading)), list(known), heading)
@@ -77,6 +77,9 @@ class StackPageTests(unittest.TestCase):
     def test_the_examples_are_stacks(self):
         whole = [block for block in blocks("stack.md", "json") if '"format"' in block]
         self.assertGreaterEqual(len(whole), 2)
+        designed = [block for block in whole if '"variables"' in block]
+        self.assertEqual([design.write(design.read(block)) for block in designed], designed)
+        whole = [block for block in whole if block not in designed]
         for block in whole:
             resolved.read(block)
         full = [block for block in whole if '"preprocess"' in block]
@@ -94,9 +97,10 @@ class StackPageTests(unittest.TestCase):
         wrong = re.findall(r"^\| `(\".*?)` \| `(.*?)` \|$", table, re.MULTILINE)
         self.assertGreaterEqual(len(wrong), 6)
         for piece, why in wrong:
+            variables, read = ('"variables": {"BOOKS": "/volume2/books"}, ', design.read) if "${" in piece else ("", resolved.read)
             item = '{"name": "movies", "input": "/v/in", %s}' % piece
             with self.assertRaises(contract.ContractError, msg=piece) as refused:
-                resolved.read('{"format": 1, "stack": "s", "hoppers": [%s]}' % item)
+                read('{"format": 1, "stack": "s", %s"hoppers": [%s]}' % (variables, item))
             self.assertEqual(str(refused.exception), f"movies: {why}")
 
 
@@ -116,7 +120,7 @@ class SpecPageTests(unittest.TestCase):
             section("spec.md", f"`{name}`")
 
     def test_every_structure_has_its_fields(self):
-        for kind in (contract.Hopper, contract.Command, contract.Source, resolved.Resolved, settings.Setting):
+        for kind in (contract.Hopper, contract.Command, contract.Source, resolved.Resolved, design.Design, settings.Setting):
             self.assertEqual(list(rows("spec.md", f"`{kind.__name__}`")), [f.name for f in fields(kind)], kind.__name__)
         for module, kinds in ((folders, (folders.Folders,)), (move, (move.Rule,)),
                               (graph, (graph.Node, graph.Edge, graph.Folder, graph.Lane))):

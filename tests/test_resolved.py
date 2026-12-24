@@ -214,7 +214,7 @@ class ReadTests(unittest.TestCase):
                 ([self.item(postprocess=step)], "postprocess is a list"),
                 ([self.item(environment={"HOPPER_MAX_FILES": "5"})], "environment: HOPPER_MAX_FILES.*preprocess"),
                 ([self.item(environment={"TZ": 5})], "environment: TZ is text"),
-                ([self.item(docker={"ports": "x"})], "docker: 'ports'"),
+                ([self.item(docker={"imgae": "x"})], "docker: 'imgae'.*did you mean image"),
                 ([self.item(input=5)], "a: input is text"), ([{"name": "a"}], "a: .*input"), ([{"input": "/x"}], "hopper 1: .*name"),
                 ([self.item(), self.item()], "two hoppers are called a"), (["a"], "hopper 1: a hopper is an object")):
             with self.assertRaisesRegex(ContractError, why, msg=items):

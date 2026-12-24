@@ -3,13 +3,28 @@
 A stack is hoppers that belong together: one compose file, one web UI. This is
 the form one program hands it to another in: hop, hopper-yard, or a script of
 your own. It isn't how you'd usually write one (that's a `.hop` or a compose
-file). A hopper can also be run from one: put it at `/config/config.json`
+file).
+
+It comes in two forms, with the same fields:
+
+| | `.stack`, as it's designed | `.json`, resolved |
+|---|---|---|
+| a folder | `${BOOKS}/sorted` | `/volume2/books/sorted` |
+| a setting nobody chose | isn't there | is there, at hopper's default |
+| a hopper that isn't finished, a folder nothing uses yet | can be in it | can't |
+| to use it, you need | its env file, for the variables' values | nothing else |
+| it's for | keeping, changing, drawing | running a hopper, comparing two stacks |
+
+An env file's values make a `.json` of a `.stack` ([resolving](#resolving)). A
+hopper can be run from a `.json`: put it at `/config/config.json`
 ([a file instead of variables](parameters.md#a-file-instead-of-variables)).
 
-This page is the JSON, field by field. [The spec](spec.md) is the ideas behind it,
+This page is both, field by field. [The spec](spec.md) is the ideas behind them,
 and the same thing in Python.
 
 - [Its shape](#its-shape)
+- [A stack as it's designed](#a-stack-as-its-designed): [variables](#variables),
+  [what isn't finished](#what-isnt-finished), [resolving](#resolving)
 - [The smallest one](#the-smallest-one), and [one written in full](#one-written-in-full)
 - [The fields](#the-fields)
 - [What's refused](#whats-refused)
@@ -22,6 +37,7 @@ and the same thing in Python.
 {
   "format": 1,               the version of this form
   "stack": "movies",         the stack's name
+  "variables":   {...}       the names its folders and settings use   (.stack only)
   "hoppers": [               an object for each hopper
     {
       "name"                 who it is
@@ -35,12 +51,97 @@ and the same thing in Python.
       "environment" {...}    variables for the code it runs
       "docker"      {...}    for whoever starts its container
     }
-  ]
+  ],
+  "unattached_folders" [...] folders no hopper uses yet               (.stack only)
 }
 ```
 
 Nothing in it says which hopper feeds which. That's worked out from the folders
 ([how they join](#how-they-join)).
+
+## A stack as it's designed
+
+This is a `.stack`. It says what somebody chose, in the words they chose:
+
+```json
+{
+  "format": 1,
+  "stack": "books",
+  "variables": {
+    "BOOKS": "/volume2/books",
+    "PROCESSORS": null
+  },
+  "hoppers": [
+    {
+      "name": "covers",
+      "output": "${BOOKS}/covers"
+    },
+    {
+      "name": "pdfs",
+      "input": "${BOOKS}/_download",
+      "output": "${BOOKS}/sorted",
+      "preprocess": {
+        "quiet_seconds": 300
+      },
+      "process": {
+        "kind": "git",
+        "location": "${PROCESSORS}/topdf.git@v1",
+        "arguments": ["--sizes", "echo $B ${file%.*}"]
+      },
+      "environment": {
+        "TOPDF_KEY": "${TOPDF_KEY}"
+      }
+    }
+  ],
+  "unattached_folders": ["${BOOKS}/receipts"]
+}
+```
+
+### Variables
+
+`variables` lists the names, each with the value it has when the env file gives it
+none. `null` means the env file has to give one.
+
+**Only a name in that list is a variable.** Any other `$` is text, so the shell
+command among `pdfs`'s arguments stays as it is, and nothing ever has to be doubled.
+A folder or a `location` is the exception: one with a `${NAME}` in it that isn't
+listed is a mistake, and refused.
+
+A variable can stand for any value: a folder or the start of one, an address, an
+argument, a setting. For a number it's in quotes (`"quiet_seconds": "${QUIET}"`), and
+has to turn out to be one.
+
+`environment` is different. hopper fills in the names there itself, from its
+container's own variables, so any `${NAME}` is one, listed or not.
+
+### What isn't finished
+
+- **A hopper without an `input`**, like `covers`, is one nobody has said the input of
+  yet. It's the only field besides `name` that has no default.
+- **`unattached_folders`** are folders somebody means to use. When a hopper uses one it
+  leaves the list, since the hopper says it.
+
+### Resolving
+
+Resolving puts the env file's values in, writes the defaults in, and makes every folder
+absolute. An empty value in the env file counts as none, so the default is used.
+
+| In a `.stack` | Resolved |
+|---|---|
+| a variable in a folder, `process`, `postprocess` or `preprocess` | its value |
+| a variable in `environment` | its name still, if the env file gives it a value; its default if not. `PUID`, `PGID` and `TZ` get their values |
+| a variable in `docker` | its value in `image`, `data` and `env_file`; elsewhere, as in `environment` |
+| `unattached_folders` | gone: nothing runs with them |
+| a hopper without an `input` | an error, that names it |
+| a variable that has no value | an error, that names every one |
+
+A value from the env file stays out of `environment` because it may be a secret, and
+only you know which are. **An argument is no place for a secret**: its value is filled
+in, and hopper shows arguments in its web page and its logs.
+
+A `.json` is a `.stack` that has nothing to fill in, so whatever reads a `.stack` reads
+both. The other way round a `.stack` is refused, so a file that ends in `.json` can be
+trusted.
 
 ## The smallest one
 
@@ -156,16 +257,18 @@ an error. "Variable" is the setting it is in a hopper's environment, which
 |---|---|---|---|
 | `format` | number | **needed** | `1`. It goes up when this form changes, and a reader refuses any number but its own |
 | `stack` | text | **needed** | the stack's name: lower-case letters, digits, `-` and `_`, starting with a letter or digit |
+| `variables` | object of text | none | only in a `.stack`: each [variable](#variables)'s name, and its value when the env file has none, or `null` |
 | `hoppers` | list of objects | **needed** | the hoppers, each with a name of its own. It can be empty |
+| `unattached_folders` | list of paths | none | only in a `.stack`: [folders no hopper uses yet](#what-isnt-finished) |
 
-A single hopper's file is the same three fields, with one hopper in the list.
+A single hopper's file is the same, with one hopper in the list.
 
 ### A hopper
 
 | Field | Type | Left out | Variable | Is |
 |---|---|---|---|---|
 | `name` | text | **needed** | `HOPPER_NAME` | its name: as a stack's, at most 32 characters, and not `job`, `dry` or anything ending in `-dry` |
-| `input` | path | **needed** | `HOPPER_INPUT` | the folder it watches. Always absolute |
+| `input` | path | **needed**, though a `.stack` can do without for now | `HOPPER_INPUT` | the folder it watches. Always absolute |
 | `output` | path | `processed` | `HOPPER_OUTPUT` | where finished files go |
 | `unprocessed` | path | `_unprocessed` | `HOPPER_UNPROCESSED` | where what a job couldn't place goes, raw |
 | `workspace` | path | `.hopper/<name>` | `HOPPER_WORKSPACE` | job folders while they run, and what a processor keeps between jobs |
@@ -173,12 +276,12 @@ A single hopper's file is the same three fields, with one hopper in the list.
 | `process` | object | `move` | `HOPPER_PROCESS` | [the processor it runs](#process-and-postprocess) |
 | `postprocess` | list of objects | no steps | `HOPPER_POSTPROCESS` | [the steps after it](#process-and-postprocess), in the order they run |
 | `environment` | object of text | none | each its own | [variables for what it runs](#environment) |
-| `docker` | object of text | none | | [for whoever starts its container](#docker) |
+| `docker` | object | none | | [for whoever starts its container](#docker) |
 
 A **path** written by hand can be relative: it's then beside the input, so with
 `"input": "/volume2/movies/_download"`, `"output": "sorted"` is
-`/volume2/movies/sorted`. A program writes it absolute. There are no variables in
-one (`${MOVIES}/sorted`): the JSON has the values.
+`/volume2/movies/sorted`. In a `.json` a program writes it absolute, and there are no
+variables in one (`${MOVIES}/sorted`): it has the values.
 
 ### `preprocess`
 
@@ -266,6 +369,11 @@ looks at it. All of it is optional.
 | `data` | the folder on the NAS that hoppers' data folders are in: `/volume1/docker/hopper`, where this one's is `<stack>/<name>/data` |
 | `env_file` | the file the references in `environment` are filled in from: `stack.env` |
 
+Any other key is the container's own (`"mem_limit": "512m"`, `"labels": {...}`), named and
+written as compose has it, and kept as it is. The line between the two: what changes what
+happens to a file has a field of its own, and what only changes how the container runs
+goes here.
+
 ## What's refused
 
 A field that's misspelt, misplaced or of the wrong type is an error, never
@@ -283,24 +391,38 @@ these say `movies: ` and then:
 | `"environment": {"PUID": 1026}` | `environment: PUID is text, in quotes, not 1026` |
 | `"environment": {"HOPPER_MAX_FILES": "25"}` | `environment: HOPPER_MAX_FILES belongs in preprocess, as max_files` |
 
+In a `.stack`, besides (this one's `variables` are `{"BOOKS": "/volume2/books"}`):
+
+| In a hopper of a `.stack` | The error |
+|---|---|
+| `"output": "${BOKS}/sorted"` | `output: ${BOKS} isn't one of its variables (BOOKS)` |
+| `"output": "${BOOKS:-/volume2/books}/sorted"` | `output: ${BOOKS:-/volume2/books} isn't one of its variables (BOOKS)` |
+| `"process": {"kind": "git", "location": "${PROCESSORS}/x.git"}` | `process: ${PROCESSORS} isn't one of its variables (BOOKS)` |
+
+A misspelt key of `docker` is an error only when it looks like one of hopper's own three
+(`imgae`): the rest are the container's.
+
 What a reader can't see is whether any of it exists: a folder that isn't there, a
 repository that can't be reached. That's for `hopper check`, in the container.
 
 ## How it's written
 
-**Each hopper is all there.** Its folders are absolute, its defaults written in,
-its variables filled in (except secrets). What several hoppers share is repeated in
-each, so one can be lifted out and stand alone.
+**In a `.json`, each hopper is all there.** Its folders are absolute, its defaults
+written in, its variables filled in (except secrets). What several hoppers share is
+repeated in each, so one can be lifted out and stand alone.
 
 **The same stack is the same text**, however it was written before, so two can be
-compared, or hashed. `stack.digest` is a hopper's sha256, all but its `docker` part, and a
+compared, or hashed. (Two `.stack`s that say the same thing in other words are the same
+stack too: resolve them to see.) `resolved.digest` is a hopper's sha256, all but its `docker` part, and a
 running hopper says its own (`hopper status --json`, `config`):
 - hoppers in the order of their names;
-- fields in the order above, and `environment`'s in alphabetical order;
-- `temp_patterns` sorted, since their order means nothing. The steps and every list
+- fields in the order above, and `variables`', `environment`'s and the container's own in
+  alphabetical order;
+- in a `.json`, `temp_patterns` sorted, since their order means nothing. The steps and every list
   of arguments stay as they are, since theirs does;
 - times in seconds;
-- `workspace` and `docker` only when there's something to say.
+- in a `.json`, `workspace` and `docker` only when there's something to say; in a `.stack`,
+  nothing that wasn't chosen.
 
 What isn't in it: comments, how the board draws it, and the names a `.hop` gives
 things. Those belong to the file it was written in.

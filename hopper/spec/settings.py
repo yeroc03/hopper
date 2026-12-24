@@ -116,6 +116,7 @@ SETTINGS = (
 # for repositories, itself, so it can sit in the stack's env file with the other secrets.
 GIT_TOKEN = "HOPPER_GIT_TOKEN"
 SECRETS = (GIT_TOKEN,)
+NO_SECRET = ("PUID", "PGID", "TZ")      # and what's plainly none: who a hopper runs as, and where
 
 BY_VARIABLE: Dict[str, Setting] = {setting.variable: setting for setting in SETTINGS}
 DEFAULTS: Dict[str, Any] = {setting.field: setting.default for setting in SETTINGS}

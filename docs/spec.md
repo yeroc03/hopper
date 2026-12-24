@@ -12,7 +12,7 @@ This page is the ideas, and the library's structures in Python.
 - [One hopper, three ways](#one-hopper-three-ways)
 - [The library](#the-library): [`contract`](#contract), [`settings`](#settings),
   [`folders`](#folders), [`rules`](#rules), [`move`](#move), [`graph`](#graph),
-  [`resolved`](#resolved), [`manifest`](#manifest)
+  [`resolved`](#resolved), [`design`](#design), [`manifest`](#manifest)
 - [Using it](#using-it), and [changing it](#changing-it)
 
 ## What it describes
@@ -66,7 +66,7 @@ They say the same things in different words:
 Here's one going through all three. From its environment:
 
 ```python
->>> from hopper.spec import contract, folders, graph, manifest, move, resolved, settings
+>>> from hopper.spec import contract, design, folders, graph, manifest, move, resolved, settings
 >>> movies = contract.read({
 ...     "HOPPER_NAME": "movies",
 ...     "HOPPER_INPUT": "/volume2/movies/_download",
@@ -317,7 +317,8 @@ What it's made of:
 
 ### `resolved`
 
-A stack as [JSON](stack.md), both ways.
+A stack as [JSON](stack.md) with nothing left to fill in, both ways: what a `.json` file
+holds, and what a hopper runs from.
 
 | What | Gives |
 |---|---|
@@ -345,6 +346,38 @@ True
 Traceback (most recent call last):
     ...
 hopper.spec.contract.ContractError: pdfs: input is needed
+```
+
+### `design`
+
+A stack as somebody [designed it](stack.md#a-stack-as-its-designed): what a `.stack` file
+holds. Here a hopper is its item, the very dict that's in the JSON, so it can say
+`${BOOKS}`, leave a setting to hopper, or have no input yet.
+
+| What | Gives |
+|---|---|
+| `design.read(text)` | a `Design` from a `.stack`'s text, or a `.json`'s, checked field by field |
+| `design.write(stack)` | a `.stack`'s text, the same every time for the same stack |
+| `design.resolve(stack, values)` | the `Resolved` it is with these values, an env file's: nothing left to fill in, and hoppers that can run |
+
+#### `Design`
+
+| Field | Type | Is |
+|---|---|---|
+| `name` | text | the stack's name |
+| `hoppers` | tuple of dicts | its hoppers, each as it is in the JSON |
+| `variables` | dict | each variable's name, and its default (`None`: the env file has to give it) |
+| `unattached_folders` | tuple of text | folders no hopper uses yet |
+
+```python
+>>> epubs = {"name": "epubs", "input": "${BOOKS}/_download", "output": "sorted"}
+>>> made = design.Design("books", (epubs,), {"BOOKS": "/volume2/books"})
+>>> design.read(design.write(made)) == made
+True
+>>> [hopper.input for hopper in design.resolve(made, {}).hoppers]
+['/volume2/books/_download']
+>>> [hopper.input for hopper in design.resolve(made, {"BOOKS": "/volume3/b"}).hoppers]
+['/volume3/b/_download']
 ```
 
 ### `manifest`
