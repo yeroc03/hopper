@@ -2,6 +2,7 @@
 there with its default, every example runs, every name in them exists."""
 import doctest
 import importlib
+import inspect
 import json
 import re
 import unittest
@@ -9,7 +10,7 @@ from dataclasses import fields
 
 import helpers
 
-from hopper.spec import contract, design, folders, graph, move, resolved, settings
+from hopper.spec import contract, design, folders, graph, move, old_graph, resolved, settings
 
 DOCS = helpers.REPO / "docs"
 MODULES = sorted(path.stem for path in (helpers.REPO / "hopper" / "spec").glob("*.py") if path.stem != "__init__")
@@ -123,12 +124,23 @@ class SpecPageTests(unittest.TestCase):
         for kind in (contract.Hopper, contract.Command, contract.Source, resolved.Resolved, design.Design, settings.Setting):
             self.assertEqual(list(rows("spec.md", f"`{kind.__name__}`")), [f.name for f in fields(kind)], kind.__name__)
         for module, kinds in ((folders, (folders.Folders,)), (move, (move.Rule,)),
-                              (graph, (graph.Node, graph.Edge, graph.Folder, graph.Lane))):
+                              (old_graph, (old_graph.Node, old_graph.Edge, old_graph.Folder, old_graph.Lane))):
             text = section("spec.md", f"`{module.__name__.split('.')[-1]}`")
             for kind in kinds:
                 self.assertIn(f"`{kind.__name__}`", text)
                 for one in fields(kind):
                     self.assertIn(f"`{one.name}`", text, f"{kind.__name__}.{one.name}")
+
+    def test_everything_a_graph_can_be_asked_is_there(self):
+        text = section("spec.md", "`graph`")
+        for name, made in vars(graph).items():
+            if inspect.isfunction(made) and made.__module__ == graph.__name__ and not name.startswith("_"):
+                self.assertIn(f"`graph.{name}(", text)
+
+    def test_a_graph_s_file_is_what_its_design_gives(self):
+        text = section("spec.md", "A graph's file")
+        made, shown = re.findall(r"^```json\n(.*?)^```$", text, re.MULTILINE | re.DOTALL)
+        self.assertEqual(graph.write(graph.to_graph(design.read(made))), shown)
 
     def test_every_name_in_it_exists(self):
         named = re.findall(rf"`({'|'.join(MODULES)})\.(\w+)", (DOCS / "spec.md").read_text())

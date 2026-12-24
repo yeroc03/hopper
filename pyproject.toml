@@ -11,6 +11,7 @@ license = { text = "MIT" }
 authors = [{ name = "Douglas Campbell" }]
 dynamic = ["version"]
 dependencies = []          # the standard library only
+optional-dependencies = { graph = ["networkx>=3.4"] }     # hopper.spec.graph, which hopper itself doesn't use
 classifiers = [
     "Programming Language :: Python :: 3",
     "Operating System :: POSIX :: Linux",

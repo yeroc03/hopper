@@ -1,275 +1,230 @@
-"""graph: how a stack's hoppers join, worked out from their folders.
+"""graph: a .stack opened, its hoppers and folders as a graph: to ask things of, to change, to save.
 
-Nothing says how hoppers connect, and nothing needs to. One feeds another when
-the folder it fills is the one the other watches:
+It's a networkx MultiDiGraph. Hoppers and folders are its nodes, and every line joins one of each:
 
-    output         a's output is b's input: a series; several filling one is a
-                   fan-in
-    output         b's input is a folder inside a's output: a fan-out, a the
-                   splitter and b one of its takers
-    unprocessed    what a sets aside is b's input: a fallback
+    folder ──▶ hopper                   the hopper watches it
+    hopper ──▶ folder   output          files go there
+    hopper ──▶ folder   unprocessed     and there the ones it couldn't place
 
-**A splitter's output holds more than its own.** The folders between hoppers
-sit side by side in .hopperstack/<stack> (``folders``), and a splitter's output
-is that folder itself, so other hoppers' folders are inside it too. move says
-where it puts files, so for move the rules decide (``move.reaches``): a file
-has to be able to land there. Any other processor could use any folder in its
-output, so all of them count.
+A hopper's node (#movies) has its item from the .stack, without the three folders: those are its lines.
+A folder's node goes by its real path, variables filled in, so two ways to write one folder are one node;
+it has the path as it's ``written``. Two lines can join the same two nodes, hence a Multi graph.
 
-Paths are compared as text and never looked up. hopper's web UI, hopper-yard's
-board and its checks all read this.
+``to_graph`` opens a design in two steps:
+
+1. Each hopper by itself: its node, its folders, its lines. Hoppers with a folder in common are joined
+   by that alone. A folder left to hopper is there too, its line marked ``default``.
+2. A splitter's: a hopper whose input is inside another's output is fed by that one. move says where it
+   puts files, so it has to have a rule that reaches the folder, and the line has those rules' globs
+   (``files``). What any other processor does with its output can't be known, so it's taken to.
+   Outputs are looked up by the folders above each input, so it's one pass, not each hopper by each other.
+
+``to_design`` is the way back, and gives the same .stack. A hopper has one output: of the lines step 2
+gave a splitter, the rest are inside it.
+
+This is the one part of the library that needs networkx (``pip install networkx``), and hopper itself uses
+none of it: its image goes without. Paths are compared as text and never looked up.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+import json
 from pathlib import PurePosixPath
-from typing import Dict, Iterable, List, Optional, Set, Tuple
+from typing import Any, Dict, List, Mapping, Optional
 
-from . import contract, move
-from .folders import chain, resolve
+import networkx as nx
 
-# How one hopper feeds another.
-OUTPUT = "output"
-UNPROCESSED = "unprocessed"
+from . import contract, folders
+from .design import Design, fill, known_values
+from .move import Routes
 
-Line = Tuple[str, str, str]         # from, to (ids), and "in", "out", "aside" or "inside"
-
-
-@dataclass(frozen=True)
-class Node:
-    """A hopper as the graph sees it: its folders, all of them given, and what it runs."""
-    name: str
-    input: Optional[str]
-    output: Optional[str]
-    unprocessed: Optional[str]
-    process: Optional[contract.Command] = None      # None: none chosen, so move
-
-
-def node(hopper: contract.Hopper) -> Node:
-    where = resolve(hopper)
-    return Node(hopper.name, where.input, where.output, where.unprocessed, hopper.process)
-
-
-@dataclass(frozen=True)
-class Edge:
-    """One hopper feeding another."""
-    feeder: str
-    taker: str
-    kind: str                       # OUTPUT or UNPROCESSED
-    within: str = ""                # the taker's input inside the feeder's output ("": all of it)
-
-
-@dataclass
-class Folder:
-    """A folder the stack's hoppers use, and who does what with it."""
-    path: str
-    watched_by: List[str] = field(default_factory=list)
-    filled_by: List[str] = field(default_factory=list)      # it's their output, or inside it and reached
-    set_aside_by: List[str] = field(default_factory=list)
-    within: List[str] = field(default_factory=list)         # the outputs it's inside, and is filled through
-    holds: List[str] = field(default_factory=list)          # the watched folders inside it that it fills
-
-
-@dataclass
-class Lane:
-    """Hoppers joined by folders, however far: a pipeline, drawn on its own."""
-    hoppers: List[str]              # in the order they're drawn: by depth, then name
-    folders: List[str]              # paths, the same way
-    depth: Dict[str, int]           # id -> column, from where the lane starts
-    lines: List[Line]
-
-
-class Graph:
-    def __init__(self, nodes: Iterable[Node]):
-        self.nodes = list(nodes)
-        self.folders = self._folders()
-        self.edges = self._edges()
-
-    # -- the folders, and the edges through them ---------------------------------------------
-
-    def _folders(self) -> Dict[str, Folder]:
-        found: Dict[str, Folder] = {}
-
-        def used(path: Optional[str], how: str, name: str) -> None:
-            if path:
-                path = tidy(path)
-                getattr(found.setdefault(path, Folder(path)), how).append(name)
-        for n in self.nodes:
-            used(n.input, "watched_by", n.name)
-            used(n.output, "filled_by", n.name)
-            used(n.unprocessed, "set_aside_by", n.name)
-        for folder in [f for f in found.values() if f.watched_by]:
-            for n in self.nodes:
-                if not reach(n, folder.path):
-                    continue                            # it can't, or it's the output itself
-                if n.name not in folder.filled_by:
-                    folder.filled_by.append(n.name)
-                outer = found[tidy(n.output)]
-                if outer.path not in folder.within:
-                    folder.within.append(outer.path)
-                    outer.holds.append(folder.path)
-        return found
-
-    def _edges(self) -> List[Edge]:
-        found: List[Edge] = []
-        for feeder in self.nodes:
-            for taker in self.nodes:
-                within = reach(feeder, taker.input)
-                if within is not None:
-                    found.append(Edge(feeder.name, taker.name, OUTPUT, within))
-                if taker.input and feeder.unprocessed and tidy(taker.input) == tidy(feeder.unprocessed):
-                    found.append(Edge(feeder.name, taker.name, UNPROCESSED))
-        return found
-
-    def fed_by(self, name: str) -> List[Edge]:
-        """What a hopper feeds."""
-        return [edge for edge in self.edges if edge.feeder == name]
-
-    def feeding(self, name: str) -> List[Edge]:
-        """What feeds a hopper."""
-        return [edge for edge in self.edges if edge.taker == name]
-
-    # -- circles -------------------------------------------------------------------------------
-
-    def circles(self) -> List[List[str]]:
-        """Hoppers in a circle, where a file could go round for ever: each circle once, from
-        its first name. A hopper that feeds itself is a circle of one."""
-        takers: Dict[str, List[str]] = {n.name: [] for n in self.nodes}
-        for edge in self.edges:
-            if edge.taker not in takers[edge.feeder]:
-                takers[edge.feeder].append(edge.taker)
-        found: List[List[str]] = []
-
-        def walk(start: str, path: List[str]) -> None:
-            for name in takers[path[-1]]:
-                if name == start:
-                    found.append(list(path))
-                elif name > start and name not in path:     # a circle is found from its first name
-                    walk(start, path + [name])
-        for name in sorted(takers):
-            walk(name, [name])
-        return found
-
-    # -- lanes -----------------------------------------------------------------------------------
-
-    def lines(self) -> List[Line]:
-        """The graph as lines between hoppers and folders. A folder files are set aside into
-        is on it only when a hopper watches it. A splitter's output isn't when it's the
-        stack's own folder, which nobody named and other splitters share: its lines go
-        straight to the folders it fills."""
-        found: List[Line] = []
-        unseen = {path for path, folder in self.folders.items()
-                  if folder.holds and (chain(path) or ("", ""))[1] is None}
-        for n in self.nodes:
-            me = hopper_id(n.name)
-            if n.input:
-                found.append((folder_id(n.input), me, "in"))
-            if n.output and tidy(n.output) in unseen:
-                found += [(me, folder_id(inner), "out") for inner in self.folders[tidy(n.output)].holds
-                          if reach(n, inner)]
-            elif n.output:
-                found.append((me, folder_id(n.output), "out"))
-            if n.unprocessed and self.folders[tidy(n.unprocessed)].watched_by:
-                found.append((me, folder_id(n.unprocessed), "aside"))
-        for folder in self.folders.values():
-            if folder.path not in unseen:
-                found += [(folder_id(folder.path), folder_id(inner), "inside") for inner in folder.holds]
-        return found
-
-    def lanes(self) -> List[Lane]:
-        """The stack's pipelines: hoppers joined by folders, side by side with the ones they
-        have nothing to do with."""
-        lines = self.lines()
-        links: Dict[str, Set[str]] = {hopper_id(n.name): set() for n in self.nodes}
-        for a, b, _kind in lines:
-            links.setdefault(a, set()).add(b)
-            links.setdefault(b, set()).add(a)
-        found: List[Lane] = []
-        seen: Set[str] = set()
-        for start in sorted(hopper_id(n.name) for n in self.nodes):
-            if start in seen:
-                continue
-            part, todo = set(), [start]
-            while todo:
-                one = todo.pop()
-                if one not in part:
-                    part.add(one)
-                    todo.extend(links[one] - part)
-            seen |= part
-            mine = [line for line in lines if line[0] in part]
-            depth = _depths(part, mine)
-            in_order = sorted(part, key=lambda one: (depth[one], one.split(":", 1)[1]))
-            found.append(Lane([one.split(":", 1)[1] for one in in_order if one.startswith("hopper:")],
-                              [one.split(":", 1)[1] for one in in_order if one.startswith("folder:")],
-                              depth, mine))
-        return found
+OUTPUT, UNPROCESSED = "output", "unprocessed"       # a hopper's two exits
+EXITS = {OUTPUT: folders.OUTPUT, UNPROCESSED: folders.UNPROCESSED}      # and the folder each has by default
+Graph = nx.MultiDiGraph
 
 
 def hopper_id(name: str) -> str:
-    return "hopper:" + name
+    return f"#{name}"
 
 
-def folder_id(path: str) -> str:
-    return "folder:" + tidy(path)
+# -- opening and saving --------------------------------------------------------------------------
+
+def to_graph(design: Design, values: Mapping[str, str] = {}) -> Graph:
+    """A design, opened. values are an env file's; a variable that has none keeps its name."""
+    known = known_values(design, values)
+    found = Graph(stack=design.name, variables=dict(design.variables))
+    for item in design.hoppers:
+        _add_hopper(found, item, known)
+    for folder in design.unattached_folders:
+        _folder(found, folder, folder, known)
+    _fan_out(found, known)
+    return found
 
 
-def tidy(path: str) -> str:
-    """A path as it's compared: without a trailing slash."""
-    return str(PurePosixPath(path))
+def _add_hopper(found: Graph, item: Mapping[str, Any], known: Mapping[str, Optional[str]]) -> None:
+    me, watched = hopper_id(item["name"]), item.get("input")
+    found.add_node(me, kind="hopper", hopper={key: value for key, value in item.items() if key not in ("input", *EXITS)})
+    if watched:
+        found.add_edge(_folder(found, watched, watched, known), me, **_own_words(found, watched, watched, known))
+    for exit, default in EXITS.items():
+        said = item.get(exit)
+        if said or watched:                             # with neither, there's no telling where it is
+            folder = _folder(found, said or default, watched, known)
+            found.add_edge(me, folder, exit=exit, **(_own_words(found, said, watched, known) if said else {"default": True}))
 
 
-def reach(feeder: Node, path: Optional[str]) -> Optional[str]:
-    """If a hopper can put files in this folder: the folder inside its output ("" for the
-    output itself). None if it can't."""
-    if not path or not feeder.output:
+def _folder(found: Graph, written: str, watched: Optional[str], known: Mapping[str, Optional[str]]) -> str:
+    """The node of a folder a hopper writes like this, beside the one it watches."""
+    real = _real(written, watched, known)
+    if real not in found:
+        said = folders.beside(watched, written) if watched else written
+        found.add_node(real, kind="folder", written=said if folders.is_absolute(said) else real)
+    return real
+
+
+def _real(written: str, watched: Optional[str], known: Mapping[str, Optional[str]]) -> str:
+    written = fill(written, known)
+    return str(PurePosixPath(folders.beside(fill(watched, known), written) if watched else written))
+
+
+def _own_words(found: Graph, written: str, watched: Optional[str], known: Mapping[str, Optional[str]]) -> Dict[str, str]:
+    """How this hopper writes the folder, when that's not how the node does (sorted, beside its input)."""
+    return {} if found.nodes[_real(written, watched, known)]["written"] == written else {"written": written}
+
+
+def _fan_out(found: Graph, known: Mapping[str, Optional[str]]) -> None:
+    """Step 2: a line from each splitter to every watched folder inside its output that it can reach."""
+    filled = {folder: filling(found, folder) for folder, at in found.nodes(data=True) if at["kind"] == "folder"}
+    routes: Dict[str, Optional[Routes]] = {}
+    for folder in filled:
+        if not watching(found, folder):
+            continue
+        for outer in map(str, PurePosixPath(folder).parents):
+            for name in filled.get(outer, ()):
+                if name not in routes:                  # its rules are read once, however many it feeds
+                    routes[name] = _routes(found.nodes[hopper_id(name)]["hopper"], known)
+                if routes[name] is None:
+                    found.add_edge(hopper_id(name), folder, exit=OUTPUT)
+                elif rules := routes[name].into(str(PurePosixPath(folder).relative_to(outer))):
+                    files = dict.fromkeys(glob for rule in rules for glob in rule.globs or ["*"])
+                    found.add_edge(hopper_id(name), folder, exit=OUTPUT, files=list(files))
+
+
+def _routes(item: Mapping[str, Any], known: Mapping[str, Optional[str]]) -> Optional[Routes]:
+    """Where hopper's own move puts files; None for another processor, which nobody can tell."""
+    runs = item.get("process") or {"kind": contract.STANDARD, "name": contract.MOVE}
+    if runs["kind"] != contract.STANDARD:
         return None
-    try:
-        inside = PurePosixPath(path).relative_to(PurePosixPath(feeder.output)).as_posix()
-    except ValueError:
-        return None
-    if inside == ".":
-        return ""
-    runs = feeder.process
-    if runs is None or runs.source.kind == contract.STANDARD:
-        return inside if move.reaches(runs.arguments if runs else (), inside) else None
-    return inside
+    return Routes(contract.process_command([runs["name"], *fill(runs.get("arguments", []), known)]).arguments)
 
 
-def _depths(part: Set[str], lines: List[Line]) -> Dict[str, int]:
-    """Each one's column: the longest way to it from where the lane starts. A line that
-    closes a circle is left out (``circles`` says so)."""
-    out: Dict[str, List[str]] = {one: [] for one in part}
-    into: Dict[str, int] = {one: 0 for one in part}
-    for a, b, _kind in lines:
-        out[a].append(b)
-        into[b] += 1
-    closing: Set[Tuple[str, str]] = set()
-    state: Dict[str, int] = {}
+def to_design(found: Graph) -> Design:
+    """The design a graph is."""
+    def written(folder: str, line: Mapping[str, Any]) -> str:
+        return line.get("written") or found.nodes[folder]["written"]
+    hoppers = []
+    for me in (node for node, at in found.nodes(data=True) if at["kind"] == "hopper"):
+        item = dict(found.nodes[me]["hopper"])
+        for folder, _, line in found.in_edges(me, data=True):
+            item["input"] = written(folder, line)
+        for exit in EXITS:
+            lines = [(folder, line) for _, folder, line in found.out_edges(me, data=True) if line["exit"] == exit]
+            if lines:
+                folder, line = min(lines, key=lambda one: len(PurePosixPath(one[0]).parts))     # a splitter's others are inside it
+                if not line.get("default"):
+                    item[exit] = written(folder, line)
+        hoppers.append(item)
+    alone = tuple(found.nodes[node]["written"] for node in nx.isolates(found) if found.nodes[node]["kind"] == "folder")
+    return Design(found.graph["stack"], tuple(hoppers), dict(found.graph["variables"]), alone)
 
-    def walk(one: str) -> None:
-        state[one] = 1
-        for following in sorted(out[one]):
-            if state.get(following) == 1:
-                closing.add((one, following))
-            elif following not in state:
-                walk(following)
-        state[one] = 2
-    for one in sorted(part, key=lambda one: (into[one] != 0, one)):
-        if one not in state:
-            walk(one)
-    waits = {one: 0 for one in part}
-    for a in part:
-        for b in out[a]:
-            waits[b] += (a, b) not in closing
-    depth = {one: 0 for one in part}
-    ready = sorted(one for one in part if waits[one] == 0)
-    while ready:
-        one = ready.pop(0)
-        for following in sorted(out[one]):
-            if (one, following) in closing:
-                continue
-            depth[following] = max(depth[following], depth[one] + 1)
-            waits[following] -= 1
-            if waits[following] == 0:
-                ready.append(following)
-    return depth
+
+# -- asking ----------------------------------------------------------------------------------------
+
+def hoppers(found: Graph) -> List[str]:
+    """The names of the hoppers in it."""
+    return [at["hopper"]["name"] for _, at in found.nodes(data=True) if at["kind"] == "hopper"]
+
+
+def watching(found: Graph, folder: str) -> List[str]:
+    """The hoppers that watch a folder."""
+    return [name.removeprefix("#") for name in found.successors(folder)]
+
+
+def filling(found: Graph, folder: str) -> List[str]:
+    """The hoppers that put what they made in a folder: it's their output, or inside it."""
+    return _into(found, folder, OUTPUT)
+
+
+def setting_aside(found: Graph, folder: str) -> List[str]:
+    """The hoppers that put what they couldn't place in a folder."""
+    return _into(found, folder, UNPROCESSED)
+
+
+def _into(found: Graph, folder: str, exit: str) -> List[str]:
+    return [name.removeprefix("#") for name, _, line in found.in_edges(folder, data=True) if line["exit"] == exit]
+
+
+def feeds(found: Graph) -> nx.DiGraph:
+    """Which hopper feeds which, by name, the folders between them left out."""
+    joined = nx.DiGraph()
+    joined.add_nodes_from(hoppers(found))
+    for name in hoppers(found):
+        joined.add_edges_from((name, taker) for folder in found.successors(hopper_id(name)) for taker in watching(found, folder))
+    return joined
+
+
+def circles(found: Graph) -> List[List[str]]:
+    """Hoppers in a circle, where a file could go round for ever: each circle once, from its
+    first name. A hopper that feeds itself is a circle of one."""
+    def from_the_first(circle: List[str]) -> List[str]:
+        names = [found.nodes[node]["hopper"]["name"] for node in circle if found.nodes[node]["kind"] == "hopper"]
+        start = names.index(min(names))
+        return names[start:] + names[:start]
+    return sorted(map(from_the_first, nx.simple_cycles(nx.DiGraph(found))))
+
+
+def pipelines(found: Graph) -> List[List[str]]:
+    """The hoppers that have to do with one another, however far, a list for each set. A folder of
+    rejects that nobody watches joins nothing, and nor does the one that holds every splitter's folders."""
+    joined = nx.Graph()
+    joined.add_nodes_from(hoppers(found))
+    for folder in (node for node, at in found.nodes(data=True) if at["kind"] == "folder"):
+        if (folders.chain(folder) or ("", ""))[1] is None:
+            continue
+        watchers = watching(found, folder)
+        joining = watchers + filling(found, folder) + (setting_aside(found, folder) if watchers else [])
+        joined.add_edges_from((name, (folder,)) for name in joining)
+    part_of = {node: number for number, part in enumerate(nx.connected_components(joined)) for node in part}
+    parts: Dict[int, List[str]] = {}
+    for name in hoppers(found):
+        parts.setdefault(part_of[name], []).append(name)
+    return list(parts.values())
+
+
+# -- a .graph's text -------------------------------------------------------------------------------
+
+def write(found: Graph) -> str:
+    """The text of a .graph, for a person to look at or another program to draw: networkx's own form
+    (node_link_data), each hopper, node and line on a line of its own, and the hoppers in an array."""
+    data = nx.node_link_data(found, edges="edges")
+    whole = {**data["graph"], "hoppers": [node.pop("hopper") for node in map(dict, data["nodes"]) if "hopper" in node]}
+    nodes = [{"id": node["id"], **{key: value for key, value in node.items() if key not in ("id", "hopper")}} for node in data["nodes"]]
+    edges = [{"source": edge["source"], "target": edge["target"], **edge} for edge in data["edges"]]
+
+    def one(value: Any) -> str:
+        return json.dumps(value, ensure_ascii=False)
+
+    def rows(values: List[Any], indent: str) -> str:
+        return "[" + ",".join(f"\n{indent}  {one(value)}" for value in values) + (f"\n{indent}]" if values else "]")
+    return f"""\
+{{
+  "directed": true,
+  "multigraph": true,
+  "graph": {{
+    "stack": {one(whole["stack"])},
+    "variables": {one(whole["variables"])},
+    "hoppers": {rows(whole["hoppers"], "    ")}
+  }},
+  "nodes": {rows(nodes, "  ")},
+  "edges": {rows(edges, "  ")}
+}}
+"""

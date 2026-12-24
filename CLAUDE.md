@@ -108,7 +108,8 @@ are the current ones.
 
 ```
 hopper/
-  spec/         what hopper, hopper-yard and hop share; standard library only, no disk,
+  spec/         what hopper, hopper-yard and hop share; standard library only (graph.py
+                alone has networkx, and hopper itself never imports it), no disk,
                 nothing else of hopper's (test_spec.BoundaryTests):
     contract.py   a hopper: Hopper, Source (STANDARD: hopper's own, GIT: a repository @ref,
                   PATH: a folder), Command (a source and its arguments; label as written,
@@ -121,9 +122,13 @@ hopper/
                   match, matching, destination(..., number), Numbered (reads numbers off
                   names). move, delete, cleanup, clash and hop read here
     move.py       move's rules without running it: rules, write, branches (folders they
-                  name), reaches(arguments, folder): can a file land there
+                  name), Routes(arguments).into(folder): the rules that can put a file there
     manifest.py   hopper.toml: read -> (what it says, what's wrong with it)
-    graph.py      Graph(nodes): folders, edges (output, unprocessed), circles, lanes
+    graph.py      a Design as a networkx graph, hoppers and folders its nodes: to_graph (one pass),
+                  to_design, what it can be asked (watching, filling, feeds, circles, pipelines),
+                  write (a .graph's text)
+    old_graph.py  Graph(nodes): folders, edges (output, unprocessed), circles, lanes. hopper-stack and
+                  hopper-yard's board draw from it; goes when they don't
     resolved.py   Resolved <-> a .json: write (canonical), read (strict, says where); item <-> hopper
                   (one hopper), digest (what two programs compare); outside and each_hopper, which
                   design reads with too
@@ -209,7 +214,8 @@ tests/          unittest; tests/bin has stand-ins for docker and apprise (logs t
 ## Working on it
 
 ```
-cd tests && python3 -m unittest              # ~440 tests, under a minute
+pip install networkx                         # spec/graph.py's, not hopper's
+cd tests && python3 -m unittest              # ~480 tests, under a minute
 TEST_ROOT=/mnt/btr python3 -m unittest # on btrfs: real reflinks
 python3 -m pyflakes hopper tests tests/bin/apprise library/processors/move/process
 shellcheck -x library/postprocessors/notify/postprocess tools/* tests/bin/docker tests/bin/hopper tests/container/run.sh
@@ -375,7 +381,8 @@ shellcheck -x library/postprocessors/notify/postprocess tools/* tests/bin/docker
   (see `library/postprocessors/notify/postprocess`).
 - Explain in plain terms. The owner knows Python and Unix well, SQL and
   testing less. Every module's docstring says what it's responsible for.
-- No dependencies beyond Python's standard library. Tools the image carries
+- No dependencies beyond Python's standard library, but for networkx in `spec/graph.py`, which
+  hopper itself never imports. Tools the image carries
   (git, the docker CLI, Apprise in its own venv at /opt/apprise) are run as
   commands, never imported.
 - Messages: everything goes through `notify.send` (scripts: `hopper notify`),
@@ -409,8 +416,9 @@ shellcheck -x library/postprocessors/notify/postprocess tools/* tests/bin/docker
 - 0.15.0: the web UI is hopper-stack, a repository of its own.
 - 0.16.0: the `.stack`, a stack as it's designed (`spec/design.py`); `spec/stack.py` is
   `spec/resolved.py`. The first step of a redesign in which hop reads and writes everything
-  through a `.stack` (the project's `claude/hopper/redesign.md`). Next there: `spec/graph.py`
-  on networkx, the one file that may import it.
+  through a `.stack` (the project's `claude/hopper/redesign.md`).
+- 0.17.0: `spec/graph.py` on networkx, the redesign's third step. What was there is
+  `spec/old_graph.py`.
 - Then: hints for
   leftovers (design.md's open questions); building and publishing the
   image from Gitea (`REGISTRY`, `PULL_POLICY` in `.env` are ready for it).

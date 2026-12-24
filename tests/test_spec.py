@@ -29,8 +29,20 @@ class BoundaryTests(unittest.TestCase):
                 elif isinstance(node, (ast.Import, ast.ImportFrom)):
                     for name in [node.module] if isinstance(node, ast.ImportFrom) else [a.name for a in node.names]:
                         top = name.split(".")[0]
+                        if (top, path.name) == ("networkx", "graph.py"):
+                            continue                        # the one that needs it
                         self.assertIn(top, sys.stdlib_module_names, path.name)
                         self.assertNotIn(top, ("os", "subprocess", "shutil", "sqlite3", "socket"), path.name)
+
+    def test_hopper_itself_does_without_networkx(self):
+        """Its image has none, so nothing of hopper's imports the graph, nor does the rest of the library."""
+        for path in (REPO / "hopper").rglob("*.py"):
+            if path.name == "graph.py":
+                continue
+            for node in ast.walk(ast.parse(path.read_text())):
+                if isinstance(node, (ast.Import, ast.ImportFrom)):
+                    named = {alias.name for alias in node.names} | {getattr(node, "module", None)}
+                    self.assertFalse(named & {"networkx", "graph", "spec.graph", "hopper.spec.graph"}, path.name)
 
 
 class NameTests(unittest.TestCase):
