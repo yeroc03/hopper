@@ -103,6 +103,13 @@ class FeedsTests(unittest.TestCase):
         found = opened(item("a", "/v/in", box, None, "*.pdf", "*.pdf", "x/{name}", "*.txt", "{ext}/{name}", "{parent}/{name}"), item("x", f"{box}/x"), item("y", f"{box}/y"))
         self.assertEqual([[said["files"] for said in found["#a"][f"{box}/{name}"].values()] for name in "xy"], [[["*.pdf", "*.txt", "*"]], [["*.txt", "*"]]])
 
+    def test_a_rule_works_by_its_variables_values_and_is_said_by_their_names(self):
+        made = Design("s", (item("a", "/v/in", "/v/out", None, "*.${EXT}", "${WHERE}/{name}"), item("b", "/v/out/films")), {"EXT": None, "WHERE": "tv"})
+        found = graph.to_graph(made, {"EXT": "hush", "WHERE": "films"})
+        self.assertEqual([line["files"] for line in found["#a"]["/v/out/films"].values()], [["*.${EXT}"]])
+        self.assertNotIn("hush", graph.write(found))
+        self.assertEqual(list(graph.feeds(graph.to_graph(made)).edges()), [])
+
     def test_another_processor_could_use_any_folder_in_its_output(self):
         any_ = {"kind": "path", "location": "/dev/split"}
         self.assertEqual(feeds(item("a", "/v/in", "/v/out", process=any_), item("b", "/v/out/x/y"), item("c", "/v/outside")), [("a", "b")])

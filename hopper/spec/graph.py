@@ -29,7 +29,7 @@ from __future__ import annotations
 
 import json
 from pathlib import PurePosixPath
-from typing import Any, Dict, List, Mapping, Optional
+from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 import networkx as nx
 
@@ -94,25 +94,29 @@ def _own_words(found: Graph, written: str, watched: Optional[str], known: Mappin
 def _fan_out(found: Graph, known: Mapping[str, Optional[str]]) -> None:
     """Step 2: a line from each splitter to every watched folder inside its output that it can reach."""
     filled = {folder: filling(found, folder) for folder, at in found.nodes(data=True) if at["kind"] == "folder"}
-    routes: Dict[str, Optional[Routes]] = {}
+    splitters: Dict[str, Tuple[Optional[Routes], Dict[str, str]]] = {}
     for folder in filled:
         if not watching(found, folder):
             continue
         for outer in map(str, PurePosixPath(folder).parents):
             for name in filled.get(outer, ()):
-                if name not in routes:                  # its rules are read once, however many it feeds
-                    routes[name] = _routes(found.nodes[hopper_id(name)]["hopper"], known)
-                if routes[name] is None:
+                if name not in splitters:               # its rules are read once, however many it feeds
+                    splitters[name] = _routes(found.nodes[hopper_id(name)]["hopper"], known)
+                routes, by_name = splitters[name]
+                if routes is None:
                     found.add_edge(hopper_id(name), folder, exit=OUTPUT)
-                elif rules := routes[name].into(str(PurePosixPath(folder).relative_to(outer))):
-                    files = dict.fromkeys(glob for rule in rules for glob in rule.globs or ["*"])
+                elif rules := routes.into(str(PurePosixPath(folder).relative_to(outer))):
+                    files = dict.fromkeys(by_name.get(glob, glob) for rule in rules for glob in rule.globs or ["*"])
                     found.add_edge(hopper_id(name), folder, exit=OUTPUT, files=list(files))
 
 
-def _routes(item: Mapping[str, Any], known: Mapping[str, Optional[str]]) -> Optional[Routes]:
-    """Where hopper's own move puts files; None for another processor, which nobody can tell."""
-    command = _command(fill(item.get("process"), known))
-    return Routes(command.arguments) if command.source.kind == contract.STANDARD else None
+def _routes(item: Mapping[str, Any], known: Mapping[str, Optional[str]]) -> Tuple[Optional[Routes], Dict[str, str]]:
+    """Where hopper's own move puts files (None for another processor, which nobody can tell), and its
+    arguments as they're written, by what they are with their variables filled in."""
+    command = _command(item.get("process"))
+    if command.source.kind != contract.STANDARD:
+        return None, {}
+    return Routes(fill(list(command.arguments), known)), {fill(word, known): word for word in command.arguments}
 
 
 def _command(said: Optional[Mapping[str, Any]]) -> contract.Command:
