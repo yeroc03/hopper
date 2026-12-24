@@ -64,7 +64,7 @@ def _add_hopper(found: Graph, item: Mapping[str, Any], known: Mapping[str, Optio
     me, watched = hopper_id(item["name"]), item.get("input")
     found.add_node(me, kind="hopper", hopper={key: value for key, value in item.items() if key not in ("input", *EXITS)})
     if watched:
-        found.add_edge(_folder(found, watched, watched, known), me, **_own_words(found, watched, watched, known))
+        found.add_edge(_folder(found, watched, None, known), me, **_own_words(found, watched, None, known))
     for exit, default in EXITS.items():
         said = item.get(exit)
         if said or watched:                             # with neither, there's no telling where it is

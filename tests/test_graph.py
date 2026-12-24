@@ -55,6 +55,10 @@ class OpenTests(unittest.TestCase):
         found = graph.to_graph(BOOKS)
         self.assertEqual(sorted(found.predecessors("/volume2/books/sorted")), ["#epubs", "#pdfs"])   # "sorted", ${BOOKS}/sorted
 
+    def test_an_input_is_where_it_says_beside_nothing(self):
+        found = opened(item("a", "${IN}/x"), variables={"IN": "books"})             # not a whole path: a rule's to say
+        self.assertEqual(graph.input_of(found, "a"), "books/x")
+
     def test_a_folder_left_to_hopper_is_there_and_says_so(self):
         found = opened(item("a", "/v/x/in"))
         self.assertEqual(sorted((b, said) for _, b, said in found.out_edges("#a", data=True) for said in [dict(said)]),
