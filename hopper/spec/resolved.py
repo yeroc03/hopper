@@ -40,14 +40,14 @@ DOCKER_KEYS = ("image", "data", "env_file")                 # for whoever starts
 
 
 @dataclass(frozen=True)
-class Stack:
+class Resolved:
     name: str
     hoppers: Tuple[Hopper, ...] = ()
 
 
 # -- writing -----------------------------------------------------------------------------------
 
-def write(stack: Stack) -> str:
+def write(stack: Resolved) -> str:
     """The stack as JSON. Raises ContractError if a hopper can't be one."""
     _check_names(stack.name, [hopper.name for hopper in stack.hoppers])
     items = [item(hopper) for hopper in sorted(stack.hoppers, key=lambda hopper: hopper.name)]
@@ -142,7 +142,7 @@ def _text(value: Any, indent: str = "") -> str:
 
 # -- reading -----------------------------------------------------------------------------------
 
-def read(text: str) -> Stack:
+def read(text: str) -> Resolved:
     """A stack from its JSON. Raises ContractError, saying where, for anything that isn't
     one: a misspelt field, a value of the wrong type, one hopper wouldn't take."""
     try:
@@ -169,7 +169,7 @@ def read(text: str) -> Stack:
         except ContractError as error:
             raise ContractError(f"{called or f'hopper {number}'}: {error}") from None
     _check_names(content["stack"], [hopper.name for hopper in found])
-    return Stack(content["stack"], tuple(found))
+    return Resolved(content["stack"], tuple(found))
 
 
 def _once(pairs: Sequence[Tuple[str, Any]]) -> Dict[str, Any]:

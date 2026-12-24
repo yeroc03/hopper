@@ -12,7 +12,7 @@ This page is the ideas, and the library's structures in Python.
 - [One hopper, three ways](#one-hopper-three-ways)
 - [The library](#the-library): [`contract`](#contract), [`settings`](#settings),
   [`folders`](#folders), [`rules`](#rules), [`move`](#move), [`graph`](#graph),
-  [`stack`](#stack), [`manifest`](#manifest)
+  [`resolved`](#resolved), [`manifest`](#manifest)
 - [Using it](#using-it), and [changing it](#changing-it)
 
 ## What it describes
@@ -47,10 +47,10 @@ The same hopper can be written in three forms:
 | JSON | handing it from one program to another |
 
 ```
-              contract.read                     stack.write
-environment  ───────────────▶  Hopper, Stack  ───────────────▶  JSON
-             ◀───────────────                 ◀───────────────
-           contract.environment                 stack.read
+              contract.read                      resolved.write
+environment  ───────────────▶  Hopper, Resolved  ───────────────▶  JSON
+             ◀───────────────                    ◀───────────────
+           contract.environment                  resolved.read
 ```
 
 They say the same things in different words:
@@ -66,7 +66,7 @@ They say the same things in different words:
 Here's one going through all three. From its environment:
 
 ```python
->>> from hopper.spec import contract, folders, graph, manifest, move, settings, stack
+>>> from hopper.spec import contract, folders, graph, manifest, move, resolved, settings
 >>> movies = contract.read({
 ...     "HOPPER_NAME": "movies",
 ...     "HOPPER_INPUT": "/volume2/movies/_download",
@@ -94,7 +94,7 @@ In Python, with what was left out still left out:
 And as its part of the JSON, with everything written in:
 
 ```python
->>> item = stack.item(movies)
+>>> item = resolved.item(movies)
 >>> item["output"], item["unprocessed"]
 ('/volume2/movies/sorted', '/volume2/movies/_unprocessed')
 >>> item["preprocess"]["stalled_seconds"], item["preprocess"]["quiet_seconds"]
@@ -315,19 +315,19 @@ What it's made of:
 - **`Lane`**: its `hoppers` and `folders` in the order to draw them, the `depth` (column)
   of each, and the `lines` between them.
 
-### `stack`
+### `resolved`
 
 A stack as [JSON](stack.md), both ways.
 
 | What | Gives |
 |---|---|
-| `stack.write(stack)` | the JSON, the same text every time for the same stack |
-| `stack.read(text)` | a `Stack` from JSON, checked field by field |
-| `stack.item(hopper)`, `stack.hopper(item)` | one hopper as it is in the JSON's list, as a dict, and back |
-| `stack.digest(item)` | its sha256, all but the `docker` part: the same for two programs that mean the same hopper |
-| `stack.line(item)` | an item on one line, as a hopper's database keeps it |
+| `resolved.write(stack)` | the JSON, the same text every time for the same stack |
+| `resolved.read(text)` | a `Resolved` from JSON, checked field by field |
+| `resolved.item(hopper)`, `resolved.hopper(item)` | one hopper as it is in the JSON's list, as a dict, and back |
+| `resolved.digest(item)` | its sha256, all but the `docker` part: the same for two programs that mean the same hopper |
+| `resolved.line(item)` | an item on one line, as a hopper's database keeps it |
 
-#### `Stack`
+#### `Resolved`
 
 | Field | Type | Is |
 |---|---|---|
@@ -335,13 +335,13 @@ A stack as [JSON](stack.md), both ways.
 | `hoppers` | tuple of `Hopper` | its hoppers |
 
 ```python
->>> text = stack.write(stack.Stack("books", tuple(books)))
->>> back = stack.read(text)
+>>> text = resolved.write(resolved.Resolved("books", tuple(books)))
+>>> back = resolved.read(text)
 >>> back.name, [hopper.name for hopper in back.hoppers]
 ('books', ['epubs', 'pdfs', 'split'])
->>> stack.write(back) == text
+>>> resolved.write(back) == text
 True
->>> stack.read('{"format": 1, "stack": "books", "hoppers": [{"name": "pdfs"}]}')
+>>> resolved.read('{"format": 1, "stack": "books", "hoppers": [{"name": "pdfs"}]}')
 Traceback (most recent call last):
     ...
 hopper.spec.contract.ContractError: pdfs: input is needed
@@ -370,7 +370,7 @@ submodule and imports it from there:
 
 ```
 git submodule add ../hopper.git external/hopper
-PYTHONPATH=external/hopper python3 -c "from hopper.spec import stack"
+PYTHONPATH=external/hopper python3 -c "from hopper.spec import resolved"
 ```
 
 A program in another language needs only the JSON: [stack.md](stack.md) says all of it.
@@ -379,7 +379,7 @@ A program in another language needs only the JSON: [stack.md](stack.md) says all
 
 - **A new setting** is a row in `settings.SETTINGS`, and its place in the JSON comes with
   it (as `hash` did). Then it goes in [parameters](parameters.md) and [stack](stack.md).
-- **A change to the JSON's form** raises `stack.FORMAT`, when a file written before would be
+- **A change to the JSON's form** raises `resolved.FORMAT`, when a file written before would be
   read wrongly. A reader refuses a format it wasn't written for, so an old program says so
   instead of guessing. A new optional field doesn't raise it: old files still mean what they
   did, and an old reader names the field it doesn't know.

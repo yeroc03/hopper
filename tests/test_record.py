@@ -10,7 +10,7 @@ from hopper import config, given, inbox, view
 from hopper.alerts import Alerts
 from hopper.manager import Manager
 from hopper.model import FileState, Outcome
-from hopper.spec import stack
+from hopper.spec import resolved
 
 
 def ask(env, action, **more):
@@ -268,11 +268,11 @@ class FileTests(unittest.TestCase):
         self.assertIn("key s3cr3t zone UTC", env.log(job))
         self.assertEqual(env.files(env.share / "sorted"), {"a.mkv": "a"})
 
-        said = stack.read((env.data / "config.json").read_text())
+        said = resolved.read((env.data / "config.json").read_text())
         self.assertEqual((said.name, said.hoppers[0].settings["TMDB_KEY"]), ("media", "${MY_KEY}"))
         self.assertEqual(said.hoppers[0].settings["HOPPER_MAX_FILES"], "9")
         with view.Hopper(env.data) as h:
-            self.assertEqual(view.status(h)["config"]["digest"], stack.digest(stack.item(said.hoppers[0])))
+            self.assertEqual(view.status(h)["config"]["digest"], resolved.digest(resolved.item(said.hoppers[0])))
         env.manager.db.close()
         for path in env.data.rglob("*"):
             if path.is_file() and path.parent.name != "logs":       # (a script may print what it likes)

@@ -9,7 +9,7 @@ from dataclasses import fields
 
 import helpers
 
-from hopper.spec import contract, folders, graph, move, settings, stack
+from hopper.spec import contract, folders, graph, move, resolved, settings
 
 DOCS = helpers.REPO / "docs"
 MODULES = sorted(path.stem for path in (helpers.REPO / "hopper" / "spec").glob("*.py") if path.stem != "__init__")
@@ -46,8 +46,8 @@ class StackPageTests(unittest.TestCase):
 
     def test_every_field_has_its_row_in_order(self):
         limits = [setting.key for setting in settings.of(settings.PROCESS)]
-        for heading, known in (("The stack", ("format", "stack", "hoppers")), ("A hopper", stack.HOPPER_KEYS),
-                               ("`docker`", stack.DOCKER_KEYS),
+        for heading, known in (("The stack", ("format", "stack", "hoppers")), ("A hopper", resolved.HOPPER_KEYS),
+                               ("`docker`", resolved.DOCKER_KEYS),
                                ("`process` and `postprocess`", ("kind", "name", "location", "arguments", *limits))):
             self.assertEqual(list(rows("stack.md", heading)), list(known), heading)
 
@@ -78,16 +78,16 @@ class StackPageTests(unittest.TestCase):
         whole = [block for block in blocks("stack.md", "json") if '"format"' in block]
         self.assertGreaterEqual(len(whole), 2)
         for block in whole:
-            stack.read(block)
+            resolved.read(block)
         full = [block for block in whole if '"preprocess"' in block]
-        self.assertEqual([stack.write(stack.read(block)) for block in full], full)      # exactly as it's written
+        self.assertEqual([resolved.write(resolved.read(block)) for block in full], full)      # exactly as it's written
 
     def test_the_pieces_fit_in_a_hopper(self):
         pieces = [block for block in blocks("stack.md", "json") if '"format"' not in block]
         self.assertTrue(pieces)
         for piece in pieces:
             item = '{"name": "a", "input": "/v/in", %s}' % piece
-            stack.write(stack.read('{"format": 1, "stack": "s", "hoppers": [%s]}' % item))
+            resolved.write(resolved.read('{"format": 1, "stack": "s", "hoppers": [%s]}' % item))
 
     def test_what_s_refused_is(self):
         table = section("stack.md", "What's refused")
@@ -96,7 +96,7 @@ class StackPageTests(unittest.TestCase):
         for piece, why in wrong:
             item = '{"name": "movies", "input": "/v/in", %s}' % piece
             with self.assertRaises(contract.ContractError, msg=piece) as refused:
-                stack.read('{"format": 1, "stack": "s", "hoppers": [%s]}' % item)
+                resolved.read('{"format": 1, "stack": "s", "hoppers": [%s]}' % item)
             self.assertEqual(str(refused.exception), f"movies: {why}")
 
 
@@ -116,7 +116,7 @@ class SpecPageTests(unittest.TestCase):
             section("spec.md", f"`{name}`")
 
     def test_every_structure_has_its_fields(self):
-        for kind in (contract.Hopper, contract.Command, contract.Source, stack.Stack, settings.Setting):
+        for kind in (contract.Hopper, contract.Command, contract.Source, resolved.Resolved, settings.Setting):
             self.assertEqual(list(rows("spec.md", f"`{kind.__name__}`")), [f.name for f in fields(kind)], kind.__name__)
         for module, kinds in ((folders, (folders.Folders,)), (move, (move.Rule,)),
                               (graph, (graph.Node, graph.Edge, graph.Folder, graph.Lane))):

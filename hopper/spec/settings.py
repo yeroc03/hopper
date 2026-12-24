@@ -1,7 +1,7 @@
 """settings: what tunes a hopper, beside what it is (``contract.SHAPE``).
 
 One table, SETTINGS: each setting's variable, its default, how its value is
-read, and where it sits in a stack's JSON (``stack``). hopper's ``config``
+read, and where it sits in a stack's JSON (``resolved``). hopper's ``config``
 fills its Config from it; hop's ``^base(--quiet 10m)`` is the same table by
 its options; ``docs/parameters.md`` explains each.
 

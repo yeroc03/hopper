@@ -13,7 +13,7 @@ in one place, so the three can't come to disagree:
 - ``move``      the rules of hopper's own processor, and where they can put files
 - ``manifest``  what a processor or postprocessor says about itself (hopper.toml)
 - ``graph``     how a stack's hoppers join, worked out from their folders
-- ``stack``     a stack as JSON, to hand from one program to another
+- ``resolved``  a stack as JSON with nothing left to fill in: what a hopper can run from
 
 ``docs/spec.md`` explains each, and ``docs/stack.md`` the JSON, field by field.
 

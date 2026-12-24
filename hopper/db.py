@@ -34,7 +34,7 @@ from typing import Any, Callable, Dict, Iterable, Iterator, List, Mapping, Optio
 from . import old
 from .model import (KIND_DRY, KIND_JOB, Event, FileRow, FileState, Job, JobState, Outcome, Pass, PostRun, Ran,
                     Reason, StateRow, job_name)
-from .spec import contract, stack
+from .spec import contract, resolved
 
 SCHEMA_VERSION = 4
 SCHEMA = (Path(__file__).with_name("schema.sql")).read_text()
@@ -165,7 +165,7 @@ def _jobs_from_v3(conn: sqlite3.Connection) -> Dict[int, sqlite3.Row]:
     item = None
     if hopper is not None:
         try:                                            # nothing was hashed before schema 4
-            item = stack.line(stack.item(replace(hopper, settings={**hopper.settings, "HOPPER_HASH": "none"})))
+            item = resolved.line(resolved.item(replace(hopper, settings={**hopper.settings, "HOPPER_HASH": "none"})))
         except contract.ContractError:
             pass
     runs = (hopper.process if hopper else None) or contract.read_process(contract.MOVE)
@@ -181,7 +181,7 @@ def _jobs_from_v3(conn: sqlite3.Connection) -> Dict[int, sqlite3.Row]:
                 about = json.dumps({"written": runs.written})
                 configs[code] = conn.execute(
                     "INSERT INTO configs (format, item, code, about, first_used) VALUES (?, ?, ?, ?, ?)",
-                    (stack.FORMAT, item, code, about, job["created_at"])).lastrowid
+                    (resolved.FORMAT, item, code, about, job["created_at"])).lastrowid
             config_id = configs[code]
         elif ran:
             process = " ".join(contract.quote(word) for word in ran)
@@ -429,7 +429,7 @@ class Configs(Table):
     def _add(self, item: str, version: str, code: Optional[str], about: Mapping[str, Any]) -> int:
         return self.db.execute(
             "INSERT INTO configs (format, item, version, code, about, first_used) VALUES (?, ?, ?, ?, ?, ?)",
-            (stack.FORMAT, item, version, code, _json(about), self.db.now())).lastrowid
+            (resolved.FORMAT, item, version, code, _json(about), self.db.now())).lastrowid
 
     def _use(self, config_id: int) -> Ran:
         self.db.execute("UPDATE state SET config_id = ? WHERE id = 1", (config_id,))

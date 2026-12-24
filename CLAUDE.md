@@ -24,7 +24,7 @@ repositories of their own.
 
 What a hopper is lives in `hopper/spec/`, a library shared with hopper-yard
 and hop (a hopper: `contract.py`, where `read(env)` and `environment(hopper)`
-undo each other; a stack of them as JSON: `stack.py`, `docs/stack.md`). The first word of `HOPPER_PROCESS`,
+undo each other; a stack of them as JSON: `resolved.py`, `docs/stack.md`). The first word of `HOPPER_PROCESS`,
 and of each step of `HOPPER_POSTPROCESS`, is a **source**: a bare word is
 hopper's own (`move`, also `copy`/`cp`/`mv`/`rename`, `all` = `move *` and
 `none` = `move ""`; steps `delete`, `cleanup`, `clash` built in, `notify` in the library;
@@ -123,7 +123,7 @@ hopper/
                   name), reaches(arguments, folder): can a file land there
     manifest.py   hopper.toml: read -> (what it says, what's wrong with it)
     graph.py      Graph(nodes): folders, edges (output, unprocessed), circles, lanes
-    stack.py      Stack <-> JSON: write (canonical), read (strict, says where); item <-> hopper
+    resolved.py   Resolved <-> JSON: write (canonical), read (strict, says where); item <-> hopper
                   (one hopper), digest (what two programs compare)
   given.py      what a hopper is told, once, before anything else looks: read (config.json,
                 references filled in, under the container's variables), apply (to
