@@ -143,7 +143,6 @@ only through `db.py`.
 | `alerts` | hopper's own warnings, once per condition, through `notify` |
 | `manager` | the loop: requests, the hopper's turn, heartbeat, the lock |
 | `view` | everything there is to know, as plain data (the web UI's side) |
-| `group` | a group's hoppers read together: lanes, a file's trail between hoppers, problems |
 | `checks`, `cli` | `hopper check`, and the command |
 
 The library (`library/`: `move`, `notify` ...) is outside the core: hopper only knows to ask `move

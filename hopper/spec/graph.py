@@ -166,10 +166,20 @@ def input_of(found: Graph, name: str) -> Optional[str]:
 
 
 def exit_of(found: Graph, name: str, exit: str) -> Optional[str]:
-    """The folder that is a hopper's output or its unprocessed folder. A splitter has a line to every
-    folder it fills; this is the one they're all in."""
+    """The folder that is a hopper's output or its unprocessed folder."""
+    return next(iter(_out_of(found, name, exit)), None)
+
+
+def filled_by(found: Graph, name: str) -> List[str]:
+    """Every folder a hopper puts what it made in: its output first, then, for a splitter, each one in it
+    that another watches."""
+    return _out_of(found, name, OUTPUT)
+
+
+def _out_of(found: Graph, name: str, exit: str) -> List[str]:
+    """The one they're all in comes first."""
     lines = [folder for _, folder, line in found.out_edges(hopper_id(name), data=True) if line["exit"] == exit]
-    return min(lines, key=lambda folder: len(PurePosixPath(folder).parts), default=None)
+    return sorted(lines, key=lambda folder: len(PurePosixPath(folder).parts))
 
 
 def watching(found: Graph, folder: str) -> List[str]:

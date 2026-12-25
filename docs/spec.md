@@ -12,7 +12,7 @@ This page is the ideas, and the library's structures in Python.
 - [One hopper, three ways](#one-hopper-three-ways)
 - [The library](#the-library): [`contract`](#contract), [`settings`](#settings),
   [`folders`](#folders), [`rules`](#rules), [`move`](#move), [`graph`](#graph),
-  [`old_graph`](#old_graph), [`resolved`](#resolved), [`design`](#design), [`manifest`](#manifest)
+  [`resolved`](#resolved), [`design`](#design), [`manifest`](#manifest)
 - [Using it](#using-it), and [changing it](#changing-it)
 
 ## What it describes
@@ -66,7 +66,7 @@ They say the same things in different words:
 Here's one going through all three. From its environment:
 
 ```python
->>> from hopper.spec import contract, design, folders, graph, manifest, move, old_graph, resolved, settings
+>>> from hopper.spec import contract, design, folders, graph, manifest, move, resolved, settings
 >>> movies = contract.read({
 ...     "HOPPER_NAME": "movies",
 ...     "HOPPER_INPUT": "/volume2/movies/_download",
@@ -315,6 +315,7 @@ True
 | `graph.hoppers(found)` | the hoppers' names |
 | `graph.runs(found, name)` | what a hopper runs, as a `Command` |
 | `graph.input_of(found, name)`, `graph.exit_of(found, name, exit)` | the folder a hopper watches, and the one that is its `output` or its `unprocessed` |
+| `graph.filled_by(found, name)` | every folder a hopper puts what it made in: its output first, then, for a splitter, each one in it that another watches |
 | `graph.watching(found, folder)`, `graph.filling(found, folder)`, `graph.setting_aside(found, folder)` | the hoppers that watch a folder, that put what they made in it, and that put there what they couldn't place |
 | `graph.feeds(found)` | which hopper feeds which, as a networkx `DiGraph` of their names |
 | `graph.circles(found)` | hoppers that feed each other in a ring, where a file could go round for ever |
@@ -418,50 +419,6 @@ at their nodes. A folder goes by its real path, so it shows the values the env f
 folders, as a `.json` does. Everything else stays by name. Nothing reads one back: the
 `.stack` says the same in fewer words.
 
-### `old_graph`
-
-What [`graph`](#graph) takes the place of. It stays while the web UI's lanes and hopper-yard's
-board are drawn from it. Give `old_graph.Graph` a node for each hopper
-(`old_graph.node(hopper)`), and ask it:
-
-```python
->>> Hopper, box = contract.Hopper, folders.chain_folder("/volume2/books", "books")
->>> books = [
-...     Hopper("split", "/volume2/books/_download", output=box, process=split),
-...     Hopper("pdfs", box + "/pdfs", output="sorted"),
-...     Hopper("epubs", box + "/epubs", output="sorted"),
-... ]
->>> found = old_graph.Graph(old_graph.node(hopper) for hopper in books)
->>> [(edge.feeder, edge.taker) for edge in found.edges]
-[('split', 'pdfs'), ('split', 'epubs')]
->>> [edge.feeder for edge in found.feeding("pdfs")]
-['split']
->>> found.circles()
-[]
->>> [lane.hoppers for lane in found.lanes()]
-[['split', 'epubs', 'pdfs']]
-```
-
-| On a `Graph` | Gives |
-|---|---|
-| `edges` | every place one hopper feeds another |
-| `folders` | every folder the stack uses, by path, and who does what with it |
-| `fed_by(name)`, `feeding(name)` | the edges out of a hopper, and the ones into it |
-| `circles()` | hoppers that feed each other in a ring, where a file could go round for ever |
-| `lanes()` | the pipelines: hoppers joined however far, each set drawn on its own |
-
-What it's made of:
-
-- **`Node`**, a hopper as the graph sees it: `name`, `input`, `output`, `unprocessed`,
-  every folder given, and `process`, what it runs.
-- **`Edge`**: the `feeder`, the `taker`, and the `kind`: `output`, or `unprocessed` when
-  the taker works on what the feeder set aside. `within` is the folder inside the
-  feeder's output that the taker watches, empty when it's all of it.
-- **`Folder`**: its `path`, the hoppers it's `watched_by`, `filled_by` and
-  `set_aside_by`, the outputs it's `within`, and the watched folders it `holds`.
-- **`Lane`**: its `hoppers` and `folders` in the order to draw them, the `depth` (column)
-  of each, and the `lines` between them.
-
 ### `resolved`
 
 A stack as [JSON](stack.md) with nothing left to fill in, both ways: what a `.json` file
@@ -483,6 +440,12 @@ holds, and what a hopper runs from.
 | `hoppers` | tuple of `Hopper` | its hoppers |
 
 ```python
+>>> Hopper, box = contract.Hopper, folders.chain_folder("/volume2/books", "books")
+>>> books = [
+...     Hopper("split", "/volume2/books/_download", output=box, process=split),
+...     Hopper("pdfs", box + "/pdfs", output="sorted"),
+...     Hopper("epubs", box + "/epubs", output="sorted"),
+... ]
 >>> text = resolved.write(resolved.Resolved("books", tuple(books)))
 >>> back = resolved.read(text)
 >>> back.name, [hopper.name for hopper in back.hoppers]

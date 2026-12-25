@@ -110,6 +110,19 @@ class FeedsTests(unittest.TestCase):
         self.assertNotIn("hush", graph.write(found))
         self.assertEqual(list(graph.feeds(graph.to_graph(made)).edges()), [])
 
+    def test_two_splitters_share_the_stack_s_folder(self):
+        box = "/v/.hopperstack/s"
+        self.assertEqual(feeds(item("split", "/v/in", box, None, "*.pdf", "pdfs/{name}", "sort/{name}"), item("sort", f"{box}/sort", box, None, "*.mkv", "films/{name}"),
+                               item("films", f"{box}/films", "/v/1"), item("pdfs", f"{box}/pdfs", "/v/2")),
+                         [("sort", "films"), ("split", "pdfs"), ("split", "sort")])
+
+    def test_choose_reaches_as_many_as_it_chooses_from(self):
+        self.assertEqual(feeds(item("spread", "/v/in", "/v/out", None, "enc{choose:2}/{name}"), *(item(f"enc{n}", f"/v/out/enc{n}", "/v/x") for n in range(3))),
+                         [("spread", "enc0"), ("spread", "enc1")])
+
+    def test_the_same_folder_however_it_s_written_and_no_other(self):
+        self.assertEqual(feeds(item("a", "/v/in/", "/v/mid/"), item("b", "/v/mid", "/v/out"), item("c", "/v/mid2", "/v/x")), [("a", "b")])
+
     def test_another_processor_could_use_any_folder_in_its_output(self):
         any_ = {"kind": "path", "location": "/dev/split"}
         self.assertEqual(feeds(item("a", "/v/in", "/v/out", process=any_), item("b", "/v/out/x/y"), item("c", "/v/outside")), [("a", "b")])
@@ -164,6 +177,14 @@ class AskTests(unittest.TestCase):
                          ["/volume2/books/_download", "/volume2/books/.hopperstack/books", "/volume2/books/_unsorted"])
         bare = opened(item("a"))
         self.assertEqual([graph.input_of(bare, "a"), graph.exit_of(bare, "a", graph.OUTPUT)], [None, None])
+
+    def test_every_folder_a_hopper_fills(self):
+        """Its output, and each one in it that another watches. Not where it sets files aside."""
+        found = graph.to_graph(BOOKS)
+        box = "/volume2/books/.hopperstack/books"
+        self.assertEqual(graph.filled_by(found, "sort"), [box, f"{box}/pdfs", f"{box}/epubs"])
+        self.assertEqual(graph.filled_by(found, "pdfs"), ["/volume2/books/sorted"])
+        self.assertEqual(graph.filled_by(opened(item("a")), "a"), [])                    # with no input, there's no telling
 
     def test_what_a_hopper_runs(self):
         found = graph.to_graph(BOOKS)

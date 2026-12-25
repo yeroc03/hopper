@@ -10,7 +10,7 @@ from dataclasses import fields
 
 import helpers
 
-from hopper.spec import contract, design, folders, graph, move, old_graph, resolved, settings
+from hopper.spec import contract, design, folders, graph, move, resolved, settings
 
 DOCS = helpers.REPO / "docs"
 MODULES = sorted(path.stem for path in (helpers.REPO / "hopper" / "spec").glob("*.py") if path.stem != "__init__")
@@ -123,8 +123,7 @@ class SpecPageTests(unittest.TestCase):
     def test_every_structure_has_its_fields(self):
         for kind in (contract.Hopper, contract.Command, contract.Source, resolved.Resolved, design.Design, settings.Setting):
             self.assertEqual(list(rows("spec.md", f"`{kind.__name__}`")), [f.name for f in fields(kind)], kind.__name__)
-        for module, kinds in ((folders, (folders.Folders,)), (move, (move.Rule,)),
-                              (old_graph, (old_graph.Node, old_graph.Edge, old_graph.Folder, old_graph.Lane))):
+        for module, kinds in ((folders, (folders.Folders,)), (move, (move.Rule,))):
             text = section("spec.md", f"`{module.__name__.split('.')[-1]}`")
             for kind in kinds:
                 self.assertIn(f"`{kind.__name__}`", text)

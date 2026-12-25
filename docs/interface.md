@@ -51,13 +51,13 @@ mounts the group read-only and each `requests/` read-write on top; the
 database is opened read-only either way.) There's one UI per group, and no
 UI across groups. The UI that ships is the `hopper-stack` image ([web](https://github.com/yeroc03/hopper-stack/blob/main/docs/web.md)); its
 reading of the whole group (lanes, trails, problems) is its `group` module,
-built on `view` alone, for anything else that wants it:
+built on `view` and `spec` alone, for anything else that wants it:
 
 ```python
-from hopper import group
+from hopper_stack import group, lanes
 g = group.load(Path("/hoppers"))
 g.problems                  # [{"kind": "circle"|"duplicate"|"old"|"new"|"unreadable", "hoppers", "message"}]
-group.lanes(g)              # [{id, name, hoppers, nodes: [{id, type, depth, ...}], edges: [{from, to, kind}]}]
+lanes.lanes_of(g.graph)     # [{id, name, hoppers, nodes: [{id, type, depth, ...}], edges: [{from, to, kind}]}]
 group.trail(g, g.get("tv"), view_job_result)   # each file's one step up ("from") and down ("to")
 group.follow(g, "tv", "tv-0004", "Show/e1.mkv") # its whole way through the group, step by step
 group.activity(g, limit=60) # every hopper's history, merged
