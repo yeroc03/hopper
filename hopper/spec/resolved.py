@@ -159,7 +159,7 @@ def read(text: str) -> Resolved:
 def outside(text: str, keys: Sequence[str]) -> Dict[str, Any]:
     """What a stack's JSON says, all but its hoppers checked. keys are the ones it can have."""
     try:
-        content = json.loads(text, object_pairs_hook=_once)
+        content = json.loads(text, object_pairs_hook=once)
     except json.JSONDecodeError as error:
         raise ContractError(f"it isn't JSON: {error}") from None
     if not isinstance(content, dict):
@@ -194,7 +194,8 @@ def each_hopper(content: Mapping[str, Any], read_one: Callable[[Any], Any]) -> L
     return found
 
 
-def _once(pairs: Sequence[Tuple[str, Any]]) -> Dict[str, Any]:
+def once(pairs: Sequence[Tuple[str, Any]]) -> Dict[str, Any]:
+    """For json.loads: an object with each key once. The last of two would count, and the other go unseen."""
     found: Dict[str, Any] = {}
     for key, value in pairs:
         if key in found:

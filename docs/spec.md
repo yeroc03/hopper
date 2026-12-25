@@ -310,7 +310,8 @@ True
 |---|---|
 | `graph.to_graph(design, values)` | the graph of a `Design`; `values` are an env file's |
 | `graph.to_design(found)` | the `Design` a graph is: the same one, or as it was changed |
-| `graph.write(found)` | the text of a [`.graph`](#a-graphs-file) |
+| `graph.write(found)`, `graph.read(text)` | the text of a [`.graph`](#a-graphs-file), and the graph in one |
+| `graph.check(found, values)` | raises a `ContractError` when a graph says two things at once, as an edited `.graph` can |
 | `graph.hopper_id(name)` | a hopper's node: `#pdfs`. A folder's is its path |
 | `graph.hoppers(found)` | the hoppers' names |
 | `graph.runs(found, name)` | what a hopper runs, as a `Command` |
@@ -343,7 +344,7 @@ processor does with its output can't be known, so it's taken to use any folder i
 #### A graph's file
 
 A `.graph` is for a person to look at, and for a program in another language that wants to
-draw or follow a stack: every line is worked out in it, a splitter's too. This stack:
+draw, follow or change a stack: every line is worked out in it, a splitter's too. This stack:
 
 ```json
 {
@@ -416,8 +417,18 @@ is this `.graph`:
 
 It's networkx's own form (`node_link_data`), with the hoppers in an array instead of
 at their nodes. A folder goes by its real path, so it shows the values the env file gives for
-folders, as a `.json` does. Everything else stays by name. Nothing reads one back: the
-`.stack` says the same in fewer words.
+folders, as a `.json` does. Everything else stays by name.
+
+`graph.read` opens one again, and `to_design` gives the `.stack` it was made from. It needs no
+env file for that: each folder has its path in the stack's words too (`written`).
+
+**It says some things twice**, so an edit has to be made in each place. A splitter's rules say which
+files go where, and so do its lines (`files`); a folder has its real path and its `written`. `graph.check`
+makes the graph again from its own design and refuses one that comes out otherwise, saying which line or
+folder: `#sort has a line to /volume2/books/comics, which no hopper watches`. When a rule has a
+variable, it takes the env file's values, since they decide where the rule leads.
+
+Programs can add keys of their own to a node or a line, a position to draw it at, say. They aren't read.
 
 ### `resolved`
 

@@ -3,6 +3,16 @@
 What changed in each version, and what to do when upgrading. The docs
 describe the current version only; this is where the older names live.
 
+## 0.19.0: a `.graph` is read too
+
+**`graph.read` opens a [`.graph`](docs/spec.md#a-graphs-file)**, and `graph.to_design` gives the stack it was made from:
+nothing was ever lost in one. So another program can change a stack and hand it back.
+
+A `.graph` says some things twice, a splitter's rules and the lines they make among them. **`graph.check`** refuses
+one where the two disagree, and says which line or folder, rather than take one of them without a word.
+
+When upgrading: nothing.
+
 ## 0.18.0: one graph
 
 **`hopper.spec.old_graph` is gone.** It stayed until nothing was drawn from it: hopper-yard's board moved to
