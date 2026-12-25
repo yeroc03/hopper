@@ -6,7 +6,7 @@ import unittest
 import helpers
 import networkx as nx
 
-from hopper.spec import design, graph
+from hopper.spec import contract, design, graph
 from hopper.spec.design import Design
 
 assert helpers.REPO.is_dir()            # importing it puts the repository on the path
@@ -229,6 +229,117 @@ class WriteTests(unittest.TestCase):
         for hopper in read.graph.pop("hoppers"):
             read.nodes[graph.hopper_id(hopper["name"])]["hopper"] = hopper
         self.assertEqual(design.write(graph.to_design(read)), design.write(BOOKS))
+
+
+
+class ReadTests(unittest.TestCase):
+    """A .graph's text, back to the stack it was made from. It says some things twice, so one that was edited has to hold together."""
+    ROOT = "/volume2/books"
+
+    def back(self, text, values={}):
+        found = graph.read(text)
+        graph.check(found, values)
+        return design.write(graph.to_design(found))
+
+    def edited(self, *changes, of=BOOKS, values={}):
+        """What's said of a .graph with some of its text changed."""
+        text = graph.write(graph.to_graph(of, values))
+        for old, new in changes:
+            self.assertIn(old, text)
+            text = text.replace(old, new)
+        try:
+            return self.back(text)
+        except contract.ContractError as error:
+            return str(error)
+
+    def test_it_s_the_same_stack(self):
+        self.assertEqual(self.back(graph.write(graph.to_graph(BOOKS))), design.write(BOOKS))
+
+    def test_with_an_env_file_s_values_and_no_need_of_the_file(self):
+        """What a folder's variables stand for is read off the folders: ${BOOKS}/sorted is /volume3/b/sorted there."""
+        self.assertEqual(self.back(graph.write(graph.to_graph(BOOKS, {"BOOKS": "/volume3/b/"}))), design.write(BOOKS))
+        two = Design("s", (item("a", "${ROOT}/${SHARE}/in", "${ROOT}/x"), item("b", "/srv/media/films/out", "${ROOT}/y/${SHARE}")), {"ROOT": None, "SHARE": None})
+        self.assertEqual(self.back(graph.write(graph.to_graph(two, {"ROOT": "/srv", "SHARE": "media/films"}))), design.write(two))
+
+    def test_random_stacks_come_back(self):
+        dice = random.Random(6)
+        places = ["/v/in", "/v/a", "/v/a/b", "/v/.hopperstack/s", "/v/.hopperstack/s/h1", "/v/.hopperstack/s/h2", "${X}/a", "${X}", "sorted", "a", "../up/", None]
+        for _ in range(1000):
+            hoppers = tuple(item(f"h{n}", dice.choice([p for p in places if p is None or p[0] in "/$"]), dice.choice(places), dice.choice(places),
+                                 *dice.choice([(), ("*.x", "h1/{name}"), ("{parent}/{name}",), ("*",), ("${Y}/{name}",)])) for n in range(dice.randint(1, 5)))
+            made = Design("s", hoppers, {"X": dice.choice([None, "/v", "/w"]), "Y": "h1"}, dice.choice([(), ("/v/spare",), ("${X}/spare",)]))
+            values = dice.choice([{}, {"X": "/v"}, {"X": "/v/"}])
+            self.assertEqual(self.back(graph.write(graph.to_graph(made, values)), values), design.write(made))
+
+    def test_an_edit_that_holds_together(self):
+        library = self.edited(('{"source": "#pdfs", "target": "/volume2/books/sorted"', '{"source": "#pdfs", "target": "/volume2/books/library"'),
+                              ('{"id": "#epubs"', '{"id": "/volume2/books/library", "kind": "folder", "written": "${BOOKS}/library"},\n    {"id": "#epubs"'))
+        self.assertEqual(library, design.write(Design("books", (SORT, {**PDFS, "output": "${BOOKS}/library"}, EPUBS), BOOKS.variables, BOOKS.unattached_folders)))
+
+    def test_a_line_of_a_splitter_s_that_its_rules_don_t_make(self):
+        pdfs, epubs, spare = (f"{self.ROOT}/{path}" for path in (".hopperstack/books/pdfs", ".hopperstack/books/epubs", "receipts"))
+        line = f'{{"source": "#sort", "target": "{pdfs}", "exit": "output", "files": ["*.pdf"], "key": 0}},\n    '
+        for said, *changes in (
+                (f"#sort has a line to {epubs} with *.pdf on it, and its rules put *.epub *.mobi there", (f'"{pdfs}", "exit": "output", "files": ["*.pdf"]', f'"{epubs}", "exit": "output", "files": ["*.pdf"]')),
+                (f"#sort has a line to {spare}, which no hopper watches", (f'"{pdfs}", "exit": "output", "files": ["*.pdf"]', f'"{spare}", "exit": "output", "files": ["*.pdf"]')),
+                (f"#sort's rules put *.pdf in {pdfs}, and it has no line there", (line, "")),
+                (f"#sort has a line to {self.ROOT}/_download, and none of its rules puts a file there", (f'"{pdfs}", "exit": "output", "files": ["*.pdf"]', f'"{self.ROOT}/_download", "exit": "output", "files": ["*.pdf"]')),
+                ("#sort has no line to its output, only to folders in it", (f'{{"source": "#sort", "target": "{self.ROOT}/.hopperstack/books", "exit": "output", "key": 0}},\n    ', "")),
+                (f"#sort has a line to {pdfs} with *.cbz on it, and its rules put *.pdf there", ('"files": ["*.pdf"]', '"files": ["*.cbz"]')),
+                (f"#sort has a line to {epubs} with *.epub *.mobi on it, and its rules put *.epub there", ('"*.epub", "*.mobi", "epubs/{name}"', '"*.epub", "epubs/{name}"'))):
+            with self.subTest(said):
+                self.assertEqual(self.edited(*changes), said)
+
+    def test_a_folder_that_isn_t_the_one_it_s_written_as(self):
+        self.assertEqual(self.edited((f"{self.ROOT}/sorted", f"{self.ROOT}/library")), f"the folder {self.ROOT}/library is written as ${{BOOKS}}/sorted, which is another")
+        self.assertEqual(self.edited((f"{self.ROOT}/sorted", "/volume3/books/sorted")), "the folder /volume3/books/sorted is written as ${BOOKS}/sorted, which is another")
+        self.assertEqual(self.edited(('"written": "sorted"', '"written": "library"')), f"the folder {self.ROOT}/sorted is written as library, which is another")
+
+    def test_a_folder_left_to_hopper_is_the_one_hopper_makes(self):
+        left = Design("s", (item("a", "/v/in"),))
+        moved = ('"target": "/v/processed", "exit"', '"target": "/v/x", "exit"'), ('"id": "/v/processed"', '"id": "/v/x"'), ('"written": "/v/processed"', '"written": "/v/x"')
+        self.assertEqual(self.edited(*moved, of=left), "#a's output is left to hopper (default), which makes it /v/processed, not /v/x")
+
+    def test_a_hopper_has_one_of_each_folder(self):
+        """The one that's kept is said, and no guess is made of which was meant."""
+        a = Design("s", (item("a", "/v/in", "/v/out", "/v/bad"), item("b", "/v/2", "/v/3", "/v/4")))
+        self.assertEqual(self.edited(('{"source": "#a", "target": "/v/bad"', '{"source": "/v/2", "target": "#a", "key": 1},\n    {"source": "#a", "target": "/v/bad"'), of=a),
+                         "#a has a line from /v/2 and one from /v/in: a hopper watches one folder")
+        self.assertEqual(self.edited(('{"source": "#a", "target": "/v/bad"', '{"source": "#a", "target": "/v/4", "exit": "unprocessed", "key": 1},\n    {"source": "#a", "target": "/v/bad"'), of=a),
+                         "#a has a line to /v/4 and one to /v/bad: a hopper has one unprocessed folder")
+
+    def test_a_rule_s_variable_needs_the_values_it_was_written_with(self):
+        made = Design("s", (item("a", "/v/in", "/v/out", None, "*.x", "${WHERE}/{name}"), item("b", "/v/out/films", "/v/z")), {"WHERE": "tv"})
+        text = graph.write(graph.to_graph(made, {"WHERE": "films"}))
+        self.assertEqual(self.back(text, {"WHERE": "films"}), design.write(made))
+        with self.assertRaises(contract.ContractError) as refused:
+            self.back(text)
+        self.assertEqual(str(refused.exception), "#a has a line to /v/out/films, and none of its rules puts a file there (if an env file gives ${WHERE} another value, it's needed too)")
+
+    def test_a_hopper_is_still_a_hopper(self):
+        self.assertIn("pdfs: ", self.edited(('{"name": "pdfs"}', '{"name": "pdfs", "colour": "red"}')))
+
+    def test_what_isn_t_a_graph(self):
+        """Its own message for each, and never a crash: anybody can have edited it."""
+        for text, said in (
+                ("", "it isn't JSON"), ('{"graph": {}, "nodes": [], "nodes": []}', "nodes is there twice"), ("[]", "a .graph is an object"), ('{"graph": 1}', "a .graph is an object"), (design.write(BOOKS), "a .graph is an object"),
+                ('{"graph": {"stack": "s", "hoppers": [1]}, "nodes": [], "edges": []}', "hoppers is a list of objects, each with its name"),
+                ('{"graph": {"stack": "s", "hoppers": []}, "nodes": [{"id": "#a"}], "edges": []}', "nodes is a list of objects, each with its id and kind"),
+                ('{"graph": {"stack": "s", "hoppers": []}, "nodes": [{"id": "/a", "kind": "folder"}], "edges": []}', "the folder /a has no written"),
+                ('{"graph": {"stack": "s", "hoppers": []}, "nodes": [{"id": "/a", "kind": "box"}], "edges": []}', "/a is a box: a node is a hopper or a folder"),
+                ('{"graph": {"stack": "s", "hoppers": []}, "nodes": [{"id": "#a", "kind": "hopper"}], "edges": []}', "there's a node for #a, and hoppers hasn't got it"),
+                ('{"graph": {"stack": "s", "hoppers": [{"name": "a"}]}, "nodes": [], "edges": []}', "hoppers has a, and there's no node for #a"),
+                ('{"graph": {"stack": "s", "hoppers": [{"name": "a"}, {"name": "a", "workspace": "/w"}]}, "nodes": [{"id": "#a", "kind": "hopper"}], "edges": []}', "hoppers has a twice"),
+                ('{"graph": {"stack": "s", "hoppers": [{"name": "a"}]}, "nodes": [{"id": "#a", "kind": "hopper"}], "edges": [{"source": "/x", "target": "#a"}]}', "a line goes from /x to #a, and there's no node for /x"),
+                ('{"graph": {"stack": "s", "hoppers": [{"name": "a"}]}, "nodes": [{"id": "#a", "kind": "hopper"}, {"id": "/x", "kind": "folder", "written": "/x"}], "edges": [{"source": "#a", "target": "/x"}]}',
+                 "the line from #a to /x has no exit: output or unprocessed"),
+                ('{"graph": {"stack": "s", "hoppers": [{"name": "a"}]}, "nodes": [{"id": "#a", "kind": "hopper"}, {"id": "/x", "kind": "folder", "written": "/x"}], "edges": [{"source": "#a", "target": "/x", "exit": []}]}',
+                 "the line from #a to /x has no exit: output or unprocessed"),
+                ('{"graph": {"stack": "s", "hoppers": []}, "nodes": [{"id": "/x", "kind": "folder", "written": "/x"}, {"id": "/y", "kind": "folder", "written": "/y"}], "edges": [{"source": "/x", "target": "/y"}]}',
+                 "a line goes from /x to /y: it joins a hopper and a folder")):
+            with self.subTest(said), self.assertRaises(contract.ContractError) as refused:
+                self.back(text)
+            self.assertIn(said, str(refused.exception))
 
 
 if __name__ == "__main__":
