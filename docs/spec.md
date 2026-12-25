@@ -131,7 +131,7 @@ One hopper, read from its environment and written back.
 | `process` | `Command` or `None` | its processor. `None`: `move`, every file placed as it arrived |
 | `postprocess` | tuple of `Command` | its steps, in order |
 | `settings` | dict of text | every other variable it's given, by name: hopper's settings (`HOPPER_MAX_FILES`) and the rest (`TZ`, `FILEBOT_LICENSE`), as the environment has them |
-| `docker` | dict of text | `image`, `data`, `env_file`: for whoever starts it. Not in its environment |
+| `docker` | dict | `image`, `data`, `env_file`, and any key of its container's own: for whoever starts it. Not in its environment |
 
 `None` means "hopper's default" and is kept apart from a value, so a program can tell
 a setting somebody chose from one nobody did.

@@ -247,13 +247,22 @@ def hopper(one: Any) -> Hopper:
             raise ContractError(f"environment: {name} belongs {belongs}")
         _check_variable(name, value, "environment: ")
         given[name] = value
-    docker = _object(one, "docker")
-    for key in docker:                                      # any key of the container's will do, but not a slip of the pen
+    return Hopper(paths["name"], paths["input"], paths["output"], paths["unprocessed"], paths["workspace"],
+                  process, steps, given, _docker(_object(one, "docker")))
+
+
+def _docker(said: Mapping[str, Any]) -> Dict[str, Any]:
+    """What's for whoever starts the container. Any key of its own will do, but not a slip of the pen."""
+    files = said.get("env_file")
+    if "env_file" in said and not isinstance(files, str) and not (
+            isinstance(files, list) and files and all(isinstance(one, str) for one in files)):
+        raise ContractError(f"docker: env_file is a file's name, or a list of them, not {json.dumps(files)}")
+    for key in said:
         if key not in DOCKER_KEYS and difflib.get_close_matches(key, DOCKER_KEYS, n=1, cutoff=0.8):
             _check_keys({key: None}, DOCKER_KEYS, "docker: ")
-    return Hopper(paths["name"], paths["input"], paths["output"], paths["unprocessed"], paths["workspace"],
-                  process, steps, given, {key: (_string(docker, key, "docker: ") or "") if key in DOCKER_KEYS else value
-                                          for key, value in docker.items()})
+        if key in ("image", "data"):
+            _string(said, key, "docker: ")
+    return dict(said)
 
 
 WORDS = ("kind", "location", "name", "arguments")           # a processor's or a step's, beside its limits

@@ -418,7 +418,7 @@ shellcheck -x library/postprocessors/notify/postprocess tools/* tests/bin/docker
   `spec/resolved.py`. The first step of a redesign in which hop reads and writes everything
   through a `.stack` (the project's `claude/hopper/redesign.md`).
 - 0.17.0: `spec/graph.py` on networkx, the redesign's third step. What was there is
-  `spec/old_graph.py`.
+  `spec/old_graph.py`. 0.17.1: `docker.env_file` can be a list.
 - Then: hints for
   leftovers (design.md's open questions); building and publishing the
   image from Gitea (`REGISTRY`, `PULL_POLICY` in `.env` are ready for it).

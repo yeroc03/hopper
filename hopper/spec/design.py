@@ -86,7 +86,8 @@ def resolve(design: Design, values: Mapping[str, str]) -> Resolved:
     and a variable's default where the env file has no value (or an empty one).
 
     A value from the env file may be a secret, and only whoever wrote it knows. So where one could be
-    kept, in a hopper's environment and in what's docker's own, it stays a name, ${TOKEN}.
+    kept, in a hopper's environment and in what's docker's own, it stays a name, ${TOKEN}. A
+    secret of hopper's that turns out blank isn't one, and is left out.
 
     Raises ContractError when a name has no value, a hopper isn't finished, or a value won't do."""
     known = known_values(design, values)
@@ -115,8 +116,8 @@ def _filled(one: Mapping[str, Any], known: Values, shown: Values) -> Dict[str, A
     found = fill(one, known)
     if "environment" in one:
         plain = (*settings.NO_SECRET, *settings.BY_VARIABLE)
-        found["environment"] = {name: fill(text, known if name in plain else shown)
-                                for name, text in one["environment"].items()}
+        values = {name: fill(text, known if name in plain else shown) for name, text in one["environment"].items()}
+        found["environment"] = {name: value for name, value in values.items() if value or name not in settings.SECRETS}
     if "docker" in one:
         found["docker"] = {key: fill(value, known if key in resolved.DOCKER_KEYS else shown)
                            for key, value in one["docker"].items()}

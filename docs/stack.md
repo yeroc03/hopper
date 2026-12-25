@@ -367,7 +367,7 @@ looks at it. All of it is optional.
 |---|---|
 | `image` | the image: `hopper:0.13.0` |
 | `data` | the folder on the NAS that hoppers' data folders are in: `/volume1/docker/hopper`, where this one's is `<stack>/<name>/data` |
-| `env_file` | the file the references in `environment` are filled in from: `stack.env` |
+| `env_file` | the file the references in `environment` are filled in from: `stack.env`. Several are a list: `["stack.env", "mail.env"]` |
 
 Any other key is the container's own (`"mem_limit": "512m"`, `"labels": {...}`), named and
 written as compose has it, and kept as it is. The line between the two: what changes what

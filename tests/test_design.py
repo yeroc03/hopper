@@ -243,6 +243,12 @@ class ResolveTests(unittest.TestCase):
         with self.assertRaisesRegex(ContractError, "^covers: input is needed$"):
             design.resolve(design.read(BOOKS), {"PROCESSORS": "https://gitea.home.lan/p"})
 
+    def test_a_secret_that_turns_out_blank_isn_t_one(self):
+        """HOPPER_GIT_TOKEN: ${GIT_TOKEN:-} in a compose file, on a NAS that needs none."""
+        found = design.Design("s", ({"name": "a", "input": "/v/in", "environment": {"HOPPER_GIT_TOKEN": "${T}", "URL": "${U}", "X": ""}},), {"T": "", "U": ""})
+        self.assertEqual(design.resolve(found, {}).hoppers[0].settings, {"URL": "", "X": ""})          # as compose gives them
+        self.assertEqual(design.resolve(found, {"T": "hush"}).hoppers[0].settings, {"URL": "", "X": "", "HOPPER_GIT_TOKEN": "${T}"})
+
     def test_resolving_twice_changes_nothing(self):
         once = resolved.write(design.resolve(design.read(stack_of(item(output="${B}/x", environment={"K": "${B}"}), variables={"B": "/b"})), {"B": "/c"}))
         self.assertEqual(resolved.write(design.resolve(design.read(once), {"B": "/d"})), once)
@@ -254,6 +260,15 @@ class TwoFormsTests(unittest.TestCase):
         for more in ({"variables": {}}, {"unattached_folders": []}):
             with self.assertRaisesRegex(ContractError, f"it has {next(iter(more))}, so it's a \\.stack, as it was designed: a \\.json is one that's been resolved"):
                 resolved.read(stack_of(item(), **more))
+
+    def test_a_container_can_read_several_env_files(self):
+        text = '{"format": 1, "stack": "s", "hoppers": [{"name": "a", "input": "/v/in", "docker": {"env_file": %s}}]}'
+        found = resolved.read(text % '["stack.env", "more.env"]')
+        self.assertEqual(resolved.read(resolved.write(found)).hoppers[0].docker, {"env_file": ["stack.env", "more.env"]})
+        for wrong in ('[1]', '[]', '{"path": "x"}', '1'):
+            with self.assertRaises(ContractError) as refused:
+                resolved.read(text % wrong)
+            self.assertIn("docker: env_file is a file's name, or a list of them", str(refused.exception))
 
     def test_dockers_own_keys_go_through_a_json_too(self):
         text = stack_of(item(docker={"mem_limit": "512m", "image": "hopper", "ports": ["1:1"]}))
