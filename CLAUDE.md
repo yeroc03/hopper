@@ -125,10 +125,8 @@ hopper/
                   name), Routes(arguments).into(folder): the rules that can put a file there
     manifest.py   hopper.toml: read -> (what it says, what's wrong with it)
     graph.py      a Design as a networkx graph, hoppers and folders its nodes: to_graph (one pass),
-                  to_design, what it can be asked (watching, filling, feeds, circles, pipelines),
+                  to_design, what it can be asked (watching, filling, filled_by, feeds, circles, pipelines),
                   write (a .graph's text)
-    old_graph.py  Graph(nodes): folders, edges (output, unprocessed), circles, lanes. hopper-stack and
-                  hopper-yard's board draw from it; goes when they don't
     resolved.py   Resolved <-> a .json: write (canonical), read (strict, says where); item <-> hopper
                   (one hopper), digest (what two programs compare); outside and each_hopper, which
                   design reads with too
@@ -417,8 +415,9 @@ shellcheck -x library/postprocessors/notify/postprocess tools/* tests/bin/docker
 - 0.16.0: the `.stack`, a stack as it's designed (`spec/design.py`); `spec/stack.py` is
   `spec/resolved.py`. The first step of a redesign in which hop reads and writes everything
   through a `.stack` (the project's `claude/hopper/redesign.md`).
-- 0.17.0: `spec/graph.py` on networkx, the redesign's third step. What was there is
-  `spec/old_graph.py`. 0.17.1: `docker.env_file` can be a list.
+- 0.17.0: `spec/graph.py` on networkx, the redesign's third step. 0.17.1:
+  `docker.env_file` can be a list. 0.18.0: the graph from before networkx is gone. hopper-stack's
+  lanes and hopper-yard's board are both drawn from this one, the redesign's last step.
 - Then: hints for
   leftovers (design.md's open questions); building and publishing the
   image from Gitea (`REGISTRY`, `PULL_POLICY` in `.env` are ready for it).

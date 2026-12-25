@@ -3,6 +3,17 @@
 What changed in each version, and what to do when upgrading. The docs
 describe the current version only; this is where the older names live.
 
+## 0.18.0: one graph
+
+**`hopper.spec.old_graph` is gone.** It stayed until nothing was drawn from it: hopper-yard's board moved to
+[`hopper.spec.graph`](docs/spec.md#graph) in its 0.13.0, and hopper-stack's lanes do in its 0.2.0. Where to draw something
+is the drawer's own to say, so the lanes' columns went there with them.
+
+`graph.filled_by(found, name)` is new: every folder a hopper fills.
+
+When upgrading: nothing, for a hopper. For a program that uses the library, what `old_graph.Graph` told is
+[asked of the graph](docs/spec.md#graph).
+
 ## 0.17.1: what a compose file can say, a stack can
 
 Two things of a hopper's service had no place in a stack's JSON:
