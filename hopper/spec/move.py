@@ -11,7 +11,7 @@ of the output.
 from __future__ import annotations
 
 import re
-from typing import List, Optional, Sequence
+from typing import Dict, List, Optional, Sequence, Tuple
 
 from .contract import quote
 from .rules import DEFAULT_TEMPLATE, Rule, is_template
@@ -57,12 +57,32 @@ def branches(arguments: Sequence[str]) -> List[str]:
 
 def reaches(arguments: Sequence[str], folder: str) -> bool:
     """Whether move, with these arguments, can put a file in a folder of its output (or
-    below it). A name with a field in it could be anything that fits around the field, so
-    this errs towards yes. A rule whose globs are still to be typed ("") counts, since it
-    says where its files are to go; "" on its own, which is none, places nothing."""
-    return any(_reaches(rule.destination or DEFAULT_TEMPLATE, folder)
-               for rule in rules(arguments) or [Rule([], None)]
-               if rule.destination or not rule.globs or any(rule.globs))
+    below it)."""
+    return bool(Routes(arguments).into(folder))
+
+
+class Routes:
+    """Where move, with these arguments, puts files: read once, to be asked of many folders.
+
+    A name with a field in it could be anything that fits around the field, so this errs towards
+    yes. A rule whose globs are still to be typed ("") counts, since it says where its files are
+    to go; "" on its own, which is none, places nothing."""
+
+    def __init__(self, arguments: Sequence[str]):
+        self.anywhere: List[Tuple[int, Rule]] = []              # a field decides the first folder
+        self.by_first: Dict[str, List[Tuple[int, Rule]]] = {}   # it's named outright
+        for place, rule in enumerate(rules(arguments) or [Rule([], None)]):
+            if not (rule.destination or not rule.globs or any(rule.globs)):
+                continue
+            first, _, _ = (rule.destination or DEFAULT_TEMPLATE).partition("/")
+            named = first and first != "." and not is_template(first)
+            (self.by_first.setdefault(first, []) if named else self.anywhere).append((place, rule))
+
+    def into(self, folder: str) -> List[Rule]:
+        """The rules that can put a file in this folder of the output, or below it, in order."""
+        first = folder.partition("/")[0]
+        found = sorted(self.by_first.get(first, []) + self.anywhere, key=lambda one: one[0])
+        return [rule for _, rule in found if _reaches(rule.destination or DEFAULT_TEMPLATE, folder)]
 
 
 def _reaches(destination: str, folder: str) -> bool:

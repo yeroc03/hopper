@@ -28,7 +28,7 @@ jobs:
 
       - name: Lint
         run: |
-          pip install -q pyflakes
+          pip install -q pyflakes networkx              # networkx: hopper.spec.graph, not hopper itself
           python -m pyflakes hopper tests tests/bin/apprise library/processors/move/process
           command -v shellcheck > /dev/null || sudo apt-get install -y -q shellcheck
           shellcheck -x library/postprocessors/notify/postprocess \

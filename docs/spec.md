@@ -12,7 +12,7 @@ This page is the ideas, and the library's structures in Python.
 - [One hopper, three ways](#one-hopper-three-ways)
 - [The library](#the-library): [`contract`](#contract), [`settings`](#settings),
   [`folders`](#folders), [`rules`](#rules), [`move`](#move), [`graph`](#graph),
-  [`resolved`](#resolved), [`design`](#design), [`manifest`](#manifest)
+  [`old_graph`](#old_graph), [`resolved`](#resolved), [`design`](#design), [`manifest`](#manifest)
 - [Using it](#using-it), and [changing it](#changing-it)
 
 ## What it describes
@@ -66,7 +66,7 @@ They say the same things in different words:
 Here's one going through all three. From its environment:
 
 ```python
->>> from hopper.spec import contract, design, folders, graph, manifest, move, resolved, settings
+>>> from hopper.spec import contract, design, folders, graph, manifest, move, old_graph, resolved, settings
 >>> movies = contract.read({
 ...     "HOPPER_NAME": "movies",
 ...     "HOPPER_INPUT": "/volume2/movies/_download",
@@ -210,6 +210,7 @@ Where a hopper's folders are. Paths are only text here: nothing looks them up.
 |---|---|
 | `folders.resolve(hopper)` | its four folders with every default filled in: a `Folders`, with `input`, `output`, `unprocessed` and `workspace` |
 | `folders.base(input)` | the folder its relative ones are in |
+| `folders.share(path)` | the share a path is in: `/volume2/movies` on a Synology, anywhere else its first folder, as a path can't say where a disk is mounted. `None` for one that begins with a variable |
 | `folders.chain_folder(where, stack, taker)` | the folder between two hoppers, by the rule in [stack.md](stack.md#the-folders-between-hoppers). Without a taker, a splitter's output |
 | `folders.chain(path)` | the other way: whose folder a path is, or `None` |
 
@@ -274,8 +275,154 @@ Rule(globs=['*.pdf'], destination='pdfs/{parent}/{name}')
 
 ### `graph`
 
-How a stack's hoppers join, worked out from their folders. Give `graph.Graph` a node
-for each hopper (`graph.node(hopper)`), and ask it:
+A stack's hoppers and folders as a graph: to ask things of, to change, and to save. It's a
+[networkx](https://networkx.org) `MultiDiGraph`, so everything networkx can do with a
+graph can be done with it. It's the one module that needs networkx
+(`pip install networkx`); hopper itself runs without.
+
+Hoppers and folders are its nodes. A line always joins one of each:
+
+```
+folder ──▶ hopper                   the hopper watches it
+hopper ──▶ folder   output          files go there
+hopper ──▶ folder   unprocessed     and there the ones it couldn't place
+```
+
+```python
+>>> rules = {"kind": "standard", "name": "move", "arguments": ["*.pdf", "pdfs/{name}", "*.epub", "epubs/{name}"]}
+>>> designed = design.Design("media", (
+...     {"name": "split", "input": "${M}/_download", "output": "${M}/.hopperstack/media", "process": rules},
+...     {"name": "pdfs", "input": "${M}/.hopperstack/media/pdfs", "output": "${M}/sorted"},
+...     {"name": "epubs", "input": "${M}/.hopperstack/media/epubs", "output": "${M}/sorted"},
+... ), {"M": "/volume2/books"})
+>>> found = graph.to_graph(designed)
+>>> list(graph.feeds(found).edges())
+[('split', 'pdfs'), ('split', 'epubs')]
+>>> graph.filling(found, "/volume2/books/sorted")
+['pdfs', 'epubs']
+>>> graph.pipelines(found)
+[['split', 'pdfs', 'epubs']]
+>>> graph.to_design(found) == designed
+True
+```
+
+| What | Gives |
+|---|---|
+| `graph.to_graph(design, values)` | the graph of a `Design`; `values` are an env file's |
+| `graph.to_design(found)` | the `Design` a graph is: the same one, or as it was changed |
+| `graph.write(found)` | the text of a [`.graph`](#a-graphs-file) |
+| `graph.hopper_id(name)` | a hopper's node: `#pdfs`. A folder's is its path |
+| `graph.hoppers(found)` | the hoppers' names |
+| `graph.runs(found, name)` | what a hopper runs, as a `Command` |
+| `graph.input_of(found, name)`, `graph.exit_of(found, name, exit)` | the folder a hopper watches, and the one that is its `output` or its `unprocessed` |
+| `graph.watching(found, folder)`, `graph.filling(found, folder)`, `graph.setting_aside(found, folder)` | the hoppers that watch a folder, that put what they made in it, and that put there what they couldn't place |
+| `graph.feeds(found)` | which hopper feeds which, as a networkx `DiGraph` of their names |
+| `graph.circles(found)` | hoppers that feed each other in a ring, where a file could go round for ever |
+| `graph.pipelines(found)` | the hoppers that have to do with one another, however far: a list of names for each set |
+
+**A hopper's node** has its item from the `.stack` as `hopper`, without the three folders.
+Those are its lines, so to change a hopper's output is to move a line.
+
+**A folder's node** goes by its real path, with the variables filled in, so two ways of
+writing one folder are one node. `written` is the path in the stack's words.
+
+**A line** has:
+
+| On a line | Is |
+|---|---|
+| `exit` | on a hopper's way out: `output` or `unprocessed` |
+| `files` | on a splitter's line to a folder inside its output: the globs of the rules that put files there |
+| `written` | how this hopper writes the folder, when it isn't how the node does (`sorted`, beside its input) |
+| `default` | true when the hopper leaves this folder to hopper |
+
+**A splitter's lines.** A hopper whose input is a folder inside another's output is fed by
+that one. For `move` there has to be a rule that can put a file there. What another
+processor does with its output can't be known, so it's taken to use any folder in it.
+
+#### A graph's file
+
+A `.graph` is for a person to look at, and for a program in another language that wants to
+draw or follow a stack: every line is worked out in it, a splitter's too. This stack:
+
+```json
+{
+  "format": 1,
+  "stack": "books",
+  "variables": {
+    "BOOKS": "/volume2/books",
+    "PROCESSORS": null
+  },
+  "hoppers": [
+    {
+      "name": "pdfs",
+      "input": "${BOOKS}/.hopperstack/books/pdfs",
+      "output": "${BOOKS}/sorted",
+      "unprocessed": "${BOOKS}/_unsorted",
+      "process": {
+        "kind": "git",
+        "location": "${PROCESSORS}/topdf.git@v1"
+      }
+    },
+    {
+      "name": "sort",
+      "input": "${BOOKS}/_download",
+      "output": "${BOOKS}/.hopperstack/books",
+      "unprocessed": "${BOOKS}/_unsorted",
+      "process": {
+        "kind": "standard",
+        "name": "move",
+        "arguments": ["*.pdf", "pdfs/{name}", "*.epub", "epubs/{name}"]
+      }
+    }
+  ]
+}
+```
+
+is this `.graph`:
+
+```json
+{
+  "directed": true,
+  "multigraph": true,
+  "graph": {
+    "stack": "books",
+    "variables": {"BOOKS": "/volume2/books", "PROCESSORS": null},
+    "hoppers": [
+      {"name": "pdfs", "process": {"kind": "git", "location": "${PROCESSORS}/topdf.git@v1"}},
+      {"name": "sort", "process": {"kind": "standard", "name": "move", "arguments": ["*.pdf", "pdfs/{name}", "*.epub", "epubs/{name}"]}}
+    ]
+  },
+  "nodes": [
+    {"id": "#pdfs", "kind": "hopper"},
+    {"id": "/volume2/books/.hopperstack/books/pdfs", "kind": "folder", "written": "${BOOKS}/.hopperstack/books/pdfs"},
+    {"id": "/volume2/books/sorted", "kind": "folder", "written": "${BOOKS}/sorted"},
+    {"id": "/volume2/books/_unsorted", "kind": "folder", "written": "${BOOKS}/_unsorted"},
+    {"id": "#sort", "kind": "hopper"},
+    {"id": "/volume2/books/_download", "kind": "folder", "written": "${BOOKS}/_download"},
+    {"id": "/volume2/books/.hopperstack/books", "kind": "folder", "written": "${BOOKS}/.hopperstack/books"}
+  ],
+  "edges": [
+    {"source": "#pdfs", "target": "/volume2/books/sorted", "exit": "output", "key": 0},
+    {"source": "#pdfs", "target": "/volume2/books/_unsorted", "exit": "unprocessed", "key": 0},
+    {"source": "/volume2/books/.hopperstack/books/pdfs", "target": "#pdfs", "key": 0},
+    {"source": "#sort", "target": "/volume2/books/.hopperstack/books", "exit": "output", "key": 0},
+    {"source": "#sort", "target": "/volume2/books/_unsorted", "exit": "unprocessed", "key": 0},
+    {"source": "#sort", "target": "/volume2/books/.hopperstack/books/pdfs", "exit": "output", "files": ["*.pdf"], "key": 0},
+    {"source": "/volume2/books/_download", "target": "#sort", "key": 0}
+  ]
+}
+```
+
+It's networkx's own form (`node_link_data`), with the hoppers in an array instead of
+at their nodes. A folder goes by its real path, so it shows the values the env file gives for
+folders, as a `.json` does. Everything else stays by name. Nothing reads one back: the
+`.stack` says the same in fewer words.
+
+### `old_graph`
+
+What [`graph`](#graph) takes the place of. It stays while the web UI's lanes and hopper-yard's
+board are drawn from it. Give `old_graph.Graph` a node for each hopper
+(`old_graph.node(hopper)`), and ask it:
 
 ```python
 >>> Hopper, box = contract.Hopper, folders.chain_folder("/volume2/books", "books")
@@ -284,7 +431,7 @@ for each hopper (`graph.node(hopper)`), and ask it:
 ...     Hopper("pdfs", box + "/pdfs", output="sorted"),
 ...     Hopper("epubs", box + "/epubs", output="sorted"),
 ... ]
->>> found = graph.Graph(graph.node(hopper) for hopper in books)
+>>> found = old_graph.Graph(old_graph.node(hopper) for hopper in books)
 >>> [(edge.feeder, edge.taker) for edge in found.edges]
 [('split', 'pdfs'), ('split', 'epubs')]
 >>> [edge.feeder for edge in found.feeding("pdfs")]

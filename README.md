@@ -278,6 +278,7 @@ Any tool container still running (there shouldn't be one) carries a
 ## Development
 
 ```bash
+pip install networkx                     # the library's graph needs it; hopper itself doesn't
 cd tests && python3 -m unittest          # everything; no Docker, no NAS needed
 python3 -m pyflakes hopper tests tests/bin/apprise library/processors/move/process
 shellcheck -x library/postprocessors/notify/postprocess tools/* tests/bin/docker tests/bin/hopper

@@ -3,6 +3,19 @@
 What changed in each version, and what to do when upgrading. The docs
 describe the current version only; this is where the older names live.
 
+## 0.17.0: the graph, on networkx
+
+**`hopper.spec.graph` is a new graph** ([the spec](docs/spec.md#graph)). It opens a `.stack` with
+[networkx](https://networkx.org), hoppers and folders as its nodes. It can be asked things (who feeds
+whom, circles, pipelines), changed, and saved as a `.stack` again. A splitter's lines say which files go
+that way. `graph.write` gives the text of a `.graph`, a stack with every line worked out in it.
+
+Only that module needs networkx (`pip install networkx`, or `hopper[graph]`). hopper itself and
+its image are as they were.
+
+When upgrading: nothing, for a hopper. For a program that uses the library, the graph there was is
+`hopper.spec.old_graph` now, unchanged, until nothing is drawn from it any more.
+
 ## 0.16.0: a stack as it's designed
 
 **A stack's JSON comes in two forms** ([stack](docs/stack.md)). The one there was is a `.json`:

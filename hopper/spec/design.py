@@ -89,7 +89,7 @@ def resolve(design: Design, values: Mapping[str, str]) -> Resolved:
     kept, in a hopper's environment and in what's docker's own, it stays a name, ${TOKEN}.
 
     Raises ContractError when a name has no value, a hopper isn't finished, or a value won't do."""
-    known = {name: values.get(name) or default for name, default in design.variables.items()}
+    known = known_values(design, values)
     shown = {name: None if values.get(name) else default for name, default in design.variables.items()}
     items = [_filled(one, known, shown) for one in design.hoppers]
     missing = sorted({name for one in items for name in _unfilled(one) if name in known and known[name] is None})
@@ -105,15 +105,20 @@ def resolve(design: Design, values: Mapping[str, str]) -> Resolved:
 Values = Mapping[str, Optional[str]]                        # by variable; None: it stays a name
 
 
+def known_values(design: Design, values: Mapping[str, str]) -> Dict[str, Optional[str]]:
+    """Each variable's value: the env file's (an empty one is none), or its default."""
+    return {name: values.get(name) or default for name, default in design.variables.items()}
+
+
 def _filled(one: Mapping[str, Any], known: Values, shown: Values) -> Dict[str, Any]:
     """A hopper's item with its variables filled in, by shown where a secret could be."""
-    found = _put_in(one, known)
+    found = fill(one, known)
     if "environment" in one:
         plain = (*settings.NO_SECRET, *settings.BY_VARIABLE)
-        found["environment"] = {name: _put_in(text, known if name in plain else shown)
+        found["environment"] = {name: fill(text, known if name in plain else shown)
                                 for name, text in one["environment"].items()}
     if "docker" in one:
-        found["docker"] = {key: _put_in(value, known if key in resolved.DOCKER_KEYS else shown)
+        found["docker"] = {key: fill(value, known if key in resolved.DOCKER_KEYS else shown)
                            for key, value in one["docker"].items()}
     _numbers(found.get("preprocess", {}), settings.PREPROCESS)
     _numbers(found.get("process", {}), settings.PROCESS)
@@ -122,12 +127,12 @@ def _filled(one: Mapping[str, Any], known: Values, shown: Values) -> Dict[str, A
     return found
 
 
-def _put_in(value: Any, values: Values) -> Any:
-    """A JSON value with its variables filled in, in every text inside it."""
+def fill(value: Any, values: Values) -> Any:
+    """A JSON value with its variables filled in, in every text inside it. One with no value stays a name."""
     if isinstance(value, dict):
-        return {key: _put_in(one, values) for key, one in value.items()}
+        return {key: fill(one, values) for key, one in value.items()}
     if isinstance(value, list):
-        return [_put_in(one, values) for one in value]
+        return [fill(one, values) for one in value]
     if not isinstance(value, str):
         return value
     return VARIABLE.sub(lambda found: found[0] if values.get(found[1]) is None else values[found[1]], value)
