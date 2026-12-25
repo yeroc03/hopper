@@ -3,6 +3,16 @@
 What changed in each version, and what to do when upgrading. The docs
 describe the current version only; this is where the older names live.
 
+## 0.17.1: what a compose file can say, a stack can
+
+Two things of a hopper's service had no place in a stack's JSON:
+
+- **More than one env file**: `docker.env_file` can be a list ([stack](docs/stack.md)).
+- **A secret of hopper's that's blank by default** (`HOPPER_GIT_TOKEN: ${GIT_TOKEN:-}`). Resolved, it's left out. It
+  was refused, as a secret with a value.
+
+When upgrading: nothing.
+
 ## 0.17.0: the graph, on networkx
 
 **`hopper.spec.graph` is a new graph** ([the spec](docs/spec.md#graph)). It opens a `.stack` with
