@@ -2,9 +2,11 @@
 
 A clash is a file the job finished whose name in the output folder a different
 file already has. hopper sets it aside, because it can't know which of the two
-you want. ``clash [glob ... destination] ...`` in ``HOPPER_POSTPROCESS`` says to
-keep both: the new file is placed under another, free name, and the file that
-had the name isn't touched. Nothing is ever overwritten.
+you want: the finished file goes in the job's unprocessed folder, under ``.clash/``, by
+the name it wanted, beside the original as it arrived. ``clash [glob ... destination]
+...`` in ``HOPPER_POSTPROCESS`` says to keep both: it walks through ``.clash/`` and
+places each file under another, free name. The file that had the name isn't touched.
+Nothing is ever overwritten. What no rule names, or finds no free name, stays.
 
 Its rules are ``move``'s (``spec.rules``), with two differences: the fields
 describe the name the file **wanted** in the output folder, not the one it
@@ -15,11 +17,12 @@ more than the highest number there, so a higher number is always a newer file.
 A number is taken when the whole path with it is. A destination with neither
 field has one name to offer; when that's taken too, the file stays set aside.
 
-What is placed is what the processor made of the file. When that isn't the file
-as it arrived, publishing kept it beside the leftover (``publisher.FINISHED``),
-for a hopper with this step; a job from before it had the step has only the
-original, which stays set aside. What's placed is recorded as placed: the steps
-after this one see it, and ``revert`` takes it back like any other.
+A clash is kept that way whether or not the hopper has this step, so it can be added
+later and the steps run again (``hopper post``). With no finished file any more
+(``cleanup`` threw it away, or the job is from a hopper before 0.20) there's only
+the original, which stays set aside for ``hopper retry``. What's placed is recorded as
+placed: the steps after this one see it, ``revert`` takes it back like any other, and
+its original leaves the unprocessed folder.
 
 Every step here can be cut off and run again. A file is placed as a second link,
 then recorded, and only then let go of in the unprocessed folder: placed and not
@@ -37,18 +40,12 @@ from . import content, fsops, jobs
 from .config import Config
 from .db import Database
 from .model import Job, Outcome, Pass
-from .publisher import ARRIVED, FINISHED, place_of, write_why
+from .publisher import CLASHES, finished_file, write_why
 from .spec import rules
 from .spec.settings import NO_HASH
 
 TEMPLATE = "{parent}/{stem}{num}{suffix}"       # Film (1).mkv
-
-
-def is_clash(p: Pass) -> bool:
-    """Set aside because its name was taken, and still there. Not a file revert took back:
-    running the steps again mustn't undo that."""
-    return (p.decision == p.outcome == Outcome.UNPROCESSED and p.wanted_path is not None
-            and p.current_path is not None and p.reverted_at is None)
+OLD_EXTRAS = "_extras"                          # where a hopper before 0.20 kept the ones the processor made
 
 
 def _was_placed(p: Pass) -> bool:
@@ -61,27 +58,26 @@ def place(db: Database, cfg: Config, job: Job, arguments: Sequence[str]) -> str:
     Raises rules.RuleError when the arguments can't be used."""
     wanted = rules.parse(arguments, TEMPLATE)
     cfg = cfg.as_of(job.hopper)
-    clashes = [p for p in db.passes.for_job(job.id) if is_clash(p)]
+    clashes = [(p, cfg.unprocessed_dir / finished) for p in db.passes.for_job(job.id)
+               for finished in [finished_file(p)] if finished]
+    waiting = [(p, finished) for p, finished in clashes if finished.is_file()]
+    originals_only = sum(1 for p, finished in clashes if p.outcome == Outcome.UNPROCESSED and not finished.is_file())
     started = datetime.fromisoformat(job.started_at or job.created_at)
     names = fsops.CaseIndex()
-    placed = only_originals = 0
-    for p in clashes:
+    placed = 0
+    for p, finished in waiting:
         rule = next((rule for rule in wanted if rule.names(p.wanted_path)), None)
         if rule is None:
             continue
-        source = leftover = cfg.unprocessed_dir / p.current_path
-        finished = cfg.unprocessed_dir / p.current_path.split("/", 1)[0] / FINISHED / p.wanted_path
-        if finished.is_file():
-            source = finished
-            _follow(db, p, finished)            # before it's placed: how it's found again if this is cut off
-        elif p.fate_note == ARRIVED:
-            only_originals += 1
-            continue
-        if not source.is_file():
-            continue
-        to = _place_one(cfg.output_dir, p, source, rule.destination, started, names)
+        followed = p.copy
+        _follow(db, p, finished)                # before it's placed: how it's found again if this is cut off
+        to = _place_one(cfg.output_dir, p, finished, rule.destination, started, names)
         if to is None:
-            _follow(db, p, leftover)            # it stays, as it arrived
+            original = cfg.unprocessed_dir / p.current_path            # both stay: followed as it arrived
+            if original.is_file():
+                _follow(db, p, original)
+            else:
+                db.passes.staged(p.id, *followed)
             continue
         with db.transaction():
             db.passes.moved(p.id, Outcome.PROCESSED, str(to), f"placed as {to} by clash")
@@ -90,14 +86,14 @@ def place(db: Database, cfg: Config, job: Job, arguments: Sequence[str]) -> str:
                 db.passes.hashed(p.id, known)
         placed += 1
     _let_go(db, cfg, job)
-    if not clashes:
+    if not waiting and not originals_only:
         return "no clashes"
     message = f"placed {placed} clash{'es' * (placed != 1)} under another name"
-    if len(clashes) > placed:
-        message += f", left {len(clashes) - placed}"
-    if only_originals:
-        message += (f"; {only_originals} the processor had changed, and only the original was kept: "
-                    f"hopper retry {job.name}")
+    if len(waiting) > placed:
+        message += f", left {len(waiting) - placed}"
+    if originals_only:
+        message += f"; {originals_only} {'has' if originals_only == 1 else 'have'} no finished file any more: " \
+                   f"hopper retry {job.name}"
     db.history.add("placed clashes", job.name, message)
     return message
 
@@ -110,16 +106,14 @@ def _follow(db: Database, p: Pass, path: Path) -> None:
 
 def _let_go(db: Database, cfg: Config, job: Job) -> None:
     """Take what has been placed out of the job's folder in the unprocessed folder: the link
-    it was placed by, the original of a file the processor changed, and what was finished and
-    not placed. (A folder of that name can be another job's, from before the database was
-    reset: only the job's own files are touched.)"""
-    passes = db.passes.for_job(job.id)
+    it was placed by, and its original. (A folder of that name can be another job's, from
+    before the database was reset: only the job's own files are touched.)"""
+    placed = [p for p in db.passes.for_job(job.id) if _was_placed(p)]
     for folder in cfg.unprocessed_dir.glob(f"{job.name}*"):
-        gone = [folder / place_of(p) for p in passes if _was_placed(p) and _is_the_job_s(p, folder / place_of(p))]
-        still_here = any(p.outcome == Outcome.UNPROCESSED and p.current_path
-                         and p.current_path.startswith(f"{folder.name}/") for p in passes)
-        if gone or still_here:
-            fsops.remove_tree(folder / FINISHED)
+        gone = [path for p in placed
+                for path in (folder / CLASHES / p.wanted_path, folder / (f"{OLD_EXTRAS}/{p.path}" if p.made else p.path))
+                if _is_the_job_s(p, path)]
+        if gone:
             for path in gone:
                 path.unlink()
             write_why(folder, job, db)

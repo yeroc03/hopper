@@ -24,7 +24,11 @@ consumed by the processor on purpose.
 ``cleanup [glob ...]`` deletes this job's **leftovers** in the unprocessed
 folder that match, and nothing else: never a placed file, never an original.
 The globs are its arguments, else ``CLEANUP_PATTERNS`` (separated by spaces),
-else ``DEFAULT_PATTERNS``. Each file it deletes is recorded as ``trashed``.
+else ``DEFAULT_PATTERNS``: junk, and everything in the clash folder. They match a
+file's path in the job's folder there, which for one that arrived is where it
+arrived. Each file it deletes is recorded as ``trashed``; a clash whose finished file
+it deletes is still there as it arrived, and its record says so. What ``revert`` took
+back (``.revert/``) goes only when your own globs name it.
 
 Either alone loses nothing. Together they're the one combination that removes
 files for good: a junk leftover's original and its only copy both go. That's
@@ -41,10 +45,11 @@ from . import clash, content, fsops
 from .config import Config
 from .db import Database
 from .model import Job, Outcome, Pass
+from .publisher import CLASHES, REVERTED, finished_file, in_folder
 from .spec.rules import RuleError, matching
 
 DEFAULT_PATTERNS = ("*.nfo", "*.sfv", "*.srr", "*.url", "*.lnk", "*.exe", "*.md5", "*.par2",
-                    "Thumbs.db", ".DS_Store", "*sample.*", "*sample/**")
+                    "Thumbs.db", ".DS_Store", "*sample.*", "*sample/**", f"/{CLASHES}/**")
 
 # Inputs whose originals delete leaves alone whatever the globs: a lost input
 # has no original, a retried one is waiting to be processed again, and one
@@ -130,28 +135,43 @@ class Builtins:
     # -- cleanup ---------------------------------------------------------------------------------
 
     def cleanup(self, job: Job, args: Sequence[str]) -> str:
-        if args:
-            patterns = tuple(args)
-        elif self.env.get("CLEANUP_PATTERNS", "").strip():
-            patterns = tuple(self.env["CLEANUP_PATTERNS"].split())
-        else:
-            patterns = DEFAULT_PATTERNS
+        patterns = cleanup_patterns(args, self.env)
         root = self.cfg.as_of(job.hopper).unprocessed_dir
         trashed: List[Tuple[Pass, str]] = []             # what was deleted, and the glob
+        finished_gone: List[Tuple[Pass, str]] = []       # inputs whose finished file in the clash folder was
         try:
             for p in self.db.passes.for_job(job.id):
+                finished = None if p.made else finished_file(p)
+                if finished:
+                    pattern = matching(in_folder(finished), patterns)
+                    if pattern and _unlink(root / finished):
+                        finished_gone.append((p, pattern))
                 if p.outcome != Outcome.UNPROCESSED or not p.current_path:
                     continue
-                pattern = matching(p.path, patterns)
+                inside = in_folder(p.current_path)
+                if patterns is DEFAULT_PATTERNS and inside.startswith(f"{REVERTED}/"):
+                    continue
+                pattern = matching(inside, patterns)
                 if pattern and _unlink(root / p.current_path):
                     trashed.append((p, pattern))
         finally:
             with self.db.transaction():
+                for p, pattern in finished_gone:
+                    note = f"its finished file was deleted by cleanup ({pattern})"
+                    self.db.passes.moved(p.id, p.outcome, p.current_path, "; ".join(filter(None, (p.fate_note, note))))
                 for p, pattern in trashed:
                     self.db.passes.moved(p.id, Outcome.TRASHED, p.current_path, f"deleted by cleanup ({pattern})")
-                if trashed:
-                    self.db.history.add("trashed", job.name, f"cleanup deleted {len(trashed)} leftovers")
-        return f"deleted {len(trashed)} leftovers"
+                message = f"deleted {len(trashed)} leftovers"
+                if finished_gone:
+                    message += f" and {len(finished_gone)} finished files"
+                if trashed or finished_gone:
+                    self.db.history.add("trashed", job.name, f"cleanup {message}")
+        return message
+
+
+def cleanup_patterns(args: Sequence[str], env: Mapping[str, str]) -> Tuple[str, ...]:
+    """What a cleanup step throws away."""
+    return tuple(args) or tuple(env.get("CLEANUP_PATTERNS", "").split()) or DEFAULT_PATTERNS
 
 
 def _unlink(path: Path) -> bool:

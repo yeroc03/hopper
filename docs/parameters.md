@@ -403,7 +403,7 @@ Read from the container's environment, so set them in the service's
 | `APPRISE_URLS` | every message: hopper's own alerts, `notify`, `hopper notify`, a processor's `notify` | (none: alerts only logged, nothing sent) | One or more [Apprise URLs](https://appriseit.com/services/), separated by spaces, commas or new lines: `gotify://gotify.home.lan/${GOTIFY_TOKEN}`. Secrets come from `.env`; never put one in a `HOPPER_` setting, which the web UI shows. See [notifications.md](notifications.md). |
 | `APPRISE_URGENT_URLS` | every failure: a failed job's `notify`, an alert that's an error, `hopper notify --type failure` | (none: failures go to `APPRISE_URLS`) | Where failures go instead of `APPRISE_URLS`, in the same form: the same places at a higher priority (`gotify://gotify.home.lan/${GOTIFY_TOKEN}?priority=high`), or others. See [notifications.md](notifications.md#failures-somewhere-louder). |
 | `APPRISE_STORAGE_PATH` | Apprise | (none: it keeps nothing) | A folder for Apprise's cache, which a few services use to stay logged in: `/data/apprise`. |
-| `CLEANUP_PATTERNS` | the `cleanup` built-in | `*.nfo *.sfv *.srr *.url *.lnk *.exe *.md5 *.par2 Thumbs.db .DS_Store *sample.* *sample/**` | Globs separated by spaces, when the step is given none. |
+| `CLEANUP_PATTERNS` | the `cleanup` built-in | `*.nfo *.sfv *.srr *.url *.lnk *.exe *.md5 *.par2 Thumbs.db .DS_Store *sample.* *sample/** /.clash/**` | Globs separated by spaces, when the step is given none. They replace the whole list: add `/.clash/**` to go on emptying the [clash folder](builtins.md#clash). |
 
 And their arguments:
 

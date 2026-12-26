@@ -38,6 +38,21 @@ class CheckTests(unittest.TestCase):
         self.assertIn((checks.WARN, "clash comes after notify, which won't see the files it places: put it first"),
                       levels(checks.run(env.config(), use_docker=False), "postprocess"))
 
+    def test_cleanup_and_the_clash_folder(self):
+        def said(steps):
+            env = Env(self, process="copy", postprocess=steps)
+            return levels(checks.run(env.config(), use_docker=False), "postprocess")
+        early = (checks.WARN, "cleanup comes before clash and throws away the clashes it would place: put clash first")
+        self.assertIn(early, said("cleanup; clash"))
+        self.assertIn(early, said("cleanup /.clash/**; clash"))
+        self.assertNotIn(early, said("clash; cleanup"))
+        self.assertNotIn(early, said("cleanup *.nfo; clash"))
+        gone = (checks.OK, "with no clash step, a file the processor made whose name was taken is thrown away "
+                           "too, and its source with it")
+        self.assertIn(gone, said("cleanup; delete"))
+        self.assertNotIn(gone, said("clash; cleanup; delete"))
+        self.assertNotIn(gone, said("cleanup *.nfo; delete"))
+
     def test_process_none(self):
         env = Env(self, process="none")
         found = levels(checks.run(env.config(), use_docker=False), "process")

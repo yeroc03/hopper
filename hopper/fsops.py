@@ -225,6 +225,21 @@ def link(src: Path, dst: Path) -> None:
         os.rename(src, dst)
 
 
+def keep_twin(src: Path, dst: Path) -> None:
+    """The same file at dst as well, with src always still there: a hard link, which costs no
+    space, or on a filesystem without them a copy (under its name only once it's whole)."""
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        os.link(src, dst)
+    except FileExistsError:
+        raise
+    except OSError:
+        part = dst.with_name(f".{dst.name}.part")
+        part.unlink(missing_ok=True)
+        stage(src, part, "reflink-or-copy")
+        os.rename(part, dst)
+
+
 def move(src: Path, dst: Path) -> None:
     """Move src to dst, never replacing anything at dst: publish, or across mounts a copy
     (under a hidden name, so scans skip it) published in its place, then src deleted.

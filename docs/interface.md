@@ -144,7 +144,7 @@ quiet folder), `running`, `paused`, `no script` (no process script to run),
 deleted by you, or taken by the next hopper; noticed within five minutes), `consumed`, `lost`,
 `retried`, and `reverting` (only while a revert is moving it); extras:
 `processed`, `duplicate`, `unprocessed` (kept in the job's folder under
-`_extras/`), `trashed`, `cleared`, `reverting`.
+`.clash/`, or `.revert/` after a revert), `trashed`, `cleared`, `reverting`.
 
 ## Writing: `hopper.inbox`
 

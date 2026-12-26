@@ -5,6 +5,7 @@ import unittest
 
 from helpers import Env
 
+from hopper import inbox
 from hopper.model import FileState, Outcome
 
 MOVE_ALL = 'cd "$1" && find . -type f -print0 | while IFS= read -r -d "" f; do ' \
@@ -124,6 +125,54 @@ class CleanupTests(unittest.TestCase):
         self.assertEqual(left, ["Rel/Sample/s.mkv", "Rel/a.NFO", "Rel/a.mkv"])
         _env, _job, left = self.leftovers("cleanup", CLEANUP_PATTERNS="*.mkv")
         self.assertEqual(left, ["Rel/a.NFO", "Rel/notes.txt"])
+
+    def clashes(self, postprocess):
+        """A job with a clash and a file its processor made that clashes, once its steps have run."""
+        env = Env(self, postprocess=postprocess)
+        env.script("process", "p", 'printf TAG >>"$1/a.mkv"; mv "$1/a.mkv" "$2"/; echo made >"$2/x.nfo"')
+        env.processed.mkdir()
+        (env.processed / "a.mkv").write_text("another")
+        (env.processed / "x.nfo").write_text("another")
+        env.start()
+        env.tick()
+        env.drop("a.mkv", "a")
+        job = env.process()
+        return env, job, sorted(k for k in env.files(env.unprocessed / job.name) if k != "why.txt")
+
+    def test_the_clash_folder_goes_by_default(self):
+        env, job, left = self.clashes("cleanup")
+        self.assertEqual(left, ["a.mkv"])                            # as it arrived
+        taken, made = env.db.passes.for_job(job.id)
+        self.assertEqual((taken.outcome, made.outcome), (Outcome.UNPROCESSED, Outcome.TRASHED))
+        self.assertIn("its finished file was deleted by cleanup (/.clash/**)", taken.why)
+        self.assertNotIn(".clash", env.files(env.unprocessed / job.name)["why.txt"].replace("(/.clash/**)", ""))
+        self.assertIn("deleted 1 leftovers and 1 finished files", env.log(job))
+
+    def test_globs_of_your_own_say_what_goes_from_the_clash_folder(self):
+        self.assertEqual(self.clashes("cleanup *.txt")[2], [".clash/a.mkv", ".clash/x.nfo", "a.mkv"])
+        self.assertEqual(self.clashes("cleanup *.nfo")[2], [".clash/a.mkv", "a.mkv"])
+        self.assertEqual(self.clashes("cleanup /.clash/**")[2], ["a.mkv"])
+        self.assertEqual(self.clashes("cleanup *")[2], [])
+
+    def test_what_you_reverted_stays_unless_a_glob_of_yours_names_it(self):
+        env = Env(self, postprocess="none")
+        env.script("process", "p", 'rm "$1"/*; echo made >"$2/x.nfo"')
+        env.start()
+        env.tick()
+        env.drop("a.mkv", "a")
+        job = env.process()
+        inbox.submit(env.data / "requests", "revert", job=job.name)
+        env.tick()
+        kept = env.unprocessed / job.name / ".revert" / "x.nfo"
+        for steps, stays in (("cleanup", True), ("cleanup *.nfo", False)):
+            env.manager.shutdown()
+            env.env["HOPPER_POSTPROCESS"] = steps
+            env.start()
+            env.tick()
+            inbox.submit(env.data / "requests", "post", job=job.name)
+            env.tick()
+            env.finish()
+            self.assertEqual(kept.exists(), stays, steps)
 
     def test_cleanup_never_touches_the_input_or_output(self):
         env = Env(self, process="copy", postprocess="cleanup '*.mkv'")

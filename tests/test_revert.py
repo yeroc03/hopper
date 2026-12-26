@@ -187,12 +187,12 @@ mv "$1/poster.jpg" "$2/Movie/poster.jpg"
             ("file", "poster.jpg"): ("revert", "Movie/poster.jpg", "movies-0001/poster.jpg",
                                      "moved"),
             ("extra", "Movie/movie.av1.mkv"): ("revert", "Movie/movie.av1.mkv",
-                                               "movies-0001/_extras/Movie/movie.av1.mkv", None)})
+                                               "movies-0001/.revert/Movie/movie.av1.mkv", None)})
         self.assertEqual(env.files(env.processed), {})
         self.assertFalse((env.processed / "Movie").exists())         # left empty: removed
         left = env.files(env.unprocessed / job.name)
         self.assertEqual((left["movie.mov"], left["poster.jpg"],
-                          left["_extras/Movie/movie.av1.mkv"]), ("source", "poster", "encoded\n"))
+                          left[".revert/Movie/movie.av1.mkv"]), ("source", "poster", "encoded\n"))
         x = env.db.passes.made(job.id)[0]
         self.assertEqual((x.outcome, x.reverted_from), (Outcome.UNPROCESSED, "Movie/movie.av1.mkv"))
         self.assertEqual(env.db.passes.counts(job),

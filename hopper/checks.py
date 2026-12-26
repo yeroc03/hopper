@@ -15,9 +15,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Mapping, Optional, Set
 
-from . import clash, docker, fsops, notify, repo, scripts
+from . import builtins, clash, docker, fsops, notify, repo, scripts
 from .spec import contract, rules
 from .config import Config
+from .publisher import CLASHES
 from .given import FILE, Given
 from .spec.contract import Command
 from .setup import clone_folder
@@ -196,6 +197,9 @@ def check_postprocess(cfg: Config) -> List[Finding]:
     if {"delete", "cleanup"} <= built_in:
         out.append(Finding(OK, "postprocess", "delete with cleanup: a leftover cleanup throws "
                            "away is removed for good (its original goes too)"))
+        if "clash" not in built_in and any(takes_clashes(step) for step in cfg.postprocess):
+            out.append(Finding(OK, "postprocess", "with no clash step, a file the processor made whose name "
+                               "was taken is thrown away too, and its source with it"))
     return out
 
 
@@ -209,10 +213,21 @@ def check_clash(cfg: Config, step: Command) -> List[Finding]:
            for rule in found]
     before = [other.name for other in cfg.postprocess[:cfg.postprocess.index(step)]
               if not (other.source.kind == contract.STANDARD and other.name in contract.BUILT_IN_STEPS)]
+    if any(takes_clashes(other) for other in cfg.postprocess[:cfg.postprocess.index(step)]):
+        out.append(Finding(WARN, "postprocess", "cleanup comes before clash and throws away the clashes it would "
+                           "place: put clash first"))
     if before:
         out.append(Finding(WARN, "postprocess", f"clash comes after {', '.join(before)}, which won't see the "
                            "files it places: put it first"))
     return out
+
+
+def takes_clashes(step: Command) -> bool:
+    """Whether a step is a cleanup that empties the whole clash folder."""
+    if step.source != contract.Source(contract.STANDARD, "cleanup"):
+        return False
+    patterns = builtins.cleanup_patterns(step.arguments, os.environ)
+    return rules.matching(f"{CLASHES}/folder/any file at all", patterns) is not None
 
 
 def check_arguments(step: Command, names: Set[str]) -> List[Finding]:

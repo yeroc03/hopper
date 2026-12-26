@@ -278,14 +278,14 @@ exit 3
         job = env.process()
         extras = env.db.passes.made(job.id)
         self.assertEqual([(x.path, x.outcome, x.current_path) for x in extras],
-                         [("Rel/cover.jpg", Outcome.UNPROCESSED, "movies-0001/_extras/Rel/cover.jpg")])
+                         [("Rel/cover.jpg", Outcome.UNPROCESSED, "movies-0001/.clash/Rel/cover.jpg")])
         self.assertEqual((env.processed / "Rel" / "cover.jpg").read_text(), "old")
         folder = env.unprocessed / "movies-0001"
-        self.assertEqual((folder / "_extras" / "Rel" / "cover.jpg").read_text(), "new\n")
-        self.assertIn("_extras/Rel/cover.jpg", (folder / "why.txt").read_text())
+        self.assertEqual((folder / ".clash" / "Rel" / "cover.jpg").read_text(), "new\n")
+        self.assertIn(".clash/Rel/cover.jpg", (folder / "why.txt").read_text())
         self.assertEqual(env.outcomes(job)["Rel/a.flac"][0], Outcome.PROCESSED)
         changes = (env.data / "changes" / "movies-0001.tsv").read_text()
-        self.assertIn("extra-unprocessed\t-\t_extras/Rel/cover.jpg", changes)
+        self.assertIn("extra-unprocessed\t-\t.clash/Rel/cover.jpg", changes)
 
     def test_max_files_keeps_releases_whole(self):
         env = Env(self, process="copy", max_files=3)

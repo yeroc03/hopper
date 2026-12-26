@@ -184,7 +184,7 @@ Then:
 | moved (or renamed) it into `output/` | places it in the output folder under that relative name |
 | left it anywhere outside `output/` | puts it back raw, at its original path, in `_unprocessed/movies-0017` |
 | deleted it after making something from it (an encode from a remux) | records it as `consumed` |
-| created a new file in `output/` (artwork, an encode) | places it too, as an `extra`; if its name is taken, keeps it in `_unprocessed/movies-0017/_extras/` |
+| created a new file in `output/` (artwork, an encode) | places it too, as an `extra`; if its name is taken, keeps it in `_unprocessed/movies-0017/.clash/` |
 
 hopper follows each file by its inode (and the inode's generation number),
 which a move or rename inside the job folder keeps. That's why:
@@ -468,8 +468,10 @@ so the hand-off folder empties as it goes.
   earlier step), `cleared` (taken out of `UNPROCESSED` since: only
   when the postprocess runs again later), `retried`, and for files the
   processor made: `extra`, `extra-duplicate`, `extra-unprocessed` (its name
-  was taken by a different file, so it's kept in `UNPROCESSED/_extras/`),
-  `extra-trashed` and `extra-cleared`.
+  was taken by a different file, so it's kept in `UNPROCESSED/.clash/`),
+  `extra-trashed` and `extra-cleared`. (An input whose name was taken is
+  `unprocessed`, with a line for the file as it arrived; the finished one is in
+  `UNPROCESSED/.clash/` too.)
 
 Its environment: as for `process` (without `HOPPER_JOB_DIR` and `TMPDIR`),
 plus `HOPPER_RESULT` (`ok` or `failed`) and `HOPPER_REASON` (why it

@@ -81,8 +81,8 @@ are the current ones.
    cleared (you took it out of the unprocessed folder by hand: the hopper
    notices; or the next hopper took it) or, only when there's no copy anywhere, lost (always a bug).
    `delete` alone or `cleanup` alone loses nothing; `delete` with `cleanup` is the one
-   combination that removes a file for good, asked for and recorded. Extras
-   that clash are kept, not dropped. Undecided means kept: filters (`copy
+   combination that removes a file for good, asked for and recorded. A clash's
+   finished file is kept in `.clash/`, whatever the steps, until `clash` or `cleanup`. Undecided means kept: filters (`copy
    *.mkv`) name what to place, `cleanup` names what to throw away, and what
    nobody named is set aside.
 4. One writer. Only the manager changes files, the database or Docker.
@@ -173,7 +173,7 @@ hopper/
   publisher.py  outcomes for a finished job (compare first); dry runs; why.txt
   builtins.py   the delete and cleanup postprocess steps; runs clash
   clash.py      the clash step: a job's clashes under another name, by move's rules (link,
-                record, let go). publisher keeps what the processor made in _finished/ for it
+                record, let go). It empties .clash/, which publisher fills whatever the steps
   post.py       CHANGES; trashed detection after each postprocess step; cleared: what's
                 gone from the unprocessed folder by hand (the manager asks every 5 min)
   lifecycle.py  a job from start to finish, step by step; recover (again: a job's own
@@ -419,6 +419,8 @@ shellcheck -x library/postprocessors/notify/postprocess tools/* tests/bin/docker
   `docker.env_file` can be a list. 0.18.0: the graph from before networkx is gone. hopper-stack's
   lanes and hopper-yard's board are both drawn from this one, the redesign's last step. 0.19.0: a
   `.graph` is read too.
+- 0.20.0: `.clash/`, always kept (it was `_finished/`, only for the step, and `_extras/`), and
+  `.revert/`. The project's `claude/hopper/clash.md`.
 - Then: hints for
   leftovers (design.md's open questions); building and publishing the
   image from Gitea (`REGISTRY`, `PULL_POLICY` in `.env` are ready for it).

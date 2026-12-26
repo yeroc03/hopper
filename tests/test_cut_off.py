@@ -190,7 +190,7 @@ class CutOffTests(unittest.TestCase):
             self.assertGreater(at, least, what)
             self.assertLess(at, 99)
 
-        # Without clash it goes back as it arrived, whole, and what was made of it isn't kept.
+        # Without clash it goes back as it arrived, whole, and what was made of it is kept beside it.
         for at in range(1, 100):
             env = tagged("none")
             cut = self.run_cut(env, Cutter(at), env.process, env.manager.lifecycle, "publish")
@@ -200,7 +200,8 @@ class CutOffTests(unittest.TestCase):
                 env.finish()
             with self.subTest(cutting="publish, without clash", cut_at=at):
                 left = env.files(env.unprocessed)
-                self.assertEqual(sorted(left), ["movies-0001/a.mp3", "movies-0001/why.txt"])
+                self.assertEqual(sorted(left), ["movies-0001/.clash/a.mp3", "movies-0001/a.mp3", "movies-0001/why.txt"])
+                self.assertEqual(left["movies-0001/.clash/a.mp3"], "songTAG")
                 self.assertEqual(left["movies-0001/a.mp3"], "song")
                 self.assertEqual(env.files(env.processed), {"a.mp3": "another song"})
                 self.assertEqual(len(env.db.passes.for_job(1)), 1)
@@ -208,6 +209,25 @@ class CutOffTests(unittest.TestCase):
             if not cut:
                 break
         self.assertGreater(at, 10)
+
+    def test_while_cleanup_empties_the_clash_folder(self):
+        for at in range(1, 50):
+            env = self.hopper("cleanup")
+            cut = self.run_cut(env, Cutter(at), env.process, env.manager.lifecycle, "builtin_step")
+            if cut:
+                self.power_off(env)
+                env.start()
+                env.finish()
+            with self.subTest(cut_at=at):
+                left = {name.split("/", 1)[1]: text for name, text in env.files(env.unprocessed).items()}
+                self.assertNotIn(".clash/", left.pop("why.txt").replace("/.clash/**", ""))
+                self.assertEqual(left, {"clash.mkv": "clash.mkv", "odd.mkv": "odd.mkv", "left.txt": "left.txt"})
+                self.assertEqual([p.outcome for p in env.db.passes.made(1) if p.path == "poster.jpg"], ["trashed"])
+            env.close()
+            if not cut:
+                break
+        self.assertGreater(at, 4)
+        self.assertLess(at, 49)
 
     def reverted(self, env):
         """What matters after a revert. (Cut off after its last file, the note beside them can be
@@ -253,7 +273,7 @@ class CutOffTests(unittest.TestCase):
         left = {name.split("/", 1)[1]: text for name, text in state["unprocessed"].items()}
         why = left.pop("why.txt")
         self.assertEqual(left, {"clash.mkv": "clash.mkv", "odd.mkv": "odd.mkv", "left.txt": "left.txt",
-                                "_extras/poster.jpg": "new\n"})
+                                ".clash/clash.mkv": "clash.mkv", ".clash/poster.jpg": "new\n"})
         self.assertIn("no match", why)
         self.assertEqual(state["said"], [0, 0, 0, 0, 0, 1, 1, 1, 1])
         self.assertEqual(state["input"], sorted(FILES))

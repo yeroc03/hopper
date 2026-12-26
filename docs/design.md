@@ -265,8 +265,11 @@ file keeps its inode. A taken name holding the same bytes makes the new file
 a duplicate (nothing to do); different bytes make a clash, and the input
 goes to unprocessed raw, "already in the library as ...". Names differing
 only in case clash too (SMB clients can't tell them apart). Folders merge.
-A file the processor made (an extra) that clashes is kept in the job's
-unprocessed folder under `_extras/`, never dropped: it may be an encode.
+The finished file is kept too, in `.clash/` beside it, by the name it wanted: it
+may be hours of work, like an encode. Every clash is kept that way, whatever the
+steps, so placing never looks ahead at them: data and decisions only flow
+forward. The folder's name says why its files are there, and is the work the
+`clash` step finds waiting.
 What to do with a clash is a decision, so it's yours: by hand, or by rule with
 the `clash` step, which places it under a free name. There's no step that
 overwrites. That always destroys something, by itself, and which of two files
@@ -310,7 +313,7 @@ because only hopper knows each file's identity. They're one operation on
 two folders, with globs naming what they act on: `delete` removes this
 job's originals from the input folder (all, by default), each only if it's
 still the file the job took; `cleanup` removes junk among this job's
-leftovers, recorded as `trashed`. Neither depends on the other. Each alone
+leftovers, and what's in `.clash/`, recorded as `trashed`. Neither depends on the other. Each alone
 loses nothing: after `delete`, every original has its counterpart (placed,
 a duplicate, set aside, or consumed by the processor); after `cleanup`, the
 originals are still in the input folder. Together they're the one
@@ -361,7 +364,7 @@ the same as for any leftover: the placed file if the processor didn't change it
 (a rename), else a fresh copy of the original if it's still in the input
 folder (beets has written tags into the placed one, which goes), else the
 changed file, the only copy left. An input the processor consumed gets a fresh
-copy of its original, and a file the processor made goes to `_extras/`, so an
+copy of its original, and a file the processor made goes to `.revert/`, so an
 encode and its source end up side by side. Some things it never does:
 
 - *It takes only what's still the job's.* Each placed file is checked by

@@ -3,6 +3,33 @@
 What changed in each version, and what to do when upgrading. The docs
 describe the current version only; this is where the older names live.
 
+## 0.20.0: the clash folder
+
+**Every clash leaves its finished file in `.clash/`**, in the job's unprocessed folder, by the name it wanted, beside
+the original as it arrived ([clash](docs/builtins.md#clash)). Until now what a processor had made of a file that
+clashed was kept only when `clash` was among the steps, in `_finished/`, and otherwise thrown away.
+- `clash` empties the folder by its rules. Without it, the files stay. It can be added later: `hopper post` then
+  places the clashes of older jobs, those a processor had changed too.
+- **`cleanup` empties it by default** (`/.clash/**` is in its list).
+- Files the processor made whose names were taken go there too, not to `_extras/`.
+- It's hidden, so a hopper watching the unprocessed folder takes each file once.
+
+**What `revert` takes back that the processor made goes to `.revert/`**, not `_extras/`. `cleanup` leaves it unless
+your own globs name it.
+
+**`hopper check`** warns when `cleanup` comes before `clash` and would empty the folder first, and says what `cleanup`
+with `delete` does to clashes when there's no `clash`.
+
+When upgrading:
+- **A `cleanup` with globs of its own, or a `CLEANUP_PATTERNS`, doesn't empty the clash folder.** Add `/.clash/**` to
+  it if you want that.
+- `cleanup; clash` has to become `clash; cleanup`.
+- With a plain `cleanup` and no `clash`, files the processor made whose names were taken are now thrown away. They
+  used to stay in `_extras/`.
+- What's in `_extras/` already stays there, and `clash` finds it.
+- Other clashes of jobs from before have no finished file: `clash` leaves them and says to `hopper retry` the job.
+- A hopper watching the unprocessed folder no longer sees files the processor made, which were in `_extras/`.
+
 ## 0.19.0: a `.graph` is read too
 
 **`graph.read` opens a [`.graph`](docs/spec.md#a-graphs-file)**, and `graph.to_design` gives the stack it was made from:

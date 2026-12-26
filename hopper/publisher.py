@@ -5,10 +5,9 @@ For a job whose script succeeded (exit code 0):
 - what the script put in output/ goes into the output folder under the same
   relative name, folders merging with what's already there. Nothing there is
   ever replaced: an identical file already in place makes the new one a
-  duplicate (nothing to do); a different one is a clash, and the input goes
-  to the unprocessed folder raw, with the reason. A file the script made (an
-  extra) that clashes goes to the job's unprocessed folder under _extras/:
-  it may be hours of work, like an encode;
+  duplicate (nothing to do); a different one is a clash, and the file goes to
+  the job's unprocessed folder under .clash/, by the name it wanted: it may be
+  hours of work, like an encode;
 - names already taken in the output folder are compared first, all of
   them, before anything is placed (``jobs.compare_taken``), so placing is a
   quick run of renames and a hopper reading the output folder sees the
@@ -27,9 +26,11 @@ published: every input goes to <unprocessed>/movies-0017, raw.
 "Raw" means as it arrived: the job's own copy if the script left it as it
 was, else a fresh copy of the original from the input folder.
 
-An input that clashes goes back raw like any other, so that retry has it. When the
-hopper has the ``clash`` step, what the script made of it goes along, under
-_finished/: that's the file to place, and the step removes the folder.
+An input that clashes goes back raw like any other, so that retry has it: it's there
+twice, as it arrived and, under .clash/, as the script finished it (one file with two
+names, when the script only renamed it). The ``clash`` step places what's in .clash/,
+``cleanup`` throws it away; without either it stays. The name is hidden so that a hopper
+watching the unprocessed folder takes each file once.
 
 The leftovers gather in the job folder's .unprocessed/ first, and move to
 the unprocessed folder with one rename, so a folder in unprocessed_dir is always
@@ -50,14 +51,14 @@ from . import content, fsops, jobs
 from .config import Config
 from .db import Database
 from .model import Job, Outcome, DryStatus, Pass
-from .spec.contract import NONE, STANDARD, Source
+from .spec.contract import NONE
 from .spec.settings import NO_HASH
 
 WHY = "why.txt"
 WHY_SPARE = "why.hopper.txt"     # if an input is itself called why.txt
-EXTRAS = "_extras"               # clashing files the script made, in the unprocessed folder
-FINISHED = "_finished"           # beside them, until clash has run: what the script made of an input that clashed
-ARRIVED = "as it arrived: the processor had changed it"      # why a clash set aside isn't what it made
+# In a job's unprocessed folder, beside the inputs as they arrived:
+CLASHES = ".clash"               # finished files whose name was taken, by the name they wanted
+REVERTED = ".revert"             # files the script made, that revert took back out of the output folder
 
 
 class Publisher:
@@ -118,7 +119,7 @@ class Publisher:
         for p, where in to_place:
             result, why = jobs.place(folder.output / where, cfg.output_dir, where, compared, names)
             if result == jobs.CLASH and p.made:     # kept: it may be hours of work, like an encode
-                dst = folder.building / EXTRAS / where
+                dst = folder.building / CLASHES / where
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 os.rename(folder.output / where, dst)
             placed.append((p, where, result, why))
@@ -192,6 +193,12 @@ class Publisher:
             return                                   # moved into place before an interruption
         target = (cfg.unprocessed_dir / named[0].split("/", 1)[0] if named
                   else fsops.unique_path(cfg.unprocessed_dir / job.name))
+        for p in leftovers:                          # before the inputs are taken: it can be the same file
+            finished = folder.output / p.wanted_path if p.wanted_path and not p.made else None
+            if finished is not None and finished.is_file():
+                kept_as = folder.building / CLASHES / p.wanted_path
+                if not os.path.lexists(kept_as):
+                    fsops.keep_twin(finished, kept_as)
         for p in leftovers:
             dst = folder.building / place_of(p)
             if os.path.lexists(dst):
@@ -201,21 +208,12 @@ class Publisher:
             if src is None:
                 self.db.passes.moved(p.id, Outcome.LOST, None, how)
                 continue
-            if how == jobs.FRESH and p.wanted_path is not None:     # a clash: what it finished isn't what goes back
-                self.db.passes.moved(p.id, Outcome.UNPROCESSED, None, ARRIVED)
             jobs.take(src, how, dst, cfg.staging)
             if how == jobs.FRESH:                    # another copy than the job's: this is the one to follow
                 self.db.passes.staged(p.id, *jobs.identity(dst))
             elif how == jobs.CHANGED_COPY:
                 self.db.passes.moved(p.id, Outcome.UNPROCESSED, None,
                                      "the original has left the input folder, so this is the script's changed copy")
-        if self._keeps_finished():
-            for p in leftovers:                      # still in output/: it isn't the leftover itself
-                finished = folder.output / p.wanted_path if p.wanted_path and not p.made else None
-                if finished is not None and finished.is_file():
-                    dst = folder.building / FINISHED / p.wanted_path
-                    dst.parent.mkdir(parents=True, exist_ok=True)
-                    os.rename(finished, dst)
         kept = [p for p in self.db.passes.for_job(job.id) if p.outcome == Outcome.UNPROCESSED]
         if not kept:
             fsops.remove_tree(folder.building)
@@ -227,10 +225,6 @@ class Publisher:
         cfg.unprocessed_dir.mkdir(parents=True, exist_ok=True)
         os.rename(folder.building, target)
         self.db.history.add("unprocessed", job.name, f"{len(kept)} files in {target}")
-
-    def _keeps_finished(self) -> bool:
-        """Whether a step of this hopper's places clashes, and so needs what the script made."""
-        return any(step.source == Source(STANDARD, "clash") for step in self.cfg.postprocess)
 
     # -- dry runs ----------------------------------------------------------------------------
 
@@ -300,9 +294,27 @@ class Publisher:
 
 
 def place_of(p: Pass) -> str:
-    """Where a file set aside goes in its job's unprocessed folder: as it arrived, or under
-    _extras for one the processor made."""
-    return f"{EXTRAS}/{p.path}" if p.made else p.path
+    """Where a file set aside goes in its job's unprocessed folder: as it arrived, or with the
+    clashes for one the processor made."""
+    return f"{CLASHES}/{p.path}" if p.made else p.path
+
+
+def finished_file(p: Pass) -> Optional[str]:
+    """Where a clash's finished file is kept, relative to the unprocessed folder, if it hasn't
+    been placed, thrown away or taken since (look whether it's there). None for a file that isn't
+    a clash, and for one revert took back: placing that again would undo the revert."""
+    waiting = (Outcome.UNPROCESSED, Outcome.TRASHED, Outcome.CLEARED)      # its original may have gone first
+    if p.decision != Outcome.UNPROCESSED or p.outcome not in waiting or p.reverted_at \
+            or not p.wanted_path or not p.current_path:
+        return None
+    if p.made:
+        return p.current_path
+    return f"{p.current_path.split('/', 1)[0]}/{CLASHES}/{p.wanted_path}"
+
+
+def in_folder(path: str) -> str:
+    """A path in the unprocessed folder, as it is inside its job's folder."""
+    return path.split("/", 1)[1]
 
 
 def leftover_reason(job: Job, path: str, where: str, reasons: Dict[str, str]) -> str:
@@ -336,7 +348,11 @@ def write_why(folder: Path, job: Job, db: Database) -> Optional[Path]:
     """Write (or rewrite, or remove) the note in a job's unprocessed folder: a printout of what
     was said about the files still in it."""
     passes = db.passes.for_job(job.id)
-    files = [(place_of(p), p.why) for p in passes if p.outcome == Outcome.UNPROCESSED]
+    files = [(in_folder(p.current_path), p.why) for p in passes if p.outcome == Outcome.UNPROCESSED and p.current_path]
+    for p in passes:
+        finished = None if p.made else finished_file(p)
+        if finished and (folder / in_folder(finished)).is_file():
+            files.append((in_folder(finished), f"finished by {job.script}: its name was taken"))
     taken = {p.path for p in passes if not p.made}
     path = folder / (WHY_SPARE if WHY in taken else WHY)
     if not files:

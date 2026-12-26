@@ -72,6 +72,18 @@ class ViewTests(unittest.TestCase):
         self.assertEqual(f["location"], str(self.env.unprocessed / "movies-0001" / "Rel" / "a.mkv"))
         self.assertEqual(left["jobs"][0]["folder"], str(self.env.unprocessed / "movies-0001"))
 
+    def test_unprocessed_says_where_a_file_the_processor_made_is(self):
+        env = Env(self)
+        env.script("process", "p", 'rm "$1"/*; echo made >"$2/cover.jpg"')
+        env.processed.mkdir()
+        (env.processed / "cover.jpg").write_text("another")
+        env.start()
+        env.tick()
+        env.drop("a.mkv", "a")
+        env.process()
+        _, out, _ = run_cli("--data", str(env.data), "unprocessed")
+        self.assertIn("  .clash/cover.jpg: made by the processor, not placed: ", out)
+
     def test_history_pages(self):
         with view.Hopper(self.env.data) as h:
             first = view.history(h, limit=2)
