@@ -24,7 +24,7 @@ What revert takes, and where it puts it:
   the input folder. The extra it became is reverted too, so the source and its
   encode end up side by side.
 - a file the processor **made** (an extra) and the job placed: moved to the job's
-  unprocessed folder under ``_extras/``, as a clashing extra is.
+  unprocessed folder under ``.revert/``: it has no original to go back as.
 
 Duplicates placed nothing, and leftovers are already in the unprocessed
 folder, so there's nothing to revert for them.
@@ -64,7 +64,7 @@ from .config import Config
 from .db import Database
 from .model import KIND_JOB, Job, JobState, Outcome, Pass
 from .post import Post
-from .publisher import place_of, write_why
+from .publisher import REVERTED, write_why
 from .spec import contract, move
 from .spec.settings import NO_HASH
 
@@ -159,7 +159,7 @@ class Reverter:
         """What reverting one of the job's files would do."""
         kind = EXTRA if p.made else FILE
         cfg = self.where(job)
-        to = f"{folder.name}/{place_of(p)}"
+        to = f"{folder.name}/{REVERTED}/{p.path}" if p.made else f"{folder.name}/{p.path}"
         if p.outcome == Outcome.REVERTING:
             return Step(kind, p.path, REVERT, p.reverted_from, p.current_path,
                         why="being reverted already (interrupted): this finishes it")

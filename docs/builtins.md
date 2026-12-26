@@ -275,10 +275,15 @@ that match the globs.
 | Step | Globs | Removes |
 |---|---|---|
 | `delete` | default `*` (every file of the job) | the **originals** in the input folder, each only if it's still the file the job took (inode, size, modification time): a new download under the same name hasn't been processed, so it stays |
-| `cleanup` | default `CLEANUP_PATTERNS`, else the junk list below | the job's **leftovers** in the unprocessed folder, and nothing else: never a placed file, never an original. Each is recorded as `trashed` |
+| `cleanup` | default `CLEANUP_PATTERNS`, else the junk list below | the job's **leftovers** in the unprocessed folder, and nothing else: never a placed file, never an original. Each is recorded as `trashed`. Its globs match a file's path in the job's folder there |
 
 The junk list: `*.nfo *.sfv *.srr *.url *.lnk *.exe *.md5 *.par2
-Thumbs.db .DS_Store *sample.* *sample/**`.
+Thumbs.db .DS_Store *sample.* *sample/** /.clash/**`.
+
+The last one empties the [clash folder](#clash): the finished files whose names
+were taken. Globs of your own replace the whole list, so a `cleanup *.nfo`, or a
+`CLEANUP_PATTERNS`, leaves the clashes unless you add `/.clash/**`. Files that
+`hopper revert` took back (`.revert/`) go only when your own globs name them.
 
 ```yaml
 HOPPER_POSTPROCESS: delete                       # every original of the job
@@ -288,7 +293,8 @@ HOPPER_POSTPROCESS: cleanup *.txt *.aae Thumbs.db
 HOPPER_POSTPROCESS: cleanup; delete; notify
 ```
 
-Neither depends on the other, so their order doesn't matter. **Each alone
+Neither depends on the other, so their order doesn't matter (but put
+[`clash`](#clash) before `cleanup`, or there's nothing left for it). **Each alone
 loses nothing**, because every file still has a copy somewhere:
 
 | Steps | The original | The job's copy |
@@ -303,7 +309,10 @@ junk leftover's original and its only copy. That's asked for, and
 recorded (the name, the glob it matched, when), and `hopper check` says
 so. Name the junk: `cleanup *` with `delete` throws away *everything* that
 wasn't placed, including clashes (a changed file whose name was already
-taken in the library) and files a processor couldn't handle.
+taken in the library) and files a processor couldn't handle. The default list
+does it to one kind of file that isn't junk: something the processor *made*, whose
+name was taken, when there's no `clash` step before it. An encode goes, and `delete`
+takes its source.
 
 `delete` is what makes a hopper consume its input, so a hopper fed by
 another hopper usually ends with it: the hand-off folder works like a
@@ -324,7 +333,23 @@ clash [GLOB...] [TEMPLATE] [GLOB... TEMPLATE]...
 
 A clash is a file whose name is already taken in the output folder, by a
 different file. hopper can't know which of the two you want, so it sets the new
-one aside and leaves the choice to you. `clash` makes that choice: keep both. The
+one aside and leaves the choice to you:
+
+```
+_unprocessed/music-0017/
+├── why.txt
+├── Some Album/01.mp3                 as it arrived
+└── .clash/
+    ├── Artist/Album/First Song.mp3   as the processor finished it, by the name it wanted
+    └── Artist/Album/cover.jpg        made by the processor: it has no original
+```
+
+That's so for every clash, whatever the steps. When the processor only renamed a
+file, the two are one file with two names, and take no more space than one. The
+folder's name is hidden, so a hopper that watches the unprocessed folder takes the
+file once, as it arrived; `why.txt` lists what's in it.
+
+`clash` makes the choice: keep both. It walks through `.clash/`, and each
 new file is placed under another, free name; the file that has the name isn't
 touched. There's no way to overwrite: that always destroys something, and which
 file is better can't be known by rule.
@@ -343,7 +368,8 @@ differences:
   one it arrived with.
 - **Without a template** it's `{parent}/{stem}{num}{suffix}`: `Film (1).mkv`.
 
-A clash no rule names stays set aside, as without the step.
+A clash no rule names stays in `.clash/`, as without the step. One that's placed
+leaves the unprocessed folder, and so does its original.
 
 ### The number
 
@@ -371,15 +397,16 @@ may be enough (`{stem} {date}{suffix}`), and count up when the name is taken:
 ### When, and which file
 
 - **Put it first.** The steps after it (`notify`, `jellyfin`) see the file as
-  placed. It runs right after the job is placed, so a hopper that watches the
-  unprocessed folder, and waits for `HOPPER_QUIET_SECONDS` of quiet, never sees
-  the file. After slow steps, give that hopper more.
-- **What's placed is what the processor made of the file.** For one that changes
-  files, like beets with its tags, that isn't the leftover, which is the file as
-  it arrived: it waits beside it in `_finished/`, until `clash` has run.
+  placed, and `cleanup` would empty `.clash/` before it. It runs right after
+  the job is placed, so a hopper that watches the unprocessed folder, and waits for
+  `HOPPER_QUIET_SECONDS` of quiet, never sees the original. After slow steps, give
+  that hopper more.
+- **What's placed is what the processor made of the file**: with its tags, from
+  beets.
 - **On a job from before you used it**, `hopper post movies-0017` places its
-  clashes too. If the processor had changed a file, only the original was kept:
-  it stays, and the log says to `hopper retry` the job.
+  clashes too. When there's no finished file any more (`cleanup` threw it away, or
+  the job is from before 0.20) the original stays, and the log says to
+  `hopper retry` the job.
 - `hopper revert` takes what it placed back, as anything else. Running the steps
   again doesn't undo that.
 

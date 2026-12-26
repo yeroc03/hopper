@@ -50,6 +50,7 @@ from pathlib import Path
 from typing import Dict, List, Optional
 
 from . import __version__, checks, config, fsops, given, inbox, notify, scripts, user, view
+from .publisher import in_folder
 from .spec import contract
 from .db import DatabaseError
 from .model import KIND_DRY
@@ -383,7 +384,7 @@ def cmd_unprocessed(args) -> int:
             for f in j["files"]:
                 yield f"  {f['path']}: {f['reason']}"
             for x in j.get("extras", []):
-                yield f"  _extras/{x['path']}: made by the processor, not placed: {x['reason']}"
+                yield f"  {in_folder(x['final_path'] or '/' + x['path'])}: made by the processor, not placed: {x['reason']}"
     return emit(args, data, text)
 
 

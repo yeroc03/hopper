@@ -1,13 +1,14 @@
 """clash: a job's clashes placed under another name. Nothing in the output is overwritten, a file is
 placed once, and what's recorded is what happened."""
+import errno
 import unittest
+from unittest import mock
 
 from helpers import Env
 
-from hopper import inbox
+from hopper import fsops, inbox
 from hopper.jobs import identity
 from hopper.model import Outcome
-from hopper.publisher import ARRIVED
 
 TAG = 'cd "$1"; for i in *; do printf TAG >>"$i"; mv "$i" "$2"/; done'       # a processor that changes files, as beets does
 
@@ -31,6 +32,83 @@ class ClashTests(unittest.TestCase):
         inbox.submit(env.data / "requests", what, job=job.name)
         env.tick()
         env.finish()
+
+    def left(self, env, job):
+        """What's in the job's unprocessed folder, but for the note."""
+        return {name: text for name, text in env.files(env.unprocessed / job.name).items() if name != "why.txt"}
+
+    def restart(self, env, postprocess):
+        """The hopper started again, with other steps."""
+        env.manager.shutdown()
+        env.env["HOPPER_POSTPROCESS"] = postprocess
+        env.start()
+        env.tick()
+
+    # -- the clash folder ----------------------------------------------------------------------
+
+    def test_every_clash_leaves_its_finished_file_whether_or_not_clash_is_listed(self):
+        env, job = self.clashing("none", {"films/x-a.mkv": "old"}, {"Rel/a.mkv": "new"}, process='move "films/x-{name}"')
+        self.assertEqual(self.left(env, job), {"Rel/a.mkv": "new", ".clash/films/x-a.mkv": "new"})
+        why = env.files(env.unprocessed / job.name)["why.txt"]
+        self.assertIn("already in the library as films/x-a.mkv", why)
+        self.assertRegex(why, r"\.clash/films/x-a\.mkv +finished by move: its name was taken")
+
+    def test_the_finished_file_without_hard_links(self):
+        with mock.patch("hopper.fsops.os.link", side_effect=OSError(errno.EPERM, "not here")):
+            env, job = self.clashing("none", {"a.mkv": "old"}, {"a.mkv": "new"})
+        self.assertEqual(self.left(env, job), {"a.mkv": "new", ".clash/a.mkv": "new"})
+
+    def test_one_the_processor_only_renamed_costs_no_space(self):
+        env, job = self.clashing("none", {"a.mkv": "old"}, {"a.mkv": "new"})
+        folder = env.unprocessed / job.name
+        self.assertEqual((folder / "a.mkv").stat().st_ino, (folder / ".clash/a.mkv").stat().st_ino)
+
+    def test_a_hopper_watching_the_unprocessed_folder_sees_it_once(self):
+        env, job = self.clashing("none", {"a.mkv": "old"}, {"a.mkv": "new"})
+        found, _ = fsops.walk(env.unprocessed)
+        self.assertEqual(sorted(found), [f"{job.name}/a.mkv", f"{job.name}/why.txt"])
+
+    def test_the_original_taken_by_hand_leaves_the_finished_file(self):
+        env, job = self.clashing("none", {"a.mkv": "old"}, {"a.mkv": "new"})
+        (env.unprocessed / job.name / "a.mkv").unlink()
+        env.advance(600)
+        env.tick()
+        self.assertEqual(env.outcomes(job)["a.mkv"][0], Outcome.CLEARED)
+        self.assertEqual(self.left(env, job), {".clash/a.mkv": "new"})
+        self.assertIn(".clash/a.mkv", env.files(env.unprocessed / job.name)["why.txt"])
+        self.restart(env, "clash")
+        self.ask(env, "post", job)                                           # the folder is what says there's work
+        self.assertEqual(env.files(env.processed), {"a.mkv": "old", "a (1).mkv": "new"})
+        self.assertFalse((env.unprocessed / job.name).exists())
+
+    def test_a_retry_takes_the_finished_file_away(self):
+        env, job = self.clashing("none", {"a.mkv": "old"}, {"a.mkv": "new"})
+        self.ask(env, "retry", job)
+        self.assertFalse((env.unprocessed / job.name / ".clash").exists())
+
+    def test_with_no_finished_file_it_says_to_retry(self):
+        """A job from before hopper kept them, or cleanup has thrown it away."""
+        env, job = self.clashing("cleanup; clash", {"a.mkv": "old"}, {"a.mkv": "new"})
+        self.assertEqual(env.files(env.processed), {"a.mkv": "old"})
+        self.assertEqual(self.left(env, job), {"a.mkv": "new"})
+        self.assertIn(f"1 has no finished file any more: hopper retry {job.name}", env.log(job))
+
+    def test_a_file_an_older_hopper_kept_in_extras(self):
+        env = Env(self, postprocess="none")
+        env.script("process", "p", 'rm "$1"/*; echo made > "$2/poster.jpg"')
+        env.processed.mkdir()
+        (env.processed / "poster.jpg").write_text("another")
+        env.start()
+        env.tick()
+        env.drop("a.mkv")
+        job = env.process()
+        folder = env.unprocessed / job.name
+        (folder / ".clash").rename(folder / "_extras")
+        env.db.execute("UPDATE job_files SET current_path = ? WHERE file_id IS NULL", (f"{job.name}/_extras/poster.jpg",))
+        self.restart(env, "clash")
+        self.ask(env, "post", job)
+        self.assertEqual(env.files(env.processed), {"poster.jpg": "another", "poster (1).jpg": "made\n"})
+        self.assertFalse(folder.exists())
 
     # -- the name ------------------------------------------------------------------------------
 
@@ -184,34 +262,22 @@ class ClashTests(unittest.TestCase):
         self.assertEqual(env.files(env.unprocessed), {})
         self.assertFalse((env.unprocessed / job.name).exists())
 
-    def test_one_no_rule_names_goes_back_as_it_arrived(self):
+    def test_one_no_rule_names_stays_both_ways(self):
         env, job = self.tagging("clash *.flac", {"a.mp3": "another song"}, {"a.mp3": "song"})
-        left = env.files(env.unprocessed)
-        self.assertEqual(sorted(left), [f"{job.name}/a.mp3", f"{job.name}/why.txt"])     # no _finished
-        self.assertEqual(left[f"{job.name}/a.mp3"], "song")
-        self.assertIn(ARRIVED, left[f"{job.name}/why.txt"])
+        self.assertEqual(self.left(env, job), {"a.mp3": "song", ".clash/a.mp3": "songTAG"})
 
-    def test_one_without_a_free_name_goes_back_as_it_arrived(self):
+    def test_one_without_a_free_name_stays_both_ways(self):
         env, job = self.tagging("clash {name}", {"a.mp3": "another song"}, {"a.mp3": "song"})
-        left = env.files(env.unprocessed)
-        self.assertEqual(sorted(left), [f"{job.name}/a.mp3", f"{job.name}/why.txt"])
-        self.assertEqual(left[f"{job.name}/a.mp3"], "song")
-        p = env.db.passes.taken(job.id)[0]                                   # and that's the file it's followed by
+        self.assertEqual(self.left(env, job), {"a.mp3": "song", ".clash/a.mp3": "songTAG"})
+        p = env.db.passes.taken(job.id)[0]                                   # it's followed by the one as it arrived
         self.assertEqual(p.copy, identity(env.unprocessed / p.current_path))
 
-    def test_only_the_original_was_kept_before_you_used_it(self):
+    def test_one_the_processor_changed_before_you_used_it(self):
         env, job = self.tagging("none", {"a.mp3": "another song"}, {"a.mp3": "song"})
-        self.assertEqual(sorted(env.files(env.unprocessed)), [f"{job.name}/a.mp3", f"{job.name}/why.txt"])
-        env.manager.shutdown()
-        env.env["HOPPER_POSTPROCESS"] = "clash"
-        env.start()
-        env.tick()
+        self.restart(env, "clash")
         self.ask(env, "post", job)
-        self.assertEqual(env.files(env.processed), {"a.mp3": "another song"})
-        self.assertIn(f"only the original was kept: hopper retry {job.name}", env.log(job))
-        self.ask(env, "retry", job)
-        env.process()
         self.assertEqual(env.files(env.processed), {"a.mp3": "another song", "a (1).mp3": "songTAG"})
+        self.assertFalse((env.unprocessed / job.name).exists())
 
     def test_reverted_it_comes_back_as_it_arrived(self):
         env, job = self.tagging("clash", {"a.mp3": "another song"}, {"a.mp3": "song"})

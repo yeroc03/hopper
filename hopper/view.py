@@ -274,7 +274,7 @@ def job(h: Hopper, name: str) -> Optional[Data]:
 def unprocessed(h: Hopper, limit: int = 50) -> Data:
     """Jobs with files waiting in the unprocessed folder, newest first, with those files:
     the inputs it left, and the files its processor made that it couldn't place (extras,
-    kept under _extras/). Each file's location is its full path there."""
+    kept under .clash/, or .revert/ once revert has taken them back). Each file's location is its full path there."""
     result = []
     for j in h.db.jobs.with_leftovers(limit=limit):
         left = [p for p in h.db.passes.for_job(j.id) if p.outcome == Outcome.UNPROCESSED]

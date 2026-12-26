@@ -17,21 +17,23 @@ Every postprocess script is run as::
   UNPROCESSED (whichever its status names). Statuses: processed,
   duplicate, unprocessed, consumed, trashed, cleared, lost, retried, and for
   files the script made rather than received: extra, extra-duplicate,
-  extra-unprocessed (its name was taken: kept in UNPROCESSED/_extras/),
+  extra-unprocessed (its name was taken: kept in UNPROCESSED/.clash/),
   extra-trashed and extra-cleared.
   A field with nothing to say (the from of an extra, the to of a consumed
   file) is a single ``-``, so ``while IFS=$'\\t' read -r status from to``
   works (bash merges empty tab-separated fields). A backslash, tab or
   newline in a name is written \\\\, \\t, \\n.
 
-Deleting is hopper's job: the built-in ``cleanup`` throws away junk
-leftovers, and the built-in ``delete`` removes originals from the input
-folder (see ``hopper.builtins``). If a script does delete a leftover anyway,
-hopper notices after it ends: the leftover is noted as ``trashed``, why.txt
-and the CHANGES file are rewritten for the next step, and the folder is
-removed once nothing is left in it.
+A script of yours changes no files: it reads the two folders and CHANGES, and tells
+something else about them. What changes files after a job is one of hopper's own
+steps, so that hopper knows about it (``hopper.builtins``): ``cleanup`` throws away
+leftovers, ``delete`` removes originals from the input folder, ``clash`` places a file
+whose name was taken. If a script does delete a leftover anyway, hopper notices after
+it ends: the leftover is noted as ``trashed`` (one it moved or renamed looks the same, and
+one it edited isn't noticed), why.txt and the CHANGES file are rewritten for the next
+step, and the folder is removed once nothing is left in it.
 
-The unprocessed folder is yours to sort by hand, too: move a leftover where
+You, the person, can sort the unprocessed folder by hand: move a leftover where
 it belongs (or delete it, or have another hopper watch that folder), and
 within a few minutes hopper notices it has gone (``Post.cleared``, from the manager's turn) and notes it ``cleared``.
 Then it no longer counts as waiting for you, why.txt is rewritten, and a job

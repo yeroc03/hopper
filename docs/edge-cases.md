@@ -109,8 +109,13 @@ that can be revisited.
 
 - *A name differing only in case* from one in the output folder is a clash.
 - *A file standing where a folder is needed* (or the reverse) is a clash.
-- *A clashing extra* (a file the processor made) goes to `_extras/` in the
-  job's unprocessed folder, never dropped.
+- *A clash* leaves its finished file in `.clash/`, in the job's unprocessed
+  folder, by the name it wanted, whatever the steps; a file the processor made
+  too. `clash` places it, `cleanup` throws it away; otherwise it stays.
+- *You take a clash's original out by hand, or the next hopper does*: its finished
+  file stays in `.clash/`, in `why.txt` too, until `clash`, `cleanup` or you
+  empty it. `ls -A` shows it.
+- *A clash on a filesystem without hard links*: the finished file is a copy.
 - *The `clash` step can't cure a folder in the way* (a file where a folder is
   needed, or a folder differing only in case): no number changes that, so the
   file stays set aside.
@@ -200,7 +205,7 @@ that can be revisited.
 - *Staging set to `reflink` on a filesystem without reflinks*: a fresh copy
   can't be made, so the changed file is set aside instead (never a failure).
 - *An input the processor consumed*: a fresh copy of its original if it's still
-  there (beside the extra it became, under `_extras/`); else nothing to
+  there (beside the extra it became, under `.revert/`); else nothing to
   revert, said so.
 - *Duplicates, leftovers, trashed, cleared and retried files*: nothing was
   placed, so nothing to revert; named explicitly, the plan says why.
