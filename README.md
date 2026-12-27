@@ -145,7 +145,7 @@ it names.
    Gitea builds and pushes both itself when it has a runner:
    `.gitea/workflows/image.yml` (its top says what to set up) pushes
    `<registry>/<owner>/hopper` (and hopper-stack's, `.../hopper-stack`), `:latest` from `main`
-   and `:v0.9.0` from a tag. With the repository in Gitea's `hopper`
+   and `:v0.9.0` from a tag, each for amd64 and arm64. With the repository in Gitea's `hopper`
    organization, that's `REGISTRY=gitea.home.lan/hopper/` and
    `PULL_POLICY=missing`, then `sudo docker compose pull` instead of building.
    The tools the processors use are other projects' images, pulled the first
